@@ -23,6 +23,8 @@ import { useMobileService } from './mobile-service';
 import { closeScanner } from './CodeScanner';
 import BundleEnded, { closeBundleEnded } from './BundleEnded';
 import { useBundleEnd } from './bundle-end';
+import ReadyBundle from './ReadyBundle';
+import { usePaidWaiting } from './paid-waiting';
 import { customerHere } from './session';
 import { StaffHelpEntry } from './StaffEntry';
 import StaffHereBar from './StaffHereBar';
@@ -175,6 +177,8 @@ export default function MobileApp() {
   const buying = accountOpen && !!accountScreen && ['voucher', 'purchase', 'receipt'].includes(accountScreen);
   const bundleEnd = useBundleEnd(buying || !mobileApiConfigured || !accountQualified || (accountOpen && !accountScreen), customerHere, accountOpen && accountScreen === 'wifi');
   const usedUp = bundleEnd.ended;
+  const paidWaiting = usePaidWaiting(mobileApiConfigured && (!accountOpen || accountScreen === 'purchase' || accountScreen === 'receipt'), accountQualified ? capabilities : null);
+  const readyBundle = paidWaiting && <ReadyBundle bundle={paidWaiting} connect={() => openAccount('wifi', { shortcut: 'wifi', connect: true })} />;
   // Screens here are React state, not browser history, so Android's Back button
   // needs its own route: open camera → account screen → the tab beneath → Home → leave the app.
   const accountBack = useRef<() => boolean>(() => false);
@@ -198,10 +202,11 @@ export default function MobileApp() {
       <div className="mobile-header-actions"><button className="mobile-icon-button" aria-label="Help" aria-current={!accountOpen && tab === 'help' ? 'page' : undefined} onClick={() => accountOpen ? leaveAccount('help') : choose('help')}><Icon name="help" /></button><button className="mobile-avatar-button" aria-label="My PasoFi" aria-current={accountOpen || tab === 'account' ? 'page' : undefined} onClick={() => mobileApiConfigured ? openAccount('recovery') : accountOpen ? leaveAccount('account') : choose('account')}><Icon name="account" /></button></div>
     </header>
     <StaffHereBar />
-    {accountOpen ? <main id="mobile-content" ref={content}><AccountRenderBoundary close={() => leaveAccount(tab)}>{!MobileCustomer ? <p className="mobile-opening" role="status">Opening…</p> : <MobileCustomer service={service} accountBack={accountBack} checkoutEntryVersion={checkoutEntryVersion} initialTab={accountTab} navigationVersion={accountNavigationVersion} requestedBundleId={accountEntry.bundleId} shortcut={accountEntry.shortcut} recovering={accountEntry.recovering} startConnect={accountEntry.connect} onStartConnect={() => setAccountEntry(entry => ({ ...entry, connect: false }))} registrationTab={registrationTab} usedRegistration={()=>setRegistrationTab(null)} handoffReturn={handoffReturn} close={() => leaveAccount(tab)} goHome={() => leaveAccount('home')} goBundles={() => leaveAccount('bundles')} onUnconfirmedEmail={setUnconfirmedEmail} onScreen={setAccountScreen} />}</AccountRenderBoundary></main> : <>
+    {accountOpen ? <main id="mobile-content" ref={content}><AccountRenderBoundary close={() => leaveAccount(tab)}>{!MobileCustomer ? <p className="mobile-opening" role="status">Opening…</p> : <MobileCustomer service={service} accountBack={accountBack} checkoutEntryVersion={checkoutEntryVersion} initialTab={accountTab} navigationVersion={accountNavigationVersion} requestedBundleId={accountEntry.bundleId} shortcut={accountEntry.shortcut} recovering={accountEntry.recovering} startConnect={accountEntry.connect} onStartConnect={() => setAccountEntry(entry => ({ ...entry, connect: false }))} paidWaiting={paidWaiting} registrationTab={registrationTab} usedRegistration={()=>setRegistrationTab(null)} handoffReturn={handoffReturn} close={() => leaveAccount(tab)} goHome={() => leaveAccount('home')} goBundles={() => leaveAccount('bundles')} onUnconfirmedEmail={setUnconfirmedEmail} onScreen={setAccountScreen} />}</AccountRenderBoundary></main> : <>
     <main id="mobile-content" className="mobile-content" ref={content}>
       {!mobileApiConfigured && <div className="mobile-notice"><Icon name="info" /><p><strong>Offline preview</strong><span>Explore the app. Purchases and Wi-Fi access are not available yet.</span></p></div>}
 
+      {(tab === 'home' || tab === 'bundles') && readyBundle}
       {tab === 'home' && <>
         <section className="mobile-hero" aria-labelledby="home-hero-heading">
           <div className="mobile-hero-copy"><span className="mobile-eyebrow">More from every connection.</span><h1 id="home-hero-heading" tabIndex={-1}>Your internet.<br />Your everyday.</h1>

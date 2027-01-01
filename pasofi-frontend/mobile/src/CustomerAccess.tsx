@@ -19,6 +19,8 @@ import { type InvoiceDelivery, invoiceIdPattern, invoiceDeliveryError, invoiceDe
 import { noteVoucherRedeemed } from './bundle-end';
 import LiveUsage, { useLiveUsage, dataAmount, type UsageSnapshot } from './LiveUsage';
 import CustomerActivity from './CustomerActivity';
+import type { PaidWaiting } from './paid-waiting';
+import ReadyBundle from './ReadyBundle';
 import { PurchaseContextNotice, usePurchaseContext, validPurchaseContext, type PurchaseContext } from './purchase-context';
 import StripeCheckout,{type StripePayment} from './StripeCheckout';
 import PaymentChoices, { type CardWallets, type Wallet } from './PaymentChoices';
@@ -146,7 +148,7 @@ const openingUnanswered = 'PasoFi could not be reached. Trying again…';
 /** For a guest whose session has ended: they have no login, and their bundle is where they paid last. */
 const guestEndedText = 'This app no longer shows your bundle. Go to the window or phone where you last paid or added a voucher. If you made an account, sign in.';
 
-export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', onNavigate, onBuyData, onKeepBundle, onSignIn, onUnconfirmedEmail, authEntry, staffEntryDue, startConnect = false, onStartConnect }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; onKeepBundle?: () => void; onSignIn?: () => void; onUnconfirmedEmail?: (email: string) => void; authEntry?: ReactNode; staffEntryDue?: boolean; startConnect?: boolean; onStartConnect?: () => void }) {
+export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', onNavigate, onBuyData, onKeepBundle, onSignIn, onUnconfirmedEmail, authEntry, staffEntryDue, startConnect = false, onStartConnect, paidWaiting: readyBundle = null }: { close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; onKeepBundle?: () => void; onSignIn?: () => void; onUnconfirmedEmail?: (email: string) => void; authEntry?: ReactNode; staffEntryDue?: boolean; startConnect?: boolean; onStartConnect?: () => void; paidWaiting?: PaidWaiting | null }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
   /** Whether this answer says that the guest's session has ended. What is left of it here could only fail again, so it goes. */
   function endGuest(error: unknown) {
@@ -1228,11 +1230,14 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     </li>)}</ul>}
     {nextOffset !== null && <button className="secondary" disabled={busy} onClick={() => reloadBundles(true)}>Show more bundles</button>}
   </section>;
+  // A payment made on this very screen is followed here and connects by itself, so the card stays out of its way.
+  const showReady = !!readyBundle && !!owner && !upgradeRequired && (tab === 'receipt' ? readyBundle.redeemed || !pairing && !receipt : tab === 'purchase' && !paymentSent && !paymentVerified);
   const connectionPanel = owner && !upgradeRequired && <NetworkAccess connect={connect} onConnectHandled={() => setConnect(null)} endGuest={endGuest} onOnline={() => setMessage(shown => shown === success ? '' : shown)} customerId={owner} capabilities={capabilities} usage={usage.snapshot} fresh={usage.fresh} unverified={usage.status === 'stale' || usage.status === 'offline'} refreshing={usage.refreshing} refresh={usage.refresh} onUpgradeRequired={() => setUpgradeRequired(true)} onBuyData={buyData} reminder={keepReminder} />;
   return <section className="workspace customer-workspace" aria-labelledby="customer-heading" aria-busy={busy} data-screen={tab}>
     {upgradeRequired && <AllowanceUpgrade owner={owner} verify={identity} invalid={invalidateAccount} recover={() => selectTab('recovery')} invoices={owner && capabilities.invoices ? <section className="workspace-card"><h3>Your paid invoices</h3><InvoiceHistory key={owner} scope="customer" ownerKey={owner} verify={identity} /></section> : null} />}
     {flow && <button className="pf-back" onClick={onBuyData ?? close} aria-label="Back to bundles"><span aria-hidden="true">←</span> Bundles</button>}
     <div className="purchase-head customer-page-heading"><div><h2 id="customer-heading" tabIndex={-1} ref={heading}>{titles[tab]}</h2>{subtitles[tab] && <p>{subtitles[tab]}</p>}</div></div>
+    {showReady && <ReadyBundle bundle={readyBundle} connect={() => connectNow(true)} />}
     {sectionNavigation}
     {capabilities.demo && <p className="notice customer-demo-notice">Demonstration environment. These flows do not establish real customer payment, SMS delivery, or internet connectivity.</p>}
     {loading && <div className="customer-loading" role="status"><span className="customer-loading-dot" />Checking your account…</div>}

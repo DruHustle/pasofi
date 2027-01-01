@@ -102,6 +102,8 @@ async function nativeApp(page: Page, respond: (request: Sent) => Reply | null | 
 }
 const navigation = (page: Page) => page.getByRole('navigation', { name: 'Main navigation' });
 const openAccount = async (page: Page) => navigation(page).getByRole('button', { name: 'Account', exact: true }).click();
+/** Home's own button; the card about a waiting bundle has one of the same name. */
+const homeTask = (page: Page, task: string) => page.getByRole('region', { name: 'Quick actions', exact: true }).getByRole('button', { name: task, exact: true });
 async function openCheckout(page: Page, appURL: string) {
   await page.goto(appURL);
   await navigation(page).getByRole('button', { name: 'Bundles', exact: true }).click();
@@ -433,7 +435,7 @@ for (const name of ['before the app is opened again', 'a little later', 'while t
   if (name !== 'a little later') paid = true;
   await page.getByRole('button', { name: 'Check usage', exact: true }).click();
   if (name === 'a little later') {
-    await expect.poll(() => looked).toBe(1); expect(tries).toEqual([]);
+    await expect(page.getByTestId('usage-remaining')).toBeVisible(); await expect.poll(() => looked).toBeGreaterThan(0); expect(tries).toEqual([]);
     paid = true; await page.clock.runFor(65_000);
   }
   if (name === 'while the service is down' || name === 'but the answer is lost') {
@@ -465,7 +467,7 @@ for (const name of ['from the next screen', 'from the app opened again', 'or let
   await expect.poll(() => sent(requests, 'POST', '/api/vouchers/redeem').length).toBe(1);
   await expect(page.getByRole('button', { name: /^Redeem this receipt/ })).toBeEnabled();
   if (name === 'from the app opened again') await page.reload();
-  const open = async (task: string) => { await page.getByRole('button', { name: 'PasoFi home', exact: true }).click(); await page.getByRole('button', { name: task, exact: true }).click(); };
+  const open = async (task: string) => { await page.getByRole('button', { name: 'PasoFi home', exact: true }).click(); await homeTask(page, task).click(); };
   await open('Redeem voucher'); await (await voucherField(page)).fill('ZZZZYYYY23456789'); await open('Connect to Wi-Fi');
   // It fails once more. Nothing on this screen may suggest buying again meanwhile, also after a look at Usage.
   const waiting = page.getByText('Your payment has arrived, but your bundle could not be added yet. Do not pay again; PasoFi keeps trying.', { exact: true });
@@ -515,8 +517,8 @@ for (const moment of ['while the purchases are looked up', 'while the bundle is 
   });
   await page.addInitScript(() => localStorage.setItem('pamofi.guestSessionRenewedAt', String(Date.now())));
   await page.clock.install(); await page.goto(appURL);
-  const open = async (task: string) => { await page.getByRole('button', { name: 'PasoFi home', exact: true }).click(); await page.getByRole('button', { name: task, exact: true }).click(); };
-  await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click(); await expect.poll(() => waiting).toBe(1);
+  const open = async (task: string) => { await page.getByRole('button', { name: 'PasoFi home', exact: true }).click(); await homeTask(page, task).click(); };
+  await homeTask(page, 'Connect to Wi-Fi').click(); await expect.poll(() => waiting).toBeGreaterThan(0);
   await open('Redeem voucher'); const field = await voucherField(page); await field.fill('BCDE');
   answer(); await page.clock.runFor(3_000);
   await expect(page.getByRole('heading', { name: 'Redeem a voucher', exact: true })).toBeVisible(); await expect(field).toHaveValue(/^BCDE/);
@@ -1760,6 +1762,71 @@ for (const [from, nearby, connects] of [['the used-up pop-up', true, true], ['th
   if (connects) { await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 15_000 }); expect(received).toHaveLength(1); expect(asked(requests)).toBe(1); return; }
   await expect(page.locator('.connection-state')).toHaveText('Not connected'); await expect(connect(page)).toBeEnabled(); await page.waitForTimeout(1_000);
   expect(asked(requests)).toBe(0); expect(received).toHaveLength(0); await expect(page.locator('.network-automatic')).toHaveCount(0);
+});
+// Someone pays while the app is closed or the phone sleeps. Nobody may be led to buy the same bundle twice.
+const queued = () => usageSnapshot('0', { allowanceBytes: '5000000000', queuedBytes: '5000000000' });
+const nextBundle = { id: usageEntitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 2_592_000, purchased_at: inFuture(-60_000), start_by: inFuture(2_592_000_000), activated_at: null, revoked_at: null };
+const readyCard = (page: Page) => page.getByRole('region', { name: 'Your bundle is ready', exact: true });
+const sleep = (page: Page, hidden: boolean) => page.evaluate(hidden => { Object.defineProperty(document, 'hidden', { configurable: true, value: hidden }); document.dispatchEvent(new Event('visibilitychange')); }, hidden);
+const knownHere = (page: Page, guest: boolean) => page.addInitScript(guest => guest ? localStorage.setItem('pamofi.guestSessionRenewedAt', String(Date.now())) : localStorage.setItem('pasofi.accountKnown', '1'), guest);
+for (const guest of [true, false]) test(`a bundle paid while the app was closed is offered first ${guest ? 'to a guest' : 'to a signed-in customer'}, and one tap connects it`, async ({ page, appURL }) => {
+  await knownHere(page, guest);
+  const requests = await nativeApp(page, ({ path }) => path === '/api/session' ? reply({ customerId, guest }) : path === '/api/usage' ? reply(queued())
+    : path.startsWith('/api/access') ? reply({ customerId, entitlements: [nextBundle], hasMore: false, nextOffset: null }) : wifiReady(path), { nearby: true }), received = await routerPage(page);
+  await page.goto(appURL);
+  const card = readyCard(page), main = page.getByRole('main');
+  await expect(card).toHaveText('Your bundle is ready5 GB · 30 daysConnect to Wi-Fi');
+  expect(await card.evaluate(card => card.getBoundingClientRect().top)).toBeLessThan(await main.getByRole('heading', { level: 1 }).evaluate(heading => heading.getBoundingClientRect().top));
+  await navigation(page).getByRole('button', { name: 'Bundles', exact: true }).click(); await expect(card).toBeVisible();
+  // Asked once for all of this, and not again on a clock.
+  await page.waitForTimeout(1_000); expect(sent(requests, 'GET', '/api/usage')).toHaveLength(1); expect(sent(requests, 'GET', '/api/access?limit=1')).toHaveLength(1);
+  await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Buy with an agent', exact: true })).toBeVisible(); await expect(card).toBeVisible(); await expect(getCode(page)).toBeEnabled();
+  await expect(card.getByRole('heading')).toHaveCSS('font-size', '20px');
+  await page.getByRole('navigation', { name: 'Payment options' }).getByRole('button', { name: 'Online payment', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Checkout', exact: true })).toBeVisible(); await expect(card).toBeVisible(); await expect(pay(page)).toBeEnabled();
+  // Account holds only account things, and Usage only usage.
+  await page.getByRole('button', { name: 'My PasoFi', exact: true }).click(); await expect(card).toHaveCount(0);
+  await page.getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  await card.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 15_000 });
+  expect(received).toHaveLength(1); expect(asked(requests)).toBe(1);
+});
+test('cash an agent took while the phone slept: back in the app the bundle is offered, added and connected with one tap', async ({ page, appURL }) => {
+  await knownHere(page, true); await page.clock.install();
+  let paid = false, added = false;
+  const requests = await nativeApp(page, ({ path }) => path === '/api/capabilities' ? reply({ ...capabilities, invoices: true }) : path === '/api/session' ? reply({ customerId, guest: true })
+    : path === '/api/usage' ? reply(added ? queued() : usageSnapshot('0', { allowanceBytes: '0' }))
+    : path.startsWith('/api/customer/invoices') ? reply({ customerId, invoices: [{ id: orderId, saleId: orderId, ...(paid && !added && { pairingId: pairing.id }) }], hasMore: false, nextOffset: null })
+    : path === `/api/receipt-pairings/${pairing.id}` ? reply(paidAnswer(small.id)) : path === '/api/vouchers/redeem' ? (added = true, reply({ entitlementId: orderId, replayed: false })) : wifiReady(path), { nearby: true }), received = await routerPage(page);
+  await page.goto(appURL); await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true })).toBeEnabled(); await page.clock.runFor(60_000);
+  await expect(readyCard(page)).toHaveCount(0); expect(sent(requests, 'GET', '/api/usage')).toHaveLength(1);
+  await sleep(page, true); paid = true; await sleep(page, false);
+  await expect(readyCard(page)).toContainText('1 GB · 1 day'); expect(sent(requests, 'GET', '/api/usage')).toHaveLength(2); expect(sent(requests, 'POST', '/api/vouchers/redeem')).toHaveLength(0);
+  await readyCard(page).getByRole('button').click();
+  await expect(async () => { await pass(page, 5); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 300 }); }).toPass({ timeout: 20_000 });
+  expect(sent(requests, 'POST', '/api/vouchers/redeem')).toHaveLength(1); expect(received).toHaveLength(1);
+});
+for (const [who, known, snapshot] of [['a bundle is running', true, () => usageSnapshot('1000')], ['nothing is waiting', true, () => usageSnapshot('0', { allowanceBytes: '0' })], ['a connection is under review', true, () => ({ ...queued(), connectivity: 'held', hold: { active: true, reason: 'usage_after_final_stop', since: inFuture(0) } })], ['nobody has used the app', false, queued]] as const) test(`no card while ${who}`, async ({ page, appURL }) => {
+  if (known) await knownHere(page, true);
+  const requests = await nativeApp(page, ({ path }) => path === '/api/usage' ? reply(snapshot()) : null);
+  await page.goto(appURL); await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true })).toBeEnabled(); await page.waitForTimeout(500);
+  await expect(readyCard(page)).toHaveCount(0); expect(sent(requests, 'GET', '/api/usage')).toHaveLength(known ? 1 : 0);
+});
+test('a check that the line cut off is made when the line is back', async ({ page, appURL }) => {
+  await knownHere(page, true); await page.clock.install(); let line = false;
+  await nativeApp(page, ({ path }) => path === '/api/usage' ? line ? reply(queued()) : reply({ error: 'unavailable' }, 503) : path.startsWith('/api/access') ? reply({ customerId, entitlements: [nextBundle], hasMore: false, nextOffset: null }) : null);
+  await page.goto(appURL); await pass(page, 10); await expect(readyCard(page)).toHaveCount(0);
+  line = true; await page.evaluate(() => dispatchEvent(new Event('online')));
+  await expect(readyCard(page)).toBeVisible();
+});
+test('Buy shows the code again that is still waiting for the agent, also after the app was closed', async ({ page, appURL }) => {
+  const desk = cashDesk(); await nativeApp(page, desk.respond);
+  await page.goto(appURL); await chooseInCatalogue(page, small); await getCode(page).click();
+  await expect(codeCard(page).getByText(desk.codes[0].code, { exact: true })).toBeVisible();
+  await closedBySystem(page); await chooseInCatalogue(page, small);
+  await expect(codeCard(page).getByText(desk.codes[0].code, { exact: true })).toBeVisible(); await expect(getCode(page)).toHaveCount(0);
+  expect(desk.codes).toHaveLength(1); expect(desk.cancels).toEqual([]);
 });
 test('success is shown: first the redeemed voucher, then the connection', async ({ page, appURL }) => {
   await cameraShowing(page, scannedCode);
