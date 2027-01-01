@@ -279,9 +279,8 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
     }
   }
   // Not while they already buy, pay or redeem, and not in the staff workspace.
-  const bundleEnd = useBundleEnd(!!purchase || (workspace === 'customer' && ['voucher', 'purchase', 'receipt'].includes(customerTab)) || workspace === 'staff' || workspace === 'handoff' || view === 'recover', customerHere);
-  // The Connect screen itself offers the bundle that is ready.
-  const usedUp = bundleEnd.ended && !(bundleEnd.ended.nextReady && workspace === 'customer' && customerTab === 'wifi') ? bundleEnd.ended : null;
+  const bundleEnd = useBundleEnd(!!purchase || (workspace === 'customer' && ['voucher', 'purchase', 'receipt'].includes(customerTab)) || workspace === 'staff' || workspace === 'handoff' || view === 'recover', customerHere, workspace === 'customer' && customerTab === 'wifi');
+  const usedUp = bundleEnd.ended;
   const customerNavigate = (tab: CustomerTab, bundleId?: string) => {
     setCustomerTab(tab); if (bundleId !== undefined) setCheckoutBundle(null);
     setLocation(customerView[tab], bundleId ?? checkoutBundle?.id ?? requestedBundleId, customerTab === tab);

@@ -97,3 +97,15 @@ export function unconfirmedRequests(staffId: string) {
     try { return sessionStorage.getItem(`pamofi.operation:staff:${staffId}:${operation}`) !== null; } catch { return false; }
   }).map(operation => moneyRequests[operation]);
 }
+/**
+ * Another tab signed out without knowing of a request that is still open in this one. It stays saved
+ * under its staff member, who finds it after signing in again, and everything else is dropped.
+ */
+export function keepOnlyUnconfirmedRequests() {
+  try {
+    for (const key of Object.keys(sessionStorage)) {
+      const operation = /^pamofi\.operation:staff:[^:]+:(.+)$/.exec(key)?.[1];
+      if (operation && !Object.hasOwn(moneyRequests, operation)) sessionStorage.removeItem(key);
+    }
+  } catch { /* Nothing was stored. */ }
+}

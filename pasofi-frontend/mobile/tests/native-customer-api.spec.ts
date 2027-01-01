@@ -3222,6 +3222,17 @@ test.describe('a used-up bundle', () => {
     await page.getByRole('button', { name: 'PasoFi home' }).click(); await expect(page.locator('.connection-state')).toHaveCount(0); await expect(popUp(page)).toBeHidden();
   });
 
+  for (const platform of ['ios', 'android'] as const) test(`${platform} on the Connect screen is told of a bundle that ran out there, though the next one is ready`, async ({ page, configuredBaseURL }) => {
+    await page.clock.install();
+    const state = await customer(page, configuredBaseURL, { running: true, ended: null }, { platform }); await settled(page, state);
+    await page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
+    await expect(page.locator('.connection-state')).toHaveText('Connected'); await expect(popUp(page)).toBeHidden();
+    state.end = { running: false, ended: ended({ nextReady: true }) };
+    await page.clock.runFor(31_000); await expect(popUp(page)).toContainText('Your next bundle is ready.');
+    await popUp(page).getByRole('button', { name: 'Connect to Wi-Fi' }).click();
+    await expect(popUp(page)).toBeHidden(); await expect(page.locator('.connection-state')).not.toHaveText('Connected');
+  });
+
   test('looking at vouchers changes nothing; a guest who redeems one is not told about the last bundle', async ({ page, configuredBaseURL }) => {
     const state = await customer(page, configuredBaseURL, { running: true, ended: null }); await settled(page, state);
     const redeem = page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }), home = page.getByRole('button', { name: 'PasoFi home' });

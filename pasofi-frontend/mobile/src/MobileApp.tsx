@@ -173,9 +173,8 @@ export default function MobileApp() {
   const leaveAccount = (next: Tab) => { refreshCatalogue(false); setCheckoutEntryVersion(0); clearAgentCheckout(); history.replaceState(history.state, '', location.pathname + location.search); setHandoffReturn(0); setRegistrationTab(null); setAccountEntry({}); setAccountOpen(false); setTab(next); };
   // Not while they already buy, pay, redeem or sign in.
   const buying = accountOpen && !!accountScreen && ['voucher', 'purchase', 'receipt'].includes(accountScreen);
-  const bundleEnd = useBundleEnd(buying || !mobileApiConfigured || !accountQualified || (accountOpen && !accountScreen), customerHere);
-  // The Connect screen itself offers the bundle that is ready.
-  const usedUp = bundleEnd.ended && !(bundleEnd.ended.nextReady && accountOpen && accountScreen === 'wifi') ? bundleEnd.ended : null;
+  const bundleEnd = useBundleEnd(buying || !mobileApiConfigured || !accountQualified || (accountOpen && !accountScreen), customerHere, accountOpen && accountScreen === 'wifi');
+  const usedUp = bundleEnd.ended;
   // Screens here are React state, not browser history, so Android's Back button
   // needs its own route: open camera → account screen → the tab beneath → Home → leave the app.
   const accountBack = useRef<() => boolean>(() => false);
