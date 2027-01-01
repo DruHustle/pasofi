@@ -72,6 +72,9 @@ function NotLoaded({ busy, again, children }: { busy: boolean; again: () => void
 
 export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; capabilities: Capabilities | null }) {
   const [sites, setSites] = useState<Site[]>([]), [products, setProducts] = useState<Product[]>([]), [stock, setStock] = useState<Stock[]>([]);
+  // True after a sale whose new stock could not be read, until it is known again.
+  const [stockLost, setStockLost] = useState(false);
+  function showStock(inventory: Stock[]) { setStock(inventory); setStockLost(false); }
   const [sales, setSales] = useState<Sale[]>([]), [nextOffset, setNextOffset] = useState<number | null>(null);
   const [selectedSiteId, setSiteId] = useState(''), [bundleId, setBundleId] = useState('');
   const [delivery, setDelivery] = useState<SalePayload['delivery']>(() => capabilities?.paperCashReceipts ? 'paper' : 'receipt'), [pairingCode, setPairingCode] = useState(''), [phone, setPhone] = useState('');
@@ -100,6 +103,8 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   const [menuOpen, setMenuOpen] = useState(false), [refreshVersion, setRefreshVersion] = useState(0);
   // Null until the first read, so Sell never claims a shift is missing without checking.
   const [openShifts, setOpenShifts] = useState<Shift[] | null>(null), [shiftsFailed, setShiftsFailed] = useState(false), [salesVersion, setSalesVersion] = useState(0);
+  const checkingShift = !openShifts && !shiftsFailed;
+  const askShift = () => { if (!openShifts && shiftsFailed) setSalesVersion(value => value + 1); };
   const [shiftRequest, setShiftRequest] = useState(0), [refundSale, setRefundSale] = useState<RefundSale | null>(null), [refundsWaiting, setRefundsWaiting] = useState(0);
   // True while a shift is being opened for the sale on this page.
   const shiftForSale = useRef(false);
@@ -152,6 +157,8 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   }
   const siteCashApproved = sites.some(site => site.id === siteId && site.enabled !== false && siteAllowsCash(site));
   const nowhereOpen = ready && !sites.some(site => site.enabled !== false && siteAllowsCash(site));
+  // With several sites, the default is only certain once the agent's open shifts are known.
+  const shiftDecidesSite = sites.length > 1 && !selectedSiteId && checkingShift;
   // An agent may scan and fill in a sale first and say where they are afterwards.
   const cashPaused = !siteCashApproved && (!!siteId || nowhereOpen);
   useEffect(() => {
@@ -172,13 +179,15 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   function refreshDigitalInventory() {
     const expected = digitalOwner.current;
     void api<{ inventory: Stock[] }>('/api/staff/inventory').then(result => {
-      if (live.current && digitalOwner.current === expected) setStock(result.inventory);
+      if (live.current && digitalOwner.current === expected) showStock(result.inventory);
     }).catch(() => { /* The existing refresh action can retry an unavailable inventory read. */ });
   }
   const unsentSale = (): UnsentSale => ({ siteId: selectedSiteId, code: pending ? '' : cardCode, bundleId: pending || !handDelivery ? '' : bundleId });
-  const heldSale = useRef<UnsentSale | null>(null);
+  // A check that started with the page must still find a card that was scanned since.
+  const unsent = useRef(unsentSale), heldSale = useRef<UnsentSale | null>(null);
+  unsent.current = unsentSale;
   const returnedSale = useRef(useReturnedForm<UnsentSale>(staff.staffId, () => heldSale.current ?? unsentSale()));
-  async function verify(code = '') { try { await verifyStaff(staff); } catch (error) { if (error instanceof ApiError && [401, 403].includes(error.status)) { heldSale.current ??= { ...unsentSale(), ...(code ? { code, bundleId: '' } : {}) }; setEnded(true); setLoadedFor(0); setSales([]); setSalesRead(false); setStock([]); hideReceipt(); startAgain(); setMessage(messageFor(error)); } throw error; } }
+  async function verify(code = '') { try { await verifyStaff(staff); } catch (error) { if (error instanceof ApiError && [401, 403].includes(error.status)) { heldSale.current ??= { ...unsent.current(), ...(code ? { code, bundleId: '' } : {}) }; setEnded(true); setLoadedFor(0); setSales([]); setSalesRead(false); setStock([]); hideReceipt(); startAgain(); setMessage(messageFor(error)); } throw error; } }
   const loads = useRef(0), madeMeanwhile = useRef<Sale[]>([]);
   /** Reads what a sale needs, all at once. A lost answer is asked for again, and the list of sales never holds the rest up. */
   async function load(quick = true): Promise<unknown> {
@@ -195,7 +204,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       const [locations, catalogue, inventory] = await Promise.all([ask(() => api<{ sites: Site[] }>('/api/staff/sites')),
         ask(() => api<{ products: Product[] }>('/api/bundles')), ask(() => api<{ inventory: Stock[] }>('/api/staff/inventory')), verified]);
       if (!current()) return;
-      setSites(locations.sites); setProducts(catalogue.products); setStock(inventory.inventory); setLoadedFor(contract); setLoadProblem(''); setEnded(false); heldSale.current = null;
+      setSites(locations.sites); setProducts(catalogue.products); showStock(inventory.inventory); setLoadedFor(contract); setLoadProblem(''); setEnded(false); heldSale.current = null;
       const saved = savedRequest(staff.staffId, 'sale');
       // Another copy of this page has settled it meanwhile.
       if (!saved && !savedPayload.current) setPending(false);
@@ -224,7 +233,9 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   // With several bundles nothing is preselected, so a wrong price is never one tap away.
   function onlyBundle() { return ready && products.length === 1 ? products[0].id : ''; }
   const product = products.find(item => item.id === bundleId), available = stock.find(item => item.bundleId === bundleId)?.quantity ?? 0;
-  async function readStock() { const result = await api<{ inventory: Stock[] }>('/api/staff/inventory'); if (live.current) setStock(result.inventory); }
+  async function readStock() { const result = await api<{ inventory: Stock[] }>('/api/staff/inventory'); if (live.current) showStock(result.inventory); }
+  function checkStock() { setMessage(''); void readStock().catch(error => { if (live.current) setMessage(messageFor(error)); }); }
+  useKeepAsking(stockLost && !ended, readStock);
   /** An administrator may have published this bundle or given stock since the page loaded. */
   async function readBundle(id: string) {
     let known = products;
@@ -279,10 +290,9 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     if (!scannedCode || busy || pending || !ready) return;
     if (!capabilities.staffSales) { setScannedCode(''); return; }
     if (!validCashCode(scannedCode)) { setScannedCode(''); void lookupCard(scannedCode); return; }
-    // With several sites, the default is only certain once the agent's open shifts are known.
-    if (!siteCashApproved || (sites.length > 1 && !selectedSiteId && !openShifts && !shiftsFailed)) return;
+    if (!siteCashApproved || shiftDecidesSite) return;
     setScannedCode(''); void lookupReference(scannedCode);
-  }, [scannedCode, busy, pending, ready, siteId, siteCashApproved, selectedSiteId, openShifts, shiftsFailed, sites.length]);
+  }, [scannedCode, busy, pending, ready, siteId, siteCashApproved, shiftDecidesSite]);
   /** Checks a card. Before the page is ready its code waits in the field, as a customer's code does. */
   async function lookupCard(raw = cardCode) {
     if (pending) return;
@@ -311,17 +321,22 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   // A voucher sold without a card or a customer's code: shown, printed or sent by SMS.
   const handDelivery = delivery === 'paper' || delivery === 'sms', handSales = capabilities?.paperCashReceipts === true || smsAvailable;
   const checkedCode = cardReady || !!cashReference, codeWaiting = validCashCode(scannedCode) && ready && !busy && !siteCashApproved && !nowhereOpen;
+  // Sales are switched off, or no place takes cash: a notice stands where the scan button would be.
+  const salesOff = !!capabilities && !capabilities.staffSales, nothingToSell = salesOff || nowhereOpen;
   // What the sale is about is known: only then come the price, the cash tick and the button.
-  const chosen = pending || checkedCode || (handSales && handDelivery && !!product && !codeWaiting);
+  const chosen = pending || (!nothingToSell && (checkedCode || (handSales && handDelivery && !!product && !codeWaiting)));
   function chooseBundle(value: string) {
     // The last customer's voucher must not stay beside the next sale.
     hideReceipt(); setPrintNotice('');
-    setBundleId(value); setCardCode(''); setPairingCode(''); setCodeMessage(''); setMessage(''); setConfirmed(false);
+    setBundleId(value); setCardCode(''); setPairingCode(''); setScannedCode(''); setCodeMessage(''); setMessage(''); setConfirmed(false);
     if (!handDelivery) chooseDelivery(capabilities?.paperCashReceipts ? 'paper' : 'sms');
   }
-  const saleAvailable = ready && ((!!capabilities.staffSales && siteCashApproved && deliveryAvailable) || (pending && !!capabilities.cashReceiptRecovery));
+  const saleAvailable = ready && ((!!capabilities.staffSales && siteCashApproved && deliveryAvailable && (pending || !checkingShift)) || (pending && !!capabilities.cashReceiptRecovery));
   // The scan button is there from the first moment, whatever still loads or is missing. Only these take its place.
-  const salesOff = !!capabilities && !capabilities.staffSales, scanOffered = !salesOff && !nowhereOpen && !pending && !checkedCode && !codeWaiting;
+  const scanOffered = !nothingToSell && !pending && !checkedCode && !codeWaiting;
+  // A code read now would lead nowhere, so an open camera closes.
+  const scanEnds = ended || nothingToSell;
+  useEffect(() => { if (scanEnds) setScanning(false); }, [scanEnds]);
   const readsCards = !capabilities || capabilities.voucherCards === true;
   async function sell(event: React.FormEvent) {
     event.preventDefault(); if (busy || !confirmed || !saleAvailable || (!pending && !product)) return;
@@ -366,7 +381,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       }
       // The next customer's code can be scanned at once. It is checked when the stock is known.
       setLoading(true);
-      try { await readStock(); } catch { if (live.current) setMessage('Sale confirmed. Your stock could not be updated here. Choose Refresh before the next sale.'); }
+      try { await readStock(); } catch { if (live.current) setStockLost(true); }
     } catch (error) {
       // Only these domain rejections run after the same-key replay lock and roll back.
       // Gateway/availability errors can race another committed request and stay pending.
@@ -538,6 +553,8 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   const shiftAtSite = openShifts?.find(shift => shift.siteId === siteId && (!product || shift.currency === product.currency));
   // Nothing may be collected for a bundle this agent cannot hand over.
   const noStock = chosen && !pending && !!product && available < 1;
+  // Nor at a place that takes no cash. The notice beside the place says so.
+  const takesCash = chosen && !noStock && (pending || !cashPaused);
   const siteName = sites.find(site => site.id === siteId)?.name ?? '';
   // After a sale it follows the form; in Recent sales it opens inside the row of its sale.
   const shownReceipt = <>{printNotice && <p className="feedback" role="status">{printNotice}</p>}
@@ -567,7 +584,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
   const saleMessage = message && <p ref={saleResult} key={message === saleDone || message === saleFailed ? message : 'message'} className={message === saleDone ? 'feedback feedback-success' : message === saleFailed ? 'feedback feedback-failed' : 'feedback'} role="status">
     {message === saleDone ? <SuccessMark /> : message === saleFailed && <FailureMark />}{message}</p>;
   const unconfirmedSale = <p className="notice">One sale is not confirmed yet. Don’t take cash again. Checking it can’t sell it twice. After that, scan the next one.</p>;
-  const notLoaded = loadProblem && !loaded && !ended && <NotLoaded busy={busy} again={askAgain}>{loadProblem}{scannedCode && ' The code is kept.'}</NotLoaded>;
+  const notLoaded = loadProblem && !loaded && !ended && <NotLoaded busy={busy} again={() => { askAgain(); askShift(); }}>{loadProblem}{scannedCode && ' The code is kept.'}</NotLoaded>;
   return <div className="agent-workspace"><div className={`admin-layout${agentLoadedPages.has(tab) ? ' can-refresh' : ''}`}>
     <button type="button" className="secondary admin-menu-toggle" aria-expanded={menuOpen} aria-controls="agent-nav" onClick={() => setMenuOpen(open => !open)}>
       <span aria-hidden="true">☰</span> Menu · {agentTabLabels[tab]}{refundsWaiting > 0 && tab !== 'refunds' ? ` · ${refundsWaiting} refund${refundsWaiting === 1 ? '' : 's'} to return` : ''}
@@ -580,11 +597,11 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
     </nav>
     <div className="admin-panel">
     <header className="admin-page-head"><h3>{agentTabLabels[tab]}</h3>
-      {agentLoadedPages.has(tab) && <button className="secondary" disabled={busy} aria-label="Refresh inventory and sales" onClick={() => { setMessage(''); setRefreshVersion(value => value + 1); setFoundSales(null); void load(); }}>Refresh</button>}</header>
-        {message && !sellMessage && <p className="feedback" role="status">{message}</p>}{!sellMessage && (notLoaded || (!loaded && !message && <p role="status">Loading sites…</p>))}
+      {agentLoadedPages.has(tab) && <button className="secondary" disabled={busy} aria-label="Refresh inventory and sales" onClick={() => { setMessage(''); setRefreshVersion(value => value + 1); setFoundSales(null); askShift(); void load(); }}>Refresh</button>}</header>
+        {message && !sellMessage && <p className="feedback" role="status">{message}</p>}{!sellMessage && (notLoaded || (!loaded && !ended && !message && <p role="status">Loading sites…</p>))}
     {sellMessage && <><section className="workspace-card sale-card">{capabilities?.demo && <h3>Try a demo sale</h3>}
-      {salesOff && <p className="notice">Voucher sales are paused.</p>}
-      {(!chosen || noStock || !loaded) && saleMessage}
+      {salesOff && <p className="notice" role="status">Voucher sales are paused.</p>}
+      {(!takesCash || !loaded) && saleMessage}
       {/* 1. What is being sold: a card, a customer's code or a bundle picked here. */}
       {scanOffered && <>
         <CodeEntry scanLabel={readsCards ? 'Scan voucher or customer’s code' : 'Scan customer’s code'} label={readsCards ? 'Or type the code from the voucher or the customer’s phone' : 'Or type the customer’s code'} scanButton={scanButton}
@@ -595,18 +612,19 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
         </CodeEntry>
         {ready && handSales && <label className="sale-bundle">Or sell a new voucher<select disabled={busy} value={handDelivery ? bundleId : ''} onChange={event => chooseBundle(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id}>{bundleTerms(item, item.validity_seconds)} · {money(item.price_minor, item.currency)}{stock.some(entry => entry.bundleId === item.id && entry.quantity > 0) ? '' : ' · none left'}</option>)}</select></label>}
       </>}
-      {notLoaded || (!ready || (loading && scannedCode)) && <p className="sale-waits" role="status">{scannedCode ? 'The code is kept and checked in a moment.' : loaded ? 'Checking whether sales are open…' : 'Loading sites…'}</p>}
+      {notLoaded || (!ready || (scannedCode && (loading || (shiftDecidesSite && siteCashApproved)))) && <p className="sale-waits" role="status">{scannedCode ? 'The code is kept and checked in a moment.' : loaded ? 'Checking whether sales are open…' : 'Loading sites…'}</p>}
       {!loaded && recovering && unconfirmedSale}
       {loaded && <form className="form-grid" onSubmit={sell}>
         {recovering && unconfirmedSale}
         <div role="status">{chosen && product && <div className="summary-tile">
-          <small>{recovering ? 'Not confirmed yet' : noStock ? 'Not in your stock' : 'Take exactly'}</small><strong>{money(product.price_minor, product.currency)}</strong>
+          <small>{recovering ? 'Not confirmed yet' : noStock ? 'Not in your stock' : takesCash ? 'Take exactly' : 'Price'}</small><strong>{money(product.price_minor, product.currency)}</strong>
           <span>{bundleTerms(product, product.validity_seconds)}</span>
           {delivery === 'card' ? <span>{card ? `Card ${card.serial}` : `Voucher code ${cardCode}`}</span>
             : pairedDelivery(delivery) ? <span>Customer’s code {pairingCode}{cashReference && ` · valid until ${staffDate(cashReference.expiresAt)}`}</span>
               : <span>{available} in stock</span>}
         </div>}</div>
-        {noStock && <div className="notice shift-state"><p>You have none of this bundle left. Don’t take cash. Ask an administrator for stock.</p><button type="button" className="secondary" disabled={busy} onClick={() => { setMessage(''); void readStock().catch(error => { if (live.current) setMessage(messageFor(error)); }); }}>Check again</button></div>}
+        {noStock && <div className="notice shift-state"><p>You have none of this bundle left. Don’t take cash. Ask an administrator for stock.</p><button type="button" className="secondary" disabled={busy} onClick={checkStock}>Check again</button></div>}
+        {stockLost && !noStock && <NotLoaded busy={busy} again={checkStock}>Your stock could not be updated.</NotLoaded>}
         {/* 2. Where: remembered from the last sale. Agents may sell at any active site; the one shown here is recorded. */}
         {codeWaiting && <p className="notice">The customer’s code is ready. Choose where you’re selling to check it.</p>}
         <label>Selling at<select ref={siteSelect} required disabled={busy || !capabilities?.staffSales || pending} value={siteId} onChange={event => chooseSite(event.target.value)}><option value="">Choose where you are</option>{pending && siteId && !sites.some(site => site.id === siteId) && <option value={siteId}>Site from saved request</option>}{sites.map(site => <option key={site.id} value={site.id} disabled={site.enabled === false}>{site.name}{!siteAllowsCash(site) ? ' · Cash sales paused' : ''}</option>)}</select></label>
@@ -614,9 +632,10 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
         {!!capabilities?.staffSales && !pending && siteCashApproved && openShifts && (shiftAtSite
           ? <p className="shift-state">Shift open</p>
           : <div className="notice shift-state"><p>You have no open shift at {siteName}. Open one before you take cash.</p><button type="button" className="secondary" onClick={openShift}>Open a shift</button></div>)}
-        {!!capabilities?.staffSales && !pending && siteCashApproved && !openShifts && shiftsFailed && <div className="notice shift-state"><p>Your shift could not be checked.</p><button type="button" className="secondary" disabled={busy} onClick={() => setSalesVersion(value => value + 1)}>Try again</button></div>}
+        {!!capabilities?.staffSales && !pending && siteCashApproved && !openShifts && shiftsFailed && <div className="notice shift-state"><p>Your shift could not be checked.</p><button type="button" className="secondary" disabled={busy} onClick={askShift}>Try again</button></div>}
+        {takesCash && !pending && siteCashApproved && checkingShift && <p className="notice" role="status">Checking your shift… Don’t take cash yet.</p>}
         {/* 3. The cash, once the sale is known. */}
-        {chosen && !noStock && <>
+        {takesCash && <>
           {(smsAvailable || (pending && smsDelivery(delivery))) && delivery !== 'card' && <label>Customer delivery<select value={delivery} disabled={busy || pending || cashPaused} onChange={event => chooseDelivery(event.target.value as SalePayload['delivery'])}>
             {pairedDelivery(delivery) ? <><option value="receipt">On the customer’s phone</option><option value="both">On the customer’s phone and by SMS</option></>
               : <>{(capabilities?.paperCashReceipts || delivery === 'paper') && <option value="paper">Show, copy or print the voucher</option>}<option value="sms">Send the voucher by SMS</option></>}
@@ -625,14 +644,14 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
           {capabilities?.invoices && (capabilities.invoiceEmail || capabilities.invoiceSms || invoiceDelivery.channel !== 'download') && <details className="sale-invoice" open={invoiceDelivery.channel !== 'download' || undefined}><summary>Send an invoice (optional)</summary>
             <InvoiceDeliveryFields value={invoiceDelivery} onChange={value => { setInvoiceDelivery(value); setConfirmed(false); }} disabled={busy || !capabilities.staffSales || cashPaused || pending} emailEnabled={capabilities.invoiceEmail} smsEnabled={capabilities.invoiceSms} showUnavailableSms={false} /></details>}
           <label className="check-label"><input ref={cashTick} type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={busy} />{recovering ? 'I will not take cash again for this sale.' : capabilities?.demo ? `I confirm this simulated sale records ${product ? money(product.price_minor, product.currency) : 'the displayed amount'} in cash. No real money was received.` : `I have received ${product ? money(product.price_minor, product.currency) : 'the displayed amount'} in cash from this customer.`}</label>
-          {!noStock && saleMessage}
+          {saleMessage}
           {delivery === 'paper' && !pending && autoPrinter?.siteId === siteId
             && <label className="check-label"><input type="checkbox" checked={printOnConfirmation} disabled={busy}
               onChange={event => setPrintOnConfirmation(event.target.checked)} />Queue receipt print after this sale</label>}
-          {!siteCashApproved && !pending && !nowhereOpen && <p className="notice">Choose where you’re selling first.</p>}
+          {!siteId && !pending && <p className="notice">Choose where you’re selling first.</p>}
           <button className="primary" disabled={busy || !confirmed || !saleAvailable || (!pending && (!product || available < 1 || (pairedDelivery(delivery) && !cashReference) || (delivery === 'card' && !cardReady)))}>{pending && busy ? recovering ? 'Checking this sale…' : 'Confirming the sale…' : pending ? 'Check this sale' : capabilities?.demo ? 'Confirm demo sale' : delivery === 'card' ? 'Confirm cash and activate card' : 'Confirm cash and issue voucher'}</button>
         </>}
-        {(checkedCode || codeWaiting) && !pending && <button type="button" className="secondary" disabled={busy} onClick={() => { startAgain(); scan(); }}>Scan another</button>}
+        {(checkedCode || codeWaiting) && !pending && !nothingToSell && <button type="button" className="secondary" disabled={busy} onClick={() => { startAgain(); scan(); }}>Scan another</button>}
       </form>}
     </section>{!loaded ? null : stock.length === 0 ? <p className="notice">You have no stock yet. Ask an administrator for some.</p>
       : <details className="agent-stock"><summary>Your stock · {inStock} {inStock === 1 ? 'voucher' : 'vouchers'}</summary><ul className="inventory-list">{stock.map(item => <li key={item.bundleId}><strong>{bundleLabel(products, item.bundleId)}</strong><strong>{item.quantity}</strong></li>)}</ul></details>}</>}
@@ -664,7 +683,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
       {saleProblem?.id === sale.id && <div className="sale-opened"><ActionResult text={saleProblem.text} /></div>}
       {deliverySale?.id === sale.id && <div className="sale-opened"><DeliveryStatus key={sale.id} staff={staff} sale={sale} enabled={!!capabilities?.deliverySms} close={closeSale} /></div>}
     </li>)}</ul>}{!foundSales && nextOffset !== null && <button className="secondary" disabled={busy} onClick={more}>Load more sales</button>}</section>}
-    {scanning && <CardScanner cards={readsCards} onCode={scanned}
+    {scanning && !scanEnds && <CardScanner cards={readsCards} onCode={scanned}
       onClose={stopScan} />}
     </div>
   </div></div>;
