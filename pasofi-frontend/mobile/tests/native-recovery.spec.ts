@@ -1809,6 +1809,49 @@ test('cash an agent took while the phone slept: back in the app the bundle is of
   await expect(async () => { await pass(page, 5); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 300 }); }).toPass({ timeout: 20_000 });
   expect(sent(requests, 'POST', '/api/vouchers/redeem')).toHaveLength(1); expect(received).toHaveLength(1);
 });
+for (const second of [false, true]) test(`on the way from the card to the Wi-Fi nobody is told to buy a bundle${second ? ', also with another code that no agent has sold yet' : ''}`, async ({ page, appURL }) => {
+  await knownHere(page, true);
+  const open = { ...pairing, id: pairing.id.replace(/c$/, 'd') }; let added = false, seen: unknown;
+  const requests = await nativeApp(page, async ({ path, method }) => {
+    if (path === '/api/capabilities') return reply({ ...capabilities, invoices: true });
+    if (path === '/api/session') return reply({ customerId, guest: true });
+    if (path === '/api/usage') return reply(added ? queued() : usageSnapshot('0', { allowanceBytes: '0' }));
+    if (path === '/api/receipt-pairings' && method === 'POST') return reply({ pairing: open }, 201);
+    if (path === `/api/receipt-pairings/${open.id}`) return reply({ status: 'pending', quote: null });
+    // What was on the screen so far. The router's page takes its place soon after this.
+    if (path === '/api/network/credentials') seen = await page.evaluate(() => (window as any).__seen ?? false);
+    // Each step takes a moment, as on a slow line.
+    if (/invoices|receipt-pairings|redeem/.test(path)) await new Promise(done => setTimeout(done, 300));
+    if (path.startsWith('/api/customer/invoices')) return reply({ customerId, invoices: added ? [] : [{ id: orderId, saleId: orderId, pairingId: pairing.id }], hasMore: false, nextOffset: null });
+    return path === `/api/receipt-pairings/${pairing.id}` ? reply(paidAnswer(small.id)) : path === '/api/vouchers/redeem' ? (added = true, reply({ entitlementId: orderId, replayed: false })) : wifiReady(path);
+  }, { nearby: true }), received = await routerPage(page);
+  await page.goto(appURL); await expect(readyCard(page)).toBeVisible();
+  if (second) {
+    await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click(); await getCode(page).click(); await expect(codeCard(page)).toBeVisible();
+    await page.getByRole('button', { name: 'PasoFi home', exact: true }).click();
+  }
+  for (const text of ['You have no data left', 'You have no bundle left', 'Had a bundle on this phone?']) await noteText(page, text);
+  await readyCard(page).getByRole('button').click();
+  await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 15_000 });
+  expect(seen).toBe(false); expect(sent(requests, 'POST', '/api/vouchers/redeem')).toHaveLength(1); expect(received).toHaveLength(1);
+});
+test('a check that gets no answer on the way from the card says nothing against the bundle', async ({ page, appURL }) => {
+  await knownHere(page, true); await page.clock.install(); let added = false, lost = 0;
+  const requests = await nativeApp(page, ({ path }) => {
+    if (path === '/api/capabilities') return reply({ ...capabilities, invoices: true });
+    if (path === '/api/session') return reply({ customerId, guest: true });
+    if (path === '/api/usage') return reply(added ? queued() : usageSnapshot('0', { allowanceBytes: '0' }));
+    if (path.startsWith('/api/customer/invoices')) { if (lost) { lost--; return reply({ error: 'service_unavailable' }, 503); } return reply({ customerId, invoices: added ? [] : [{ id: orderId, saleId: orderId, pairingId: pairing.id }], hasMore: false, nextOffset: null }); }
+    return path === `/api/receipt-pairings/${pairing.id}` ? reply(paidAnswer(small.id)) : path === '/api/vouchers/redeem' ? (added = true, reply({ entitlementId: orderId, replayed: false })) : wifiReady(path);
+  }, { nearby: true }), received = await routerPage(page);
+  await page.goto(appURL); await expect(readyCard(page)).toBeVisible();
+  for (const text of ['You have no data left', 'You have no bundle left', 'Had a bundle on this phone?']) await noteText(page, text);
+  lost = 2; await readyCard(page).getByRole('button').click(); await expect.poll(() => lost).toBe(1); await pass(page, 2);
+  await expect(page.getByText('Connecting you to PasoFi Wi-Fi…', { exact: true })).toBeVisible(); expect(await page.evaluate(() => (window as any).__seen)).toBeUndefined();
+  // It looks again after a few seconds, not after a minute.
+  await expect(async () => { await pass(page, 5); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 300 }); }).toPass({ timeout: 4_000 });
+  expect(sent(requests, 'POST', '/api/vouchers/redeem')).toHaveLength(1); expect(received).toHaveLength(1);
+});
 for (const [who, known, snapshot] of [['a bundle is running', true, () => usageSnapshot('1000')], ['nothing is waiting', true, () => usageSnapshot('0', { allowanceBytes: '0' })], ['a connection is under review', true, () => ({ ...queued(), connectivity: 'held', hold: { active: true, reason: 'usage_after_final_stop', since: inFuture(0) } })], ['nobody has used the app', false, queued]] as const) test(`no card while ${who}`, async ({ page, appURL }) => {
   if (known) await knownHere(page, true);
   const requests = await nativeApp(page, ({ path }) => path === '/api/usage' ? reply(snapshot()) : null);
@@ -1892,6 +1935,22 @@ test('the warning that a checkout can no longer be cancelled goes as soon as its
   state.paid = true; state.status = fulfilled; await pass(page, 30);
   await expect(page.locator('.feedback-success')).toHaveText(paymentAdded); await expect(warning).toHaveCount(0);
 });
+for (const late of [false, true]) test(`a checkout that cannot be cancelled because it is paid ${late ? 'a moment later' : 'already'} goes on by itself`, async ({ page, appURL }) => {
+  await page.route('https://js.stripe.com/**', route => route.fulfill({ contentType: 'application/javascript', body: '' }));
+  const { state, respond } = paying(({ path }) => path !== `/api/orders/${orderId}/expire-unused` ? null : (late || pays(), reply({ error: 'payment_in_progress' }, 409)));
+  function pays() { state.paid = true; state.status = fulfilled; }
+  // The form of the card is open, so nobody asks about this payment yet.
+  const requests = await nativeApp(page, request => request.path === `/api/orders/${orderId}/checkout` ? reply({ attemptId, state: 'pending', redirectUrl: null, simulation: false, stripe: { provider: 'stripe', clientSecret: 'pi_SyntheticPayment123_secret_SYNTHETIC', publishableKey: ['pk', 'live', 'SYNTHETIC'].join('_'), testMode: false, merchantCountryCode: 'GB', merchantDisplayName: 'PasoFi', applePayMerchantId: null, googlePay: false } }) : respond(request), { nearby: true }), received = await routerPage(page);
+  const cancel = page.getByRole('button', { name: 'Cancel this unpaid checkout', exact: true });
+  await openCheckout(page, appURL); await pay(page).click(); await cancel.click();
+  if (late) {
+    await expect(page.getByText('This payment has already started, so it cannot be cancelled.', { exact: false })).toBeVisible(); await expect(page.getByText('Confirming your payment.', { exact: false })).toBeVisible();
+    await expect(cancel).toHaveCount(0); await expect(page.getByRole('button', { name: 'Continue saved checkout', exact: true })).toHaveCount(0); await expect(page.getByText('Enter your card', { exact: false })).toHaveCount(0);
+    pays();
+  }
+  await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 15_000 }); expect(received).toHaveLength(1);
+  expect(sent(requests, 'POST', `/api/orders/${orderId}/checkout`)).toHaveLength(1);
+});
 
 // What is said while a balance is on its way, and while the line is gone.
 const cannotConfirm = (page: Page) => page.getByText('We can’t confirm your balance right now', { exact: false });
@@ -1920,6 +1979,8 @@ for (const told of [true, false]) test(`the line goes as the customer taps Conne
   const requests = await nativeApp(page, respond, { nearby: true }), received = await routerPage(page);
   await page.goto(appURL); await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click(); await expect(getCode(page)).toBeEnabled();
   line.up = false; await readyCard(page).getByRole('button').click(); await pass(page, 10); expect(asked(requests)).toBe(0);
+  // It goes on by itself, so nothing on the screen sounds like a failure.
+  await expect(page.locator('.network-automatic')).toContainText('Connecting you to PasoFi Wi-Fi…'); await expect(cannotConfirm(page)).toHaveCount(0);
   if (told) await back(); else line.up = true;
   await expect(async () => { await pass(page, told ? 1 : 5); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 300 }); }).toPass({ timeout: told ? 4_000 : 15_000 });
   expect(asked(requests)).toBe(1); expect(received).toHaveLength(1);
@@ -1929,8 +1990,49 @@ test('the answer to Connect is lost: once the line is back the same request goes
   const requests = await nativeApp(page, request => { if (cut && request.path === '/api/network/credentials') { cut = false; line.up = false; } return respond(request); }, { nearby: true }), received = await routerPage(page);
   await page.goto(appURL); await homeTask(page, 'Connect to Wi-Fi').click(); await expect(connect(page)).toBeEnabled();
   cut = true; await connect(page).click(); await pass(page, 10); expect(asked(requests)).toBe(1); expect(received).toHaveLength(0);
+  await expect(page.locator('.network-automatic')).toContainText('Connecting you to PasoFi Wi-Fi…');
+  await expect(cannotConfirm(page)).toHaveCount(0); await expect(page.getByText('Connection details could not be verified', { exact: false })).toHaveCount(0);
   await back(); await expect(async () => { await pass(page, 1); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 300 }); }).toPass({ timeout: 6_000 });
   expect(asked(requests)).toBe(2); expect(new Set(keys(requests)).size).toBe(1); expect(received).toHaveLength(1);
+});
+/** The customer taps Connect, and the line goes with that tap. `busy`: the service answers later on, but only that it cannot right now. */
+async function cutOnConnect(page: Page, appURL: string) {
+  await page.clock.install(); const at = { up: true, here: true, cut: false, busy: 0 }; await page.exposeFunction('__nearby', () => at.up && at.here);
+  const requests = await nativeApp(page, ({ path }) => { if (at.cut && path === '/api/network/credentials') { at.cut = false; at.up = false; } if (!at.up) throw Error('offline'); return at.busy && path === '/api/network/credentials' ? (at.busy--, reply({ error: 'request_failed' }, 502)) : wifiReady(path); }, { nearby: true });
+  const received = await routerPage(page), connecting = page.locator('.network-automatic'), now = page.getByRole('button', { name: 'Connect now', exact: true });
+  await page.goto(appURL); await homeTask(page, 'Connect to Wi-Fi').click(); await expect(connect(page)).toBeEnabled();
+  at.cut = true; await connect(page).click(); await pass(page, 5); await expect(connecting).toBeVisible();
+  return { at, requests, received, connecting, now, back: () => { at.up = true; return page.evaluate(() => dispatchEvent(new Event('online'))); } };
+}
+test('a second failure after the line was back is not tried again and again: the button is there at once', async ({ page, appURL }) => {
+  const { at, requests, received, connecting, now, back } = await cutOnConnect(page, appURL);
+  at.cut = true; await back(); await expect.poll(async () => { await page.clock.runFor(200); return asked(requests); }).toBe(2);
+  at.up = true; await pass(page, 5); await expect(connecting).toHaveCount(0); await expect(page.locator('.connection-state')).toHaveText('Not connected yet');
+  await pass(page, 30); expect(asked(requests)).toBe(2); await expect(now).toBeEnabled();
+  await now.click(); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible(); expect(received).toHaveLength(1);
+});
+test('a service that cannot answer for a moment after the line was back is asked again', async ({ page, appURL }) => {
+  const { at, requests, received, connecting, back } = await cutOnConnect(page, appURL);
+  at.busy = 2; await back(); await expect.poll(async () => { await page.clock.runFor(200); return asked(requests); }).toBe(2);
+  await pass(page, 1); await expect(connecting).toBeVisible();
+  await expect(async () => { await pass(page, 5); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 300 }); }).toPass({ timeout: 6_000 });
+  expect(asked(requests)).toBe(4); expect(new Set(keys(requests)).size).toBe(1); expect(received).toHaveLength(1);
+});
+test('the line is back after Connect, but the phone has left PasoFi Wi-Fi: the button is there at once', async ({ page, appURL }) => {
+  const { at, requests, connecting, now, back } = await cutOnConnect(page, appURL);
+  at.here = false; await back(); await pass(page, 2);
+  await expect(connecting).toHaveCount(0); await expect(now).toBeEnabled(); await expect(cannotConfirm(page)).toHaveCount(0); expect(asked(requests)).toBe(1);
+});
+test('a line that stays away after Connect ends the wait and says why', async ({ page, appURL }) => {
+  const { requests, connecting, now } = await cutOnConnect(page, appURL);
+  await pass(page, 100); await expect(connecting).toBeVisible();
+  await pass(page, 60); await expect(connecting).toHaveCount(0); await expect(now).toBeVisible(); await expect(cannotConfirm(page)).toBeVisible(); expect(asked(requests)).toBe(1);
+});
+test('somebody who cancels while the line is away is left alone when it is back', async ({ page, appURL }) => {
+  const { requests, connecting, back } = await cutOnConnect(page, appURL);
+  await connecting.getByRole('button', { name: 'Cancel', exact: true }).click(); await expect(connecting).toHaveCount(0);
+  await expect(page.getByText('Automatic sign-in cancelled. Choose Connect to Wi-Fi when you are ready.', { exact: true })).toBeVisible();
+  await back(); await pass(page, 10); await expect(connect(page)).toBeEnabled(); expect(asked(requests)).toBe(1);
 });
 test('the line is back, but the phone is no longer on PasoFi Wi-Fi: the button is there at once and nothing starts by itself', async ({ page, appURL }) => {
   await page.clock.install(); let up = true, hang: Promise<void> | null = null, fail = () => {};
@@ -1951,9 +2053,16 @@ for (const nearby of ['silent', true] as const) test(`with two hotspots and ${ne
   await cameraShowing(page, scannedCode); await nativeApp(page, redeeming({ sites: [here, second] }), { nearby });
   await scanVoucher(page, appURL); await saysAdded(page);
   const step = page.getByText('One more step: choose your hotspot, then tap Connect to Wi-Fi.', { exact: false }), where = page.getByText('Your phone has to be on the PasoFi Wi-Fi.', { exact: true });
-  if (nearby === true) { await expect(page.getByText('Choose your PasoFi hotspot, then tap Connect now.', { exact: true })).toBeVisible(); await expect(step).toHaveCount(0); await expect(where).toHaveCount(0); }
-  else { await expect(step).toBeVisible(); await expect(where).toBeVisible(); }
+  if (nearby === true) { await expect(page.getByText('Choose your PasoFi hotspot, then tap Connect now.', { exact: false })).toBeVisible(); await expect(step).toHaveCount(0); }
+  else await expect(step).toBeVisible();
+  await expect(where).toHaveCount(1); await expect(where).toBeVisible();
   await expect(page.getByText('Join the PasoFi Wi-Fi', { exact: false })).toHaveCount(0);
+});
+test('with two hotspots and no bundle nobody is asked to choose between them', async ({ page, appURL }) => {
+  await nativeApp(page, ({ path }) => path === '/api/network/sites' ? reply({ accessPoints: [here, second] }) : path === '/api/usage' ? reply(usageSnapshot('0', { allowanceBytes: '0' })) : null, { nearby: true });
+  await page.goto(appURL); await homeTask(page, 'Connect to Wi-Fi').click();
+  await expect(page.getByText('You have no data left. Buy a bundle to get back online.', { exact: true })).toBeVisible(); await expect(page.getByLabel('Where are you?')).toBeVisible();
+  await expect(page.getByText('One more step', { exact: false })).toHaveCount(0);
 });
 for (const [what, scanned, later] of [['voucher', true, false], ['bundle', false, false], ['bundle before one that was used since', false, true]] as const) test(`a ${what} that was not started within its 30 days is ${later ? 'no news any more' : 'said to have expired, once'}`, async ({ page, appURL }) => {
   await knownHere(page, true);
@@ -1971,7 +2080,7 @@ for (const [what, scanned, later] of [['voucher', true, false], ['bundle', false
 });
 test('Buy shows the code again that is still waiting for the agent, also after the app was closed', async ({ page, appURL }) => {
   const desk = cashDesk(); await nativeApp(page, desk.respond);
-  await page.goto(appURL); await chooseInCatalogue(page, small); await getCode(page).click();
+  await page.goto(appURL); await chooseInCatalogue(page, small); await getCode(page).click(); await expect(codeCard(page).locator('.pairing-qr')).toBeVisible();
   await expect(codeCard(page).getByText(desk.codes[0].code, { exact: true })).toBeVisible();
   await closedBySystem(page); await chooseInCatalogue(page, small);
   await expect(codeCard(page).getByText(desk.codes[0].code, { exact: true })).toBeVisible(); await expect(getCode(page)).toHaveCount(0);
@@ -2016,7 +2125,7 @@ for (const visited of [false, true]) test(`with two hotspots and a router that n
   if (visited) await page.addInitScript(nas => localStorage.setItem('pasofi.hotspotHint.v1', JSON.stringify({ nas, at: Date.now() - 60_000 })), here.nasId);
   const requests = await nativeApp(page, redeeming({ sites: [here, second] }), { nearby: true });
   await scanVoucher(page, appURL); await saysAdded(page);
-  await expect(page.getByText('Choose your PasoFi hotspot, then tap Connect now.')).toBeVisible();
+  await expect(page.getByText('Choose your PasoFi hotspot, then tap Connect now.')).toBeVisible(); await expect(page.getByText('Your phone has to be on the PasoFi Wi-Fi.', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Where are you?')).toHaveValue(visited ? here.nasId : '');
   expect(asked(requests)).toBe(0);
 });

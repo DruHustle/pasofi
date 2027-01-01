@@ -37,6 +37,47 @@ for (const guest of [true, false]) test(`cash taken while PasoFi was closed is t
   expect(phone.posts.filter(path => path === '/api/vouchers/redeem')).toHaveLength(1); expect(phone.credentials).toEqual([farm.nasId]);
 });
 
+test('a second code that nobody has sold yet does not hold up the bundle that is paid', async ({ page }) => {
+  const phone = await paidPhone(page);
+  await page.goto(`/connect#wifi?${atFarm}`); await page.goto('/#receipt?bundle=flex');
+  await getCode(page).click(); await expect(shownCode(page)).toContainText('CODEAAAAAA');
+  await page.goto('/favicon.svg'); phone.codes[0].status = 'ready';
+  await openAgain(page, '/#receipt?bundle=mini'); await expect(card(page)).toContainText(flexTerms);
+  await getCode(page).click(); await expect(shownCode(page)).toContainText('CODEBBBBBB');
+  await nav(page, 'Home').click(); await connect(page).click(); await online(page);
+  expect(phone.credentials).toEqual([farm.nasId]); expect(phone.codes.map(code => [code.status, code.redeemed])).toEqual([['ready', true], ['pending', false]]);
+});
+
+/** Notes whether one of these texts was on the page, even for a moment. */
+async function watchFor(page: Page, texts: string[]) {
+  const told: string[] = []; page.on('console', message => { if (message.text().startsWith('told ')) told.push(message.text()); });
+  await page.addInitScript(list => { const look = () => { for (const text of list) if (document.body?.innerText.includes(text)) console.info(`told ${text}`); requestAnimationFrame(look); }; look(); }, texts);
+  return told;
+}
+for (const guest of [true, false]) test(`on the way from the card to the Wi-Fi nobody is told to buy a bundle (${guest ? 'guest' : 'account'})`, async ({ page }) => {
+  // A slow line, so that every step in between can be seen.
+  let slow = false;
+  const phone = await paidPhone(page, { guest, before: async path => { if (slow && !path.endsWith('/capabilities')) await new Promise(done => setTimeout(done, 700)); return false; } });
+  const told = await watchFor(page, ['You have no bundle left', 'You have no data left', 'Sign up if you are new']);
+  await page.goto(`/connect#wifi?${atFarm}`); await expect(page.getByText('You have no bundle left', { exact: false }).or(page.getByText('You have no data left', { exact: false })).first()).toBeVisible();
+  await page.goto('/#receipt?bundle=flex'); await getCode(page).click(); await expect(shownCode(page)).toContainText('CODEAAAAAA');
+  await openAgain(page, '/favicon.svg'); phone.codes[0].status = 'ready';
+  await openAgain(page, '/'); await expect(card(page)).toBeVisible(); told.length = 0; slow = true;
+  await connect(page).click(); await online(page);
+  expect(told).toEqual([]); expect(phone.credentials).toEqual([farm.nasId]);
+});
+
+test('a check that gets no answer on the way from the card says nothing against the bundle', async ({ page }) => {
+  let lost = 0; const phone = await paidPhone(page, { before: (path, route) => { if (!lost || path !== '/api/customer/invoices') return false; lost--; void route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"service_unavailable"}' }); return true; } });
+  const told = await watchFor(page, ['You have no bundle left', 'You have no data left', 'Sign up if you are new']);
+  await page.goto(`/connect#wifi?${atFarm}`); await page.goto('/#receipt?bundle=flex'); await getCode(page).click(); await expect(shownCode(page)).toContainText('CODEAAAAAA');
+  await openAgain(page, '/favicon.svg'); phone.codes[0].status = 'ready';
+  await openAgain(page, '/'); await expect(card(page)).toBeVisible(); told.length = 0; lost = 1;
+  // It looks again after a few seconds, not after a minute.
+  await connect(page).click(); await expect.poll(() => lost).toBe(0); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 16_000 });
+  expect(told).toEqual([]); expect(phone.credentials).toEqual([farm.nasId]);
+});
+
 test('a card payment that arrived while PasoFi was closed leads straight to connecting', async ({ page }) => {
   const phone = await paidPhone(page);
   await page.goto(`/connect#wifi?${atFarm}`); await expect(page.getByRole('heading', { name: 'Connect to Wi-Fi' })).toBeVisible();
@@ -156,7 +197,10 @@ test('a payment that turned out unpaid can be tried again or cancelled', async (
   await page.evaluate(() => { (window as unknown as { stripeLost: boolean }).stripeLost = true; });
   await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click();
   await expect(page.getByText('We could not tell whether this payment went through.', { exact: false })).toBeVisible(); await expect(cancel(page)).toHaveCount(0);
-  await page.clock.runFor(4 * 60_000); await expect(cancel(page)).toBeVisible(); await expect(again(page).or(page.getByRole('button', { name: 'Pay $5.00', exact: true })).first()).toBeVisible();
+  await page.clock.runFor(4 * 60_000); await expect(cancel(page)).toBeVisible();
+  // Nothing tells the customer to wait beside a button that tries again.
+  await expect(page.getByText('wait for it before you try again', { exact: false })).toHaveCount(0); await expect(page.getByText('We have not received this payment yet.', { exact: true })).toBeVisible(); await expect(page.getByText('Checking payment', { exact: true })).toHaveCount(0);
+  await expect(again(page).or(page.getByRole('button', { name: 'Pay $5.00', exact: true })).first()).toBeVisible();
   expect(phone.posts.filter(path => path === '/api/orders')).toHaveLength(1);
 });
 
@@ -170,6 +214,41 @@ test('an old warning about cancelling goes as soon as the payment is there', asy
   const text = (await warning.textContent())!;
   await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click(); phone.order = 'paid';
   await expect(page.getByText('Payment received. Your bundle is ready;', { exact: false })).toBeVisible({ timeout: 15_000 }); await expect(page.getByText(text, { exact: true })).toHaveCount(0);
+});
+
+for (const late of [false, true]) test(`a checkout that cannot be cancelled because it is paid ${late ? 'a moment later' : 'already'} leads to the Wi-Fi by itself`, async ({ page }) => {
+  const phone = await paidPhone(page, { before: (path, route) => {
+    if (!path.endsWith('/expire-unused')) return false;
+    if (!late) phone.order = 'paid';
+    void route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'payment_in_progress' }) }); return true;
+  } });
+  await page.goto(`/connect#wifi?${atFarm}`); await page.goto('/#checkout?bundle=flex');
+  await page.getByRole('button', { name: /^Continue to pay/ }).click(); await cancel(page).click();
+  if (late) {
+    // The service says that money is on its way, so nothing here offers to pay or cancel it once more.
+    await expect(page.getByText('This payment has already started, so it cannot be cancelled.', { exact: false })).toBeVisible(); await confirming(page);
+    await expect(cancel(page)).toHaveCount(0); await expect(again(page)).toHaveCount(0); await expect(page.getByRole('button', { name: 'Pay $5.00', exact: true })).toHaveCount(0);
+    phone.order = 'paid';
+  }
+  await online(page); expect(phone.credentials).toEqual([farm.nasId]); expect(phone.posts.filter(path => path.endsWith('/checkout'))).toHaveLength(1);
+});
+
+test('a payment that never began is not taken for one that was sent when the page opens again', async ({ page }) => {
+  let began = true, down = false;
+  const phone = await paidPhone(page, { before: (path, route) => {
+    if (!path.endsWith('/status') || !path.startsWith('/api/orders/') || began && !down) return false;
+    void (down ? route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"service_unavailable"}' }) : route.fulfill({ contentType: 'application/json', body: JSON.stringify({ order: { id: path.split('/')[3], bundle_id: flex.id, price_minor: flex.price_minor, currency: 'USD', status: 'awaiting_payment', quote_expires_at: new Date(Date.now() + 86400_000).toISOString(), purchase_mode: 'checkout' },
+      attempts: [{ id: 'abababab-abab-4bab-8bab-abababababab', state: 'failed', failureCode: null }], entitlementId: null, entitlementRevokedAt: null, fulfillmentState: 'unconfirmed', simulation: false }) }));
+    return true;
+  } });
+  await page.goto('/#checkout?bundle=flex'); await page.getByRole('button', { name: /^Continue to pay/ }).click();
+  await page.evaluate(() => { (window as unknown as { stripeLost: boolean }).stripeLost = true; });
+  await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click(); await expect(page.getByText('We could not tell whether this payment went through.', { exact: false })).toBeVisible();
+  // The attempt was given up, and the service knows of none that reached the bank.
+  await page.evaluate(() => { for (const key of Object.keys(sessionStorage)) if (key.includes(':checkout:')) sessionStorage.removeItem(key); }); began = false;
+  await expect(page.getByText('The payment did not go through. Nothing was charged.', { exact: false })).toBeVisible({ timeout: 15_000 });
+  down = true; await page.reload(); await expect(cancel(page)).toBeVisible();
+  await expect(page.getByText('We could not tell whether this payment went through.', { exact: false })).toHaveCount(0); expect(phone.order).toBe('open');
 });
 
 const noBalance = 'We can’t confirm your balance right now';
@@ -194,6 +273,30 @@ test('a balance request that stops because the phone goes to the router is not c
   await page.goto(`/connect#wifi?${atFarm}`); await page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
   await online(page); expect(form).toBe(true); expect(phone.credentials).toHaveLength(1); expect(told).toEqual([]);
   await page.unrouteAll({ behavior: 'ignoreErrors' });
+});
+
+test('a router page that never answers does not leave Safari with a page that cannot read anything', async ({ page }) => {
+  // On mobile data the way to the router's page hangs, and Safari refuses every request of this page until it ends.
+  const phone = await paidPhone(page, { bundle: waiting() }), told = await watchFor(page, [noBalance]);
+  await page.addInitScript(() => {
+    let going = false; const ask = window.fetch.bind(window), stop = window.stop.bind(window);
+    addEventListener('submit', event => { going ||= (event.target as HTMLFormElement).action.endsWith('/login'); }); window.stop = () => { going = false; stop(); };
+    window.fetch = (...request) => going ? Promise.reject(new TypeError('Load failed')) : ask(...request);
+  });
+  let asked = 0; await page.route(routerLogin, () => { asked++; });
+  await page.goto(`/connect#wifi?${atFarm}`); await page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
+  await expect.poll(() => asked).toBe(1); await page.waitForTimeout(1_000); const before = phone.asked.filter(path => path === '/api/usage').length;
+  await expect.poll(() => phone.asked.filter(path => path === '/api/usage').length, { timeout: 16_000 }).toBeGreaterThan(before);
+  await expect(page.getByRole('button', { name: 'Connect now →' })).toBeEnabled(); await expect(page.getByText('Not connected', { exact: true })).toBeVisible(); expect(told).toEqual([]);
+  // What is missing is the Wi-Fi, so that is said instead of a sign-in that goes nowhere.
+  await expect(page.getByText('Join PasoFi Wi-Fi on this phone and turn off mobile data, then tap Connect now.', { exact: true })).toBeVisible(); await expect(page.getByText('Signing you in to PasoFi Wi-Fi…', { exact: true })).toHaveCount(0);
+});
+
+test('a router link that names no hotspot leaves one step, and it is said once', async ({ page }) => {
+  const phone = await paidPhone(page, { bundle: waiting() });
+  await page.goto('/connect#wifi?reconnect=1');
+  await expect(page.getByText('One more step: choose your hotspot, then tap Connect now.', { exact: true })).toBeVisible(); await expect(page.getByText('Your phone has to be on the PasoFi Wi-Fi.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/choose your (?:PasoFi )?hotspot/i)).toHaveCount(1); expect(phone.credentials).toEqual([]);
 });
 
 test('a balance that really could not be read is still said', async ({ page }) => {

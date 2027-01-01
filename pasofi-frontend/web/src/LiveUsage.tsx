@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { noteBundleInUse } from './bundle-end';
 import { api, ApiError, unanswered } from './api';
-import { isLeavingPage } from './page-leaving';
+import { isLeavingPage, requestAnswered, stayOnPage } from './page-leaving';
 import { localDate } from './business';
 import { dataAmount, validityLabel } from './usage-format';
 export { dataAmount } from './usage-format';
@@ -41,13 +41,14 @@ export function useLiveUsage(customerId: string | null, active: boolean, entitle
       if (inFlight && !force) return;
       // A manual or post-mutation refresh supersedes any read that began before the mutation.
       if (inFlight) pause();
-      const request = ++requestNumber, abort = new AbortController(); controller = abort; inFlight = true; setRefreshing(true);
+      const request = ++requestNumber, began = performance.now(), abort = new AbortController(); controller = abort; inFlight = true; setRefreshing(true);
       const accepts = () => current() && request === requestNumber && !abort.signal.aborted;
       try {
         const ids = [...new Set(latest.current.entitlementIds)].filter(id => uuid.test(id)).slice(0, 100);
         const contractVersion = allowanceContractVersion();
         const result = await api<unknown>(`/api/usage${ids.length ? `?entitlementIds=${encodeURIComponent(ids.join(','))}` : ''}`, { signal: abort.signal });
         if (!accepts()) return;
+        requestAnswered(began);
         if (record(result) && typeof result.customerId === 'string' && result.customerId !== owner) throw new ApiError(401, 'session_changed');
         if (!validUsageSnapshot(result, contractVersion)) throw Error('invalid_usage_snapshot');
         receivedAt.current = performance.now(); failures = 0; retryAt = 0; setClock(receivedAt.current); setSnapshot(result); setFailed(false); setReadFailed(false); setUnconfirmed(false); setLineLost(false); latest.current.onSnapshot(result);
@@ -56,6 +57,7 @@ export function useLiveUsage(customerId: string | null, active: boolean, entitle
         if (!accepts()) return;
         const noAnswer = unanswered(error) && !(error instanceof ApiError);
         if (noAnswer && isLeavingPage()) return;
+        if (noAnswer && stayOnPage()) { setTimeout(() => void run(true)); return; }
         if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) {
           stopped = true; ++requestNumber; abort.abort(); receivedAt.current = null; setSnapshot(null); setRefreshing(false); setUpgradeRequired(true);
         } else if (error instanceof ApiError && error.status === 401) {
