@@ -31,7 +31,7 @@ import WhatsAppLink from './WhatsAppLink';
 import { cardFormUnavailableMessage, prepareStripeForm, stripeFormReachable } from './stripe-reachability';
 import OnesaCustomerSignIn from './OnesaCustomerSignIn';
 import StaffEntry from './StaffEntry';
-import { captiveBrowser, type ReconnectRequest } from './reconnect';
+import { captiveBrowser, windowMayFilm, type ReconnectRequest } from './reconnect';
 import { askRouter, routerStatusPage } from './router-reachability';
 import { hotspotNow, iphoneSignInWindow, readHotspotHint, reconnectLink } from './hotspot-hint';
 import { followOnesaLogout, type LogoutResponse } from './onesa-browser-logout';
@@ -1303,8 +1303,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
 
     {tab === 'voucher' && !upgradeRequired && <section className="workspace-card customer-voucher-card">
       {!capabilities.vouchers ? <div className="customer-voucher-paused"><p className="notice" role="status">Voucher redemption is currently paused.</p><button className="secondary" onClick={buyData}>Browse bundles</button></div>
-        : <VoucherForm code={voucherCode} onCode={code => { setVoucherCode(code); if (message === voucherFormatMessage) setMessage(''); }} invalid={message === voucherFormatMessage} busy={busy} camera={!captiveBrowser()}
-          blocked="The camera is blocked. Allow the camera for this website in your browser, then scan again. Or enter the code."
+        : <VoucherForm code={voucherCode} onCode={code => { setVoucherCode(code); if (message === voucherFormatMessage) setMessage(''); }} invalid={message === voucherFormatMessage} busy={busy} camera={windowMayFilm()}
+          blocked={captiveBrowser() ? undefined : 'The camera is blocked. Allow the camera for this website in your browser, then scan again. Or enter the code.'}
           help={unknown ? 'Your bundle’s time starts when you first connect.' : owner && !guestSession ? 'The bundle goes on your account, so you can use it on all your devices. Its time starts when you first connect.' : 'The bundle is saved on this device and starts when you first connect.'}
           onSubmit={redeem} onScanned={code => { setVoucherCode(code); void redeem(undefined, undefined, undefined, code); }} onProblem={text => text ? showProblem(text) : setMessage('')} />}
       {capabilities.vouchers && !checking && (!owner || guestSession) && !memberSignInRequired && <div className="customer-voucher-account"><span>Want it on all your devices? Use an account before you redeem.</span><OnesaCustomerSignIn compact reserve guest={guestSession} /></div>}

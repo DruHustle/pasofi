@@ -78,6 +78,14 @@ async function phone(page: Page, { shows = printed, refuse, lateBalance = 0, con
 const fromRouterPage = `/connect#voucher?nas=${lawfield.nasId}`;
 const scan = (page: Page) => page.getByRole('button', { name: 'Scan voucher', exact: true });
 const field = (page: Page) => page.getByLabel('Voucher code', { exact: true });
+const redeemButton = (page: Page) => page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true });
+/** The large button, first in its card and as wide as the card, whatever happened before. */
+async function scanStands(page: Page, main = true) {
+  await expect(scan(page)).toBeEnabled(); await expect(scan(page)).toHaveClass(main ? 'primary' : 'secondary');
+  const box = (await scan(page).boundingBox())!, card = (await page.locator('.customer-voucher-scan').boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(52); expect(Math.abs(box.width - card.width)).toBeLessThan(1); expect(Math.abs(box.y - card.y)).toBeLessThan(1);
+}
+const noCamera = (page: Page) => page.getByText('This window can’t open the camera. Open your phone’s Camera app and point it at the QR code on the voucher, or enter the code here.', { exact: true });
 const connectButton = (page: Page) => page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
 // The large button of a phone that PasoFi could not connect by itself.
 const connectNow = (page: Page) => page.getByRole('button', { name: 'Connect now', exact: true });
@@ -265,7 +273,9 @@ for (const [reason, says] of [['NotAllowedError', 'The camera is blocked. Allow 
     await expect(page.getByText(says)).toBeVisible();
     await expect(page.getByRole('dialog', { name: 'Scan voucher' })).toHaveCount(0);
     await expect(field(page)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Scan the voucher instead' })).toBeVisible();
+    // The button stays, so the camera can be tried again at once after allowing it.
+    await scanStands(page); await expect(noCamera(page)).toHaveCount(0);
+    await scan(page).click(); await expect(page.getByText(says)).toBeVisible(); await scanStands(page);
     expect(state.redeemed).toEqual([]);
   });
 }
@@ -279,9 +289,26 @@ test('closing the camera leads to the field, and scanning stays possible', async
   await expect(close).toBeFocused(); await expect(close).toBeInViewport();
   await close.click();
   await expect(view).toHaveCount(0); await expect(field(page)).toBeFocused();
-  await page.getByRole('button', { name: 'Scan the voucher instead' }).click();
+  await scanStands(page);
+  await scan(page).click();
   await expect(view).toBeVisible();
   await page.keyboard.press('Escape'); await expect(view).toHaveCount(0);
+  await scanStands(page);
+});
+
+test('the scan button stays in its place while a code is typed, and the code is then redeemed first', async ({ page }) => {
+  await phone(page); await page.goto('/#voucher'); await scanStands(page);
+  const before = (await scan(page).boundingBox())!;
+  await page.getByRole('button', { name: 'Enter the code instead' }).click(); await expect(field(page)).toBeFocused();
+  await scanStands(page); await expect(redeemButton(page)).toHaveClass('secondary');
+  await field(page).pressSequentially('ABCD'); await expect(field(page)).toBeFocused();
+  await scanStands(page, false); await expect(redeemButton(page)).toHaveClass('primary');
+  await field(page).fill(''); await scanStands(page); await expect(field(page)).toBeFocused();
+  expect((await scan(page).boundingBox())!).toEqual(before);
+  // With the keyboard it comes before the field, and neither small phones nor large text push it out of the card.
+  await page.keyboard.press('Shift+Tab'); await expect(scan(page)).toBeFocused();
+  await page.setViewportSize({ width: 320, height: 568 }); await page.addStyleTag({ content: 'html{font-size:200%}.customer-voucher-card :is(button,p,h3,label){font-size:28px!important}' });
+  await scanStands(page); expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 
 test('a refused voucher says why and keeps the scanned code for another try', async ({ page }) => {
@@ -323,30 +350,52 @@ test('the tick and the cross stand still for people who asked for less motion', 
   expect(await mark.evaluate(element => [element, ...element.querySelectorAll('path')].map(part => getComputedStyle(part).animationName))).toEqual(['none', 'none', 'none']);
 });
 
-test('a window without a camera offers the field alone', async ({ page }) => {
+test('a window without a camera says in the button’s place how to scan, with the field below', async ({ page }) => {
   await phone(page, { shows: null });
   await page.goto('/#voucher');
   await expect(field(page)).toBeVisible();
   await expect(page.getByRole('button', { name: /^Scan/ })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Scan voucher', exact: true })).toBeVisible(); await expect(noCamera(page)).toBeVisible();
+  expect((await noCamera(page).boundingBox())!.y).toBeLessThan((await field(page).boundingBox())!.y); await expect(redeemButton(page)).toHaveClass('primary');
 });
 
 test('a voucher opened from its QR code is filled in and only needs the button', async ({ page }) => {
   const state = await phone(page);
   await page.goto(`/connect#voucher?code=${code}`);
-  await expect(field(page)).toHaveValue(code);
-  await expect(scan(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue(code); await expect(redeemButton(page)).toHaveClass('primary');
+  // Another voucher can be scanned as well, with the same large button in the same place.
+  await scanStands(page, false);
   expect(state.redeemed).toEqual([]);
 });
 
-test.describe('in a phone’s Wi-Fi sign-in window', () => {
-  test.use({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148' });
-  test('the field comes first, because that window opens no camera', async ({ page }) => {
-    const state = await phone(page);
+// Android's sign-in window and a page inside another app have the camera function and refuse it; they look the same.
+const iphoneWindow = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+const androidWindow = 'Mozilla/5.0 (Linux; Android 14; SM-A155F; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0.0.0 Mobile Safari/537.36';
+for (const [what, userAgent, shows] of [['an iPhone', iphoneWindow, null], ['an Android phone', androidWindow, { fails: 'NotAllowedError' }]] as const) test.describe(`in the Wi-Fi sign-in window of ${what}`, () => {
+  test.use({ userAgent });
+  test('the page says how to scan instead of offering a button that never works', async ({ page }) => {
+    const state = await phone(page, { shows });
     await page.goto(fromRouterPage);
-    await field(page).fill(code);
+    await expect(noCamera(page)).toBeVisible(); await expect(page.getByRole('heading', { name: 'Scan voucher', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /^Scan/ })).toHaveCount(0);
-    await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+    await field(page).fill(code); await redeemButton(page).click();
     await online(page);
     expect(state.credentials.map(({ nasId }) => nasId)).toEqual([lawfield.nasId]);
+  });
+});
+test.describe('in a page opened inside another app on an iPhone', () => {
+  test.use({ userAgent: iphoneWindow });
+  test('the scan button is there when that window has a camera', async ({ page }) => {
+    const state = await phone(page);
+    await page.goto(fromRouterPage); await scanStands(page); await scan(page).click(); await online(page);
+    expect(state.redeemed).toEqual([{ code, reopen: true }]);
+  });
+  test('a refused camera leads to the phone’s own camera, because such a window has no setting for it', async ({ page }) => {
+    await phone(page, { shows: { fails: 'NotAllowedError' } });
+    await page.goto('/#voucher'); await scan(page).click();
+    await expect(noCamera(page)).toBeVisible(); await expect(field(page)).toBeVisible();
+    await expect(page.getByText('Allow the camera', { exact: false })).toHaveCount(0); await expect(scan(page)).toHaveCount(0);
+    // A screen reader goes on at the explanation, not at the top of the page.
+    await expect(page.locator('.customer-voucher-no-camera')).toBeFocused();
   });
 });
