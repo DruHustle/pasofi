@@ -40,6 +40,10 @@ for (const width of [320, 390, 1280]) {
     await expect(policy.getByText('Sign in to keep your purchases.', { exact: false })).toHaveCount(1);
     await expect(policy.getByText('sign-in and device records', { exact: false })).toHaveCount(1);
     await expect(policy.getByText('while your account or purchases remain active', { exact: false })).toHaveCount(1);
+    await expect(policy.getByText('We delete it 30 days after the phone’s last connection. It also stops when nobody is signed in with that bundle any more, when you use the bundle on another phone, or when you delete your account. After you tap Disconnect, the phone does not come back by itself; it stays offline until someone taps Connect on it.', { exact: false })).toHaveCount(1);
+    // Another window or phone can still be signed in with the same bundle, so signing out here promises nothing about this phone.
+    await expect(policy.getByText('Signing out ends the current session; it does not erase your account, purchases or usage history.', { exact: false })).toHaveCount(1);
+    await expect(policy).not.toContainText(/no longer recognises this phone|stops working when you sign out/);
     await expect(policy).not.toContainText(/recovery key|account reference|recovery details/i);
     await page.reload();
     await expect(policy.getByRole('heading', { name: 'Privacy information', exact: true })).toBeVisible();
