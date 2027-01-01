@@ -164,7 +164,15 @@ test('MAC trial, bypass bindings and local accounts remain visible policy except
   for (const code of ['repeatable_mac_trial', 'mac_or_ip_bypass_binding', 'local_hotspot_users']) assert.ok(has(result, code, 'policy-exception'));
   assert.equal(result.status, 'review-required'); assert.equal(result.customerServiceQualified, false);
   assert.deepEqual(snapshot, before);
-  for (const method of ['http-pap', 'http-chap', 'mac', 'cookie', 'mac-cookie']) {
+  // Known phones (portal/known-phones): allowed beside HTTPS, and always named in the report.
+  const known = fixture(); known.tables.profiles[0]['login-by'] = 'mac,https,trial';
+  assert.ok(has(report(known), 'sign_in_by_wifi_address', 'policy-exception'));
+  assert.ok(!has(report(known), 'paid_authentication_contract', 'unsafe'));
+  const alone = fixture(); alone.tables.profiles[0]['login-by'] = 'mac';
+  assert.ok(has(report(alone), 'paid_authentication_contract', 'unsafe'));
+  const local = fixture(); local.tables.profiles[0]['login-by'] = 'mac,https'; local.tables.profiles[0]['use-radius'] = 'false';
+  assert.ok(has(report(local), 'paid_authentication_contract', 'unsafe'), 'a router may never decide by itself');
+  for (const method of ['http-pap', 'http-chap', 'cookie', 'mac-cookie']) {
     const altered = fixture(); altered.tables.profiles[0]['login-by'] = 'https,' + method;
     assert.ok(has(report(altered), 'paid_authentication_contract', 'unsafe'));
   }
