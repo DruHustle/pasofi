@@ -17,7 +17,7 @@ $(if login-by == 'trial')
 $(endif)
 <p class="fine">To buy a voucher, ask your local PasoFi agent.</p></section><footer><a href="/logout">Disconnect</a><br>Need a hand? <a href="tel:+263715092221">Call PasoFi</a></footer></main><dialog id="expiry" aria-labelledby="expiry-title" data-left="$(session-time-left-secs)">
 $(if login-by == 'trial')
-<h2 id="expiry-title">You have used up your free minutes for today.</h2><p id="expiry-text">Wait for tomorrow or buy a bundle to continue.</p><a class="button" href="https://hotspot.pasofi.mobile.onesa.eu/connect#bundles" autofocus>View bundles</a>
+<h2 id="expiry-title">You have used up your free minutes for today.</h2><p id="expiry-text">PasoFi does not answer. Join the Wi-Fi again.</p><a class="button" href="https://hotspot.pasofi.mobile.onesa.eu/connect#bundles" autofocus>View bundles</a>
 $(else)
 <h2 id="expiry-title">This session has ended.</h2><p id="expiry-text">Bundle time or data left? Reconnect to continue.</p><a class="button" href="https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&amp;via=login.pasofi.mobile.onesa.eu" autofocus>Reconnect my bundle</a><a class="button secondary" href="https://hotspot.pasofi.mobile.onesa.eu/connect#bundles">View bundles</a>
 $(endif)

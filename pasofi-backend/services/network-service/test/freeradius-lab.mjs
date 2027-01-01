@@ -22,7 +22,7 @@ test('production RADIUS rules: sign-ins by address, raw octets, reasons and the 
  const s=await site(),name=`pasofi-known-phones-radius-${port}`,dir=mkdtempSync(join(tmpdir(),'pasofi-known-phones-radius-')),secret=randomBytes(32).toString('hex'),seen=[];
  let started=false;
  try{
-  await s.listen({port,seen});
+  const service=await s.listen({port,seen});
   const nas={nasId:s.nasId,siteId:s.siteId,clientName:s.clientName,siteName:'Made-up site',routerTunnelIp:'10.77.254.2',loginUrl:'https://login.example.com/login'};
   const files={'clients.conf':renderClients({serverTunnelIp:'10.77.254.1',nases:[nas]},{[s.clientName]:secret}).replace('10.77.254.2/32','127.0.0.1/32'),
    'rest.conf':readFileSync(production+'rest.conf','utf8').replaceAll('radius-api:3443',`radius-api:${port}`),radius_bind_ip:'10.77.254.1\n',
@@ -83,6 +83,18 @@ test('production RADIUS rules: sign-ins by address, raw octets, reasons and the 
    console.log(`${many} phones at once: ${accepted} accepted in ${Date.now()-started} ms`);
    assert.equal(accepted,many,summary);
   }
+  // While the service is being replaced, the question of the first page gets words that are no answer
+  // of PasoFi (see login.js), nobody else gets any, and nobody gets in. Then everything goes on.
+  const words=()=>Promise.all([phone,s.phone()].flatMap(one=>['again-','start-'].map(word=>ask(one,word))));
+  const silent=async()=>{
+   for(const reply of await words()){assert.match(reply,/Received Access-Reject/);assert.match(reply,/Reply-Message = "PasoFi is not responding"/);signed(reply);}
+   for(const reply of [await ask(phone),await ask({address:phone.address.replaceAll(':','-')},'again-'),await ask({address:`${phone.address}:00`},'again-'),await signIn(`User-Password = "${details.password}"`)]){
+    assert.match(reply,/Received Access-Reject/);assert.doesNotMatch(reply,/Reply-Message/);}
+  };
+  await service.close();await silent();
+  const without=await s.listen({port,pool:{connect:async()=>{throw Error('away');},query:async()=>{throw Error('away');}}});await silent();await without.close();
+  await s.listen({port,seen});assert.match(await ask(s.phone(),'again-'),/Received Access-Reject[\s\S]*Reply-Message = "PF:none"/);
+
   const questions=seen.filter(body=>body['Calling-Station-Id']&&!body['Acct-Status-Type']);assert.ok(questions.length>=9);
   for(const body of questions)for(const raw of ['CHAP-Challenge','CHAP-Password','Message-Authenticator'])assert.ok(!(raw in body),`${raw} must not leave FreeRADIUS`);
   const log=execFileSync('docker',['logs',name],{encoding:'utf8',stdio:['ignore','pipe','pipe']});

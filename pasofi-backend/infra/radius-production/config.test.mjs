@@ -23,6 +23,20 @@ test('FreeRADIUS can ask about 32 phones at the same moment, in production and i
   const pool=Object.fromEntries(rest.match(/^ pool \{\n([^}]*)^ \}$/m)[1].trim().split('\n').map(line=>line.trim().split(' = ')));
   assert.deepEqual(pool,{start:'1',min:'1',spare:'1',max:'32',uses:'0',lifetime:'0',idle_timeout:'60'});
 });
+test('while nobody answers FreeRADIUS, only the first page gets words with the refusal, and they are not PasoFi’s own',async()=>{
+  const read=path=>readFile(new URL(path,import.meta.url),'utf8');
+  const [rules,lab,page]=await Promise.all(['default.conf','../../pasofi-radius/lab/default.conf','../../pasofi-routeros/portal/welcome/login.js'].map(read));
+  assert.equal(rules,lab,'the lab tries the production rules');
+  const authorize=rules.match(/^ authorize \{\n([\s\S]*?)^ \}$/m)[1].replace(/^ *#.*\n/gm,'');
+  // Without its own priority a failure ends the section before anything can be said.
+  assert.match(authorize,/^  rest \{\n   fail = 1\n  \}\n  if \(ok \|\| updated\) \{\n   update control \{\n    Auth-Type := Accept\n   \}\n  \}\n  elsif \(fail && /m);
+  const [,names,words]=authorize.match(/^  elsif \(fail && &User-Name =~ \/(.*)\/\) \{\n   update reply \{\n    &Reply-Message := "([^"]+)"\n   \}\n   reject\n  \}\n  else \{\n   reject\n  \}\n$/m);
+  for(const name of ['again-02:00:00:00:01:0A','start-02:00:00:00:01:0A'])assert.match(name,new RegExp(names));
+  for(const name of ['02:00:00:00:01:0A','T-02:00:00:00:01:0A','again-02:00:00:00:01:0A:00','again-person','again-02:00:00:00:01:0A\n','x again-02:00:00:00:01:0A'])assert.doesNotMatch(name,new RegExp(names));
+  // The page takes these two beginnings for an answer of PasoFi, and the other two for a busy router.
+  assert.ok(page.includes('told=/^(PF:|invalid)/')&&page.includes('routerBusy=/^(already|config)/'));
+  assert.doesNotMatch(words,/^(PF:|invalid|already|config)/);assert.ok(words.length<40);
+});
 test('NAS registrations are explicit, disabled and reject ambiguous identity or injected material',()=>{
   const original=fixture();assert.equal(validateRegistry(original),original);
   for(const change of [{secret:'x'},{serverTunnelIp:'0.0.0.0'},{serverTunnelIp:'127.0.0.1'},{nases:[]},{nases:[original.nases[0],original.nases[0]]}])assert.throws(()=>validateRegistry({...fixture(),...change}));

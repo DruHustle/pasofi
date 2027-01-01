@@ -18,23 +18,26 @@ if(date&&date>0){ends.lastElementChild.textContent=date.toLocaleString('en-GB',{
 // Data runs out without a countdown: ask the router once when the customer comes back here.
 if(paid)document.addEventListener('visibilitychange',()=>{if(!document.hidden)fetch('/api',{cache:'no-store'}).then(r=>r.json()).then(s=>{if(s.captive===true)location.replace('/login');}).catch(()=>{});});
 if(!duration||!Number.isSafeInteger(seconds)||seconds<0||(!seconds&&!remaining))return;
-const deadline=Date.now()+seconds*1000;let timer,warned=false,expired=false,shown=false,asked=0,offline=0;
-// The dialog holds the matching ended-session wording for this login type.
+const deadline=Date.now()+seconds*1000;let timer,next,warned=false,expired=false,asked=0;
+// The dialog holds the matching wording for this login type: the connection with a bundle has ended,
+// or nobody answers after the free time.
 function show(){
-if(shown)return;
-shown=true;message.textContent=g('expiry-text').textContent;
+message.textContent=g('expiry-text').textContent;
 if(typeof dialog.showModal==='function')dialog.showModal();
 }
 // The end of the free time need not be the end of the connection: a bundle takes over by itself if
 // PasoFi could not be reached when this phone joined, or if it was bought in another window. About a
 // second after the end the router forgets the phone. It holds the phone's next request until PasoFi
 // has answered, so this question also wakes the bundle of a phone that asks for nothing else.
-// "Wait for tomorrow or buy" must not flash up before that, so the dialog opens with the second
-// "not online", about four seconds after the end, and after eight if there is no answer at all.
+// If the phone is not online, the router cannot say why: there may be no bundle, or it is paused, or its
+// last connection is still closing. login.html asks PasoFi and has the words for every case. It opens
+// only after an answer, and after it has loaded here once. While the router holds the phone, which
+// takes up to ten seconds if PasoFi is away, the browser would show an error of its own. Without any
+// answer for twenty seconds the phone has most likely left the Wi-Fi.
 function ask(){
-if(++asked<6)setTimeout(ask,2000);
-if(asked===4)show();
-fetch('/api',{cache:'no-store'}).then(r=>r.json()).then(s=>{if(s.captive===false)location.replace('/status');else if(++offline===2)show();}).catch(()=>{});
+next=setTimeout(ask,++asked<10?2000:10000);
+if(asked===10)show();
+fetch('/api',{cache:'no-store'}).then(r=>r.json()).then(s=>s.captive===false?'/status':fetch('/login',{cache:'no-store'}).then(()=>'/login')).then(to=>{if(next){clearTimeout(next);next=0;location.replace(to);}}).catch(()=>{});
 }
 function update(){
 if(expired||document.hidden)return;

@@ -79,12 +79,13 @@ with an accept or with HTTP 401 and a `Reply-Message`:
 
 | `Reply-Message` | Meaning |
 | --- | --- |
-| `PF:wait` | The last connection is not settled yet, the customer is moving to another phone, the router asked too often, the phone was let in too often, or a service did not answer clearly; ask again |
+| `PF:wait` | The last connection is not settled yet, the customer is moving to another phone, the router asked too often, the phone was let in too often, or the ledger did not answer; ask again |
 | `PF:used-up` | The bundle ended and no other one is waiting |
 | `PF:next` | The bundle ended and another one that works at this site waits; only `start-` begins it |
 | `PF:paused` | The customer pressed Disconnect; only `start-` or an ordinary sign-in ends that |
 | `PF:review` | The account is under review |
 | `PF:none` | Unknown phone, no open account session, or no bundle for this site |
+| `PasoFi is not responding` | Not from this service but from FreeRADIUS, when this service does not answer or answers with an error. Only for `again-` and `start-`. The router's page takes it for "no answer", not for "no bundle" |
 | none | The switch is off, or the names differ. The router's page takes this for "no bundle" |
 
 A refusal must stay an HTTP 401: FreeRADIUS turned a 200 with `Auth-Type` Reject
