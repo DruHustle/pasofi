@@ -2078,7 +2078,7 @@ for (const [what, scanned, later] of [['voucher', true, false], ['bundle', false
 });
 test('Buy shows the code again that is still waiting for the agent, also after the app was closed', async ({ page, appURL }) => {
   const desk = cashDesk(); await nativeApp(page, desk.respond);
-  await page.goto(appURL); await chooseInCatalogue(page, small); await getCode(page).click();
+  await page.goto(appURL); await chooseInCatalogue(page, small); await getCode(page).click(); await expect(codeCard(page).locator('.pairing-qr')).toBeVisible();
   await expect(codeCard(page).getByText(desk.codes[0].code, { exact: true })).toBeVisible();
   await closedBySystem(page); await chooseInCatalogue(page, small);
   await expect(codeCard(page).getByText(desk.codes[0].code, { exact: true })).toBeVisible(); await expect(getCode(page)).toHaveCount(0);
