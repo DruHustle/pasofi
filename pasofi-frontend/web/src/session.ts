@@ -2,6 +2,7 @@ import { clearAgentCheckout } from './agent-checkout';
 import { api, ApiError } from './api';
 import { forgetBundleEnd } from './bundle-end';
 import { clearNetworkRequest } from './network-request';
+import { forgetOpenCashCode } from './purchase-notes';
 import { onesaLogoutHeaders, type LogoutResponse } from './onesa-browser-logout';
 
 // A retry secret can recreate its session cookie. Never put it in a URL or localStorage.
@@ -166,7 +167,7 @@ const channel = (() => { try { return typeof BroadcastChannel !== 'undefined' ? 
 export function clearSessionSecrets() {
   ++sessionRevision; clearCustomerProfile(); creating = null; cancelRenewal();
   try { localStorage.removeItem(renewalKey); } catch { /* Renewal is optional. */ }
-  clearAgentCheckout(); forgetBundleEnd();
+  clearAgentCheckout(); forgetBundleEnd(); forgetOpenCashCode();
   browserSessionCheck = null;
   clearNetworkRequest();
   try {

@@ -5,6 +5,8 @@ import { capturePrintedVoucher } from './printed-voucher';
 import { captureReconnectRequest, forgetReconnectRequest, pendingReconnectRequest, type ReconnectRequest } from './reconnect';
 import { captureHotspotHint } from './hotspot-hint';
 import { captureStaffSignInWish, takeStaffSignInWish } from './staff-sign-in-wish';
+import { usePaidWaiting } from './paid-waiting';
+import ReadyBundle from './ReadyBundle';
 import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { correctStaffAddress, resumeRegistration, staffEntry } from './registration';
 import { clearLoginRouteIssuer } from './login-route';
@@ -284,6 +286,9 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
   // Not while they already buy, pay or redeem, and not in the staff workspace.
   const bundleEnd = useBundleEnd(!!purchase || (workspace === 'customer' && ['voucher', 'purchase', 'receipt'].includes(customerTab)) || workspace === 'staff' || workspace === 'handoff' || view === 'recover', customerHere, workspace === 'customer' && customerTab === 'wifi');
   const usedUp = bundleEnd.ended;
+  // Home, Bundles, the Wi-Fi page and the buying pages say so when a paid bundle is waiting, so that nobody buys it twice.
+  const offersBundles = !purchase && customerSession !== 'signed-out' && (workspace === 'customer' ? customerTab === 'purchase' || customerTab === 'receipt' : !workspace && ['home', 'bundles', 'connect'].includes(view));
+  const foundWaiting = usePaidWaiting(offersBundles, capabilities), paidWaiting = offersBundles ? foundWaiting : null;
   const customerNavigate = (tab: CustomerTab, bundleId?: string) => {
     setCustomerTab(tab); if (bundleId !== undefined) setCheckoutBundle(null);
     setLocation(customerView[tab], bundleId ?? checkoutBundle?.id ?? requestedBundleId, customerTab === tab);
@@ -330,7 +335,7 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
     : workspace === 'handoff'
       ? <Handoff close={closeWorkspace} recovered={() => { if (capabilities) openCustomer(); else { setWorkspace(null); setPurchase('access'); } }}/>
       : workspace === 'customer' && capabilities
-        ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} printedVoucher={printedVoucher} onSessionStatus={setCustomerSession} onAccountDeleted={accountDeleted} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} onStaff={button => openUtility('staff', button)} staffEntryDue={staffEntryDue} reconnect={reconnect} onReconnectHandled={() => { forgetReconnectRequest(); setReconnect(null); }} startConnect={startConnect} onStartConnect={() => setStartConnect(false)}/>
+        ? <CustomerAccess key={customerTab === 'recovery' ? 'account' : 'customer'} close={closeWorkspace} capabilities={capabilities} selectedBundle={checkoutBundle} requestedBundleId={requestedBundleId} initialTab={customerTab} printedVoucher={printedVoucher} onSessionStatus={setCustomerSession} onAccountDeleted={accountDeleted} onNavigate={customerNavigate} onBuyData={() => navigate('bundles')} onStaff={button => openUtility('staff', button)} staffEntryDue={staffEntryDue} reconnect={reconnect} onReconnectHandled={() => { forgetReconnectRequest(); setReconnect(null); }} startConnect={startConnect} onStartConnect={() => setStartConnect(false)} paidWaiting={paidWaiting}/>
         : null;
 
   return <div className={`pf-app${workspace === 'staff' ? ' pf-app--staff' : ''}`} data-sentry-block={workspace || purchase || view === 'connect' ? '' : undefined}>
@@ -343,6 +348,7 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
       {notice && <div className="connection-notice" role="status">{notice}</div>}
       {showServiceStatus && <div className="demo pf-service-status" role="status" aria-live="polite" data-status={capabilitiesError ? 'unavailable' : !capabilities ? 'checking' : capabilities.demo ? 'demo' : capabilities.staffSales || capabilities.paymentCheckout || capabilities.networkAccess ? 'available' : 'preparation'}><span className="pf-status-dot"/><span><strong>{serviceLabel}</strong><span className="pf-service-detail">{serviceDetail}</span></span>{capabilitiesError && <button onClick={refreshCapabilities}>Retry service status</button>}</div>}
       <ScreenBoundary screen={`${view}:${workspace ?? ''}:${purchase ? 'purchase' : ''}:${catalogueAttempt}`} onBrowse={() => navigate('bundles', undefined, { resetCatalogue: true })} staffEntry={accountStaffEntry}>
+      {!workspace && paidWaiting && <ReadyBundle bundle={paidWaiting} connect={() => { openCustomer('wifi'); setStartConnect(true); }}/>}
       {showWelcome && view === 'connect' && <>
         <div className="pf-page-intro"><h1 tabIndex={-1}>Connect to PasoFi</h1></div>
         <OnesaCustomerSignIn prominent/>
