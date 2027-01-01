@@ -29,13 +29,14 @@ address has one more use, and it is a deliberate exception too. The router asks
 PasoFi about a phone by its presented address, and PasoFi lets it back online if that
 phone used a bundle at this site before and the bundle still runs. The Wi-Fi is open, so
 somebody at the site who copies the address of a phone that is away can use that
-bundle until its owner is back: one connection at a time, no account, no name, no
-purchase. **Disconnect stops only the return by itself.** The router's page offers
+bundle until its owner is back: as one of the one to five phones that the bundle allows
+at once, no account, no name, no purchase. **Disconnect stops only the return by itself.** The router's page offers
 **Connect** to every phone with that address, and also **Start my next bundle**. So
 somebody with the copied address can lift the pause with one tap, and can start the
-customer's next, unused bundle. It ends when nobody is signed in with that bundle any
-more, when the bundle is used on another phone, when the account is deleted, or after 30
-days without a connection. The router decides nothing by itself: RADIUS answers every
+customer's next, unused bundle. If all places are taken, one more tap moves the place of
+the phone that came online last to that phone. It ends when somebody signs out on that phone, when
+nobody is signed in with that bundle any more, when a bundle for one phone is used on
+another phone, when the account is deleted, or after 30 days without a connection. The router decides nothing by itself: RADIUS answers every
 time, with an empty password, and a silent authority means no access.
 
 **To stop sign-in by address in an emergency, set both switches on the server to `off`.**
@@ -166,7 +167,7 @@ flags and does not accept a caller-supplied `ready` or `approved` override.
    tables and every IP-binding exemption.
 5. **Identity and paid limits.** Retain HTTPS-only paid PAP login, source-bound
    per-NAS RADIUS secrets, Message-Authenticator, mutual TLS to the authority,
-   fresh credential/registry checks, one live grant per customer and the
+   fresh credential/registry checks, no more live grants per bundle than it allows phones, and the
    router's returned time/byte limits. A front-end login, receipt or VPN
    connection is not authority to forward traffic. Wrong/expired/revoked
    credentials and unavailable authorization must not fall back to paid
