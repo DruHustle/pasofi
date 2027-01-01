@@ -29,7 +29,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => { await server?.close(); if (outDir) await rm(outDir, { recursive: true, force: true }); });
 
 /** `router`: whether the router answers this phone. `asks`: whether the browser would question its user first. */
-async function phone(page: Page, { router = true, asks = false, mobileData = false, signedIn = true, small = false } = {}) {
+async function phone(page: Page, { router = true, asks = false, mobileData = false, signedIn = true, small = false, unconfirmed = false } = {}) {
   const state = { redeemed: [] as unknown[], credentials: [] as { nasId: string }[], opened: [] as string[], posted: [] as string[], connected: false };
   await page.setViewportSize(small ? { width: 320, height: 568 } : { width: 375, height: 812 });
   await page.addInitScript(({ asks, mobileData }) => {
@@ -58,7 +58,12 @@ async function phone(page: Page, { router = true, asks = false, mobileData = fal
     if (path === '/api/vouchers/redeem') { state.redeemed.push(route.request().postDataJSON()); return json(route, { entitlementId, replayed: false }); }
     const has = state.redeemed.length > 0 || state.connected;
     if (path === '/api/access') return json(route, { customerId, entitlements: has ? [{ id: entitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800, activated_at: null, revoked_at: null, start_by: later() }] : [], hasMore: false, nextOffset: null });
-    if (path === '/api/usage') return json(route, usageSnapshot('0', { allowanceBytes: has ? '5000000000' : '0' }));
+    if (path === '/api/usage') {
+      const snapshot = usageSnapshot('0', { allowanceBytes: has ? '5000000000' : '0' });
+      // An earlier connection that the router has not confirmed for a while, and that is not over yet.
+      if (unconfirmed) { snapshot.connectivity = 'stale'; snapshot.session = { grantId: '33333333-3333-4333-8333-333333333333', entitlementId, siteId: lawfield.siteId, nasId: lawfield.nasId, state: 'active', connected: false, issuedAt: new Date(Date.now() - 3600_000).toISOString(), deadline: later(), lastAccountingAt: new Date(Date.now() - 600_000).toISOString(), reservedBytes: '0', chargedBytes: '1000', reservationOutstandingBytes: '0', disconnectRequested: false, accountingAnomaly: false, accountingStale: true }; }
+      return json(route, snapshot);
+    }
     if (path === '/api/network/credentials') { const body = route.request().postDataJSON(); state.credentials.push(body); return json(route, { ...body, username: 'private-user', password: 'private-password', expiresAt: later(), loginUrl: login + '/login', accessContractVersion: 1 }); }
     return json(route, { error: 'not_found' }, 404);
   });
@@ -81,6 +86,8 @@ for (const asks of [false, true]) test(`a voucher opened by the phone’s camera
   expect(button.y).toBeGreaterThan(0); expect(button.y + button.height).toBeLessThanOrEqual(bar.y);
   // The router's page names that button differently before, during and after the free time.
   await expect(page.getByText('If a PasoFi Wi-Fi page opens, tap the button that says you have a bundle, or “Sign in or sign up”.', { exact: true })).toBeVisible();
+  // The button leaves this page, and nobody can tell here whether the phone is on PasoFi Wi-Fi.
+  await expect(page.getByText('Join the PasoFi Wi-Fi on this phone first.', { exact: true })).toBeVisible();
   // Nothing else here asks the customer to decide.
   await expect(page.getByLabel('Where are you?')).toHaveCount(0);
   for (const [width, height] of [[320, 568], [375, 812], [820, 1180]]) {
@@ -103,8 +110,29 @@ for (const [what, start] of [['does not reach the router', { router: false }], [
   const state = await phone(page, start);
   await redeem(page);
   await expect(page.getByText('Join PasoFi Wi-Fi on this phone and turn off mobile data, then tap Connect now.')).toBeVisible({ timeout: 10_000 });
+  // Said once.
+  await expect(page.getByText('Join the PasoFi Wi-Fi on this phone first.', { exact: true })).toHaveCount(0);
   await connect(page).click(); await page.waitForTimeout(1_000); await expect(connect(page)).toBeEnabled();
   expect(state.opened).toEqual([]); await expect(shown(page)).toHaveText('Not connected yet');
+});
+
+test('away from PasoFi Wi-Fi nobody is kept waiting for an earlier connection to end', async ({ page }) => {
+  const state = await phone(page, { router: false, unconfirmed: true });
+  await redeem(page);
+  await expect(shown(page)).toHaveText('Connection not confirmed'); await expect(page.getByText('Keep this page open.', { exact: false })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Disconnect', exact: true })).toBeEnabled(); await expect(page.getByText('tap Connect now', { exact: false })).toHaveCount(0);
+  expect(state.opened).toEqual([]); expect(state.credentials).toEqual([]);
+});
+
+test('the sentence after Cancel names the button that is there', async ({ page }) => {
+  const state = await phone(page); state.connected = true;
+  let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route(url => url.pathname.endsWith('/network/sites'), async route => { await gate; return route.fallback(); });
+  await page.goto(`${origin}/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu`);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click(); release();
+  await expect(connect(page)).toBeEnabled();
+  await expect(page.getByText('Automatic sign-in cancelled. Choose Connect now when you are ready.', { exact: true })).toBeVisible();
+  expect(state.opened).toEqual([]); expect(state.credentials).toEqual([]);
 });
 
 test('the hotspot can still be chosen by hand', async ({ page }) => {
@@ -129,5 +157,14 @@ for (const router of [true, false]) test(`Usage in a browser that holds nothing 
   await page.goto(origin + '/connect#usage'); const link = page.getByRole('link', { name: 'See this phone’s bundle' });
   await expect(page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).or(page.getByRole('heading', { name: 'Usage' })).first()).toBeVisible();
   if (!router) { await page.waitForTimeout(1_500); await expect(link).toHaveCount(0); return; }
+  await expect(link).toHaveAttribute('href', login + '/status');
+});
+
+// Every current browser would ask its user first, so there the router is not asked. At home that link leads to a certificate warning.
+test('a browser that may not ask the router shows that link only after a router led here', async ({ page }) => {
+  await phone(page, { signedIn: false, asks: true }); const link = page.getByRole('link', { name: 'See this phone’s bundle' });
+  await page.goto(origin + '/connect#usage'); await expect(page.getByRole('heading', { name: 'Usage' }).first()).toBeVisible();
+  await page.waitForTimeout(1_500); await expect(link).toHaveCount(0);
+  await page.goto('about:blank'); await page.goto(`${origin}/connect#usage?nas=${lawfield.nasId}`);
   await expect(link).toHaveAttribute('href', login + '/status');
 });

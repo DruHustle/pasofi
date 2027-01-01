@@ -171,7 +171,7 @@ for (const initial of ['hidden details', 'lost response'] as const) {
     } else await expect(page.getByText('The service is temporarily unavailable.', { exact: false })).toBeVisible();
     await expect(connect).toBeEnabled();
     await connect.click();
-    await expect(page.getByText('Your prepared hotspot sign-in expired.', { exact: false })).toBeVisible();
+    await expect(page.getByText('Your prepared hotspot sign-in expired. Connect again to get fresh details.', { exact: true })).toBeVisible();
     await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
     expect(keys).toHaveLength(2);
     expect(keys[1]).toBe(keys[0]);

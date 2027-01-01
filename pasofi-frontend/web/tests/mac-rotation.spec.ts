@@ -123,7 +123,7 @@ test('automatic reconnect can be cancelled before it signs in', async ({ page })
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toBeVisible();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   release();
-  await expect(page.getByText('Automatic sign-in cancelled.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Automatic sign-in cancelled. Choose Connect to Wi-Fi when you are ready.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Connect to Wi-Fi' })).toBeEnabled();
   await page.waitForTimeout(1_000);
   expect(state.credentials).toEqual([]);
@@ -138,7 +138,8 @@ test('a bundle still signed in under the old address moves to this phone with on
   await expect(page.locator('.connection-state')).toHaveText('Not connected yet'); await expect(page.getByRole('button', { name: 'Disconnect', exact: true })).toHaveCount(0);
   expect(state.credentials).toEqual([]); const expected = signIn(page);
   await page.getByRole('button', { name: 'Move my Wi-Fi to this phone' }).click();
-  await expect.poll(() => state.disconnects).toEqual([{ grantId }]);
+  // The mark says that this is no wish to stay offline.
+  await expect.poll(() => state.disconnects).toEqual([{ grantId, move: true }]);
   await expect(page.getByText('Waiting for your earlier connection to end', { exact: false })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 20_000 });
   expect(state.credentials).toHaveLength(1);

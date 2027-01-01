@@ -3,15 +3,18 @@ import { usageSnapshot, usageCustomerId as customerId, usageEntitlementId as ent
 
 // Synthetic evidence only; no router or phone is involved. After a power cut the earlier
 // connection stays open for a little over two minutes, and no new one can start before that.
+// The router is silent from the cut on, so after a minute and a half nobody counts as online any more.
 const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', nasId = '11111111-1111-4111-8111-111111111111', login = 'https://login.pasofi.mobile.onesa.eu';
 const link = '/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu', waiting = 'Reconnecting. This can take up to 2 minutes. Keep this page open.';
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 type Refusal = { error: string; status: number } | 'lost';
+/** What the service still lists. `reports`: a phone that is online, so its router goes on reporting. */
+type Connection = { reports: boolean; issuedAt: number; pending?: boolean };
 
 async function service(page: Page, { open = true, refusals = [] as Refusal[] } = {}) {
-  const state = { open, refusals, credentials: [] as { requestKey: string }[], router: 0 };
   // The page's own clock runs as fast as a test likes, so its moments come from the page.
-  const start = Date.now(); await page.clock.install({ time: start });
+  const start = Date.now(), cut = start - 30_000; await page.clock.install({ time: start });
+  const state = { open: open ? { reports: false, issuedAt: start - 600_000 } as Connection : null, refusals, credentials: [] as { requestKey: string }[], router: 0 };
   const now = async () => await page.evaluate(() => Date.now()).catch(() => start);
   await page.route(login + '/login', route => { state.router++; return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Router</title><h1>You are online</h1>' }); });
   await page.route('**/api/**', async route => {
@@ -24,9 +27,14 @@ async function service(page: Page, { open = true, refusals = [] as Refusal[] } =
     if (path === '/api/access') return json(route, { customerId, entitlements: [{ id: entitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '1000000000', validity_seconds: 604800, activated_at: new Date().toISOString(), revoked_at: null, start_by: new Date(Date.now() + 86400_000).toISOString() }], hasMore: false, nextOffset: null });
     if (path === '/api/network/sites') return json(route, { accessPoints: [{ nasId, siteId, siteName: 'Kuwadzana', name: 'Shop hotspot', loginUrl: login + '/login' }] });
     if (path === '/api/usage') {
-      const snapshot = usageSnapshot('1000000000'), at = await now(), time = (ms: number) => new Date(at + ms).toISOString();
-      snapshot.asOf = time(0); snapshot.lastAccountingAt = time(-60_000); snapshot.entitlementUpdates[0].expires_at = time(86400_000);
-      if (state.open) { snapshot.connectivity = 'recent_accounting'; snapshot.session = { grantId: '33333333-3333-4333-8333-333333333333', entitlementId, siteId, nasId, state: 'active', connected: true, issuedAt: time(-600_000), deadline: time(86400_000), lastAccountingAt: time(-60_000), reservedBytes: '0', chargedBytes: '1000000000', reservationOutstandingBytes: '0', disconnectRequested: false, accountingAnomaly: false, accountingStale: false }; }
+      const snapshot = usageSnapshot('1000000000'), at = await now(), time = (ms: number) => new Date(at + ms).toISOString(), { open } = state;
+      const last = open?.reports ? at - 20_000 : cut;
+      snapshot.asOf = time(0); snapshot.lastAccountingAt = new Date(last).toISOString(); snapshot.entitlementUpdates[0].expires_at = time(86400_000);
+      if (open) {
+        const connected = !open.pending && at - last < 90_000;
+        snapshot.connectivity = connected ? 'recent_accounting' : open.pending ? 'pending' : 'stale';
+        snapshot.session = { grantId: `33333333-3333-4333-8333-${String(open.issuedAt).slice(-12)}`, entitlementId, siteId, nasId, state: open.pending ? 'pending' : 'active', connected, issuedAt: new Date(open.issuedAt).toISOString(), deadline: time(86400_000), lastAccountingAt: open.pending ? null : snapshot.lastAccountingAt, reservedBytes: '0', chargedBytes: '1000000000', reservationOutstandingBytes: '0', disconnectRequested: false, accountingAnomaly: false, accountingStale: !connected };
+      }
       return json(route, snapshot);
     }
     if (path === '/api/network/credentials') {
@@ -41,6 +49,7 @@ async function service(page: Page, { open = true, refusals = [] as Refusal[] } =
 }
 /** Lets time pass in steps that leave room for the answers in between. */
 async function pass(page: Page, seconds: number) { for (let left = seconds; left > 0; left -= 5) { await page.clock.runFor(Math.min(5, left) * 1_000); await page.waitForTimeout(40); } }
+const clock = (page: Page) => page.evaluate(() => Date.now());
 const shown = (page: Page) => page.locator('.connection-state'), online = (page: Page) => page.getByRole('heading', { name: 'You are online' });
 
 test('after a power cut the page waits for the earlier connection to end and then connects by itself', async ({ page }) => {
@@ -50,7 +59,7 @@ test('after a power cut the page waits for the earlier connection to end and the
   await expect(page.locator('.feedback')).toHaveCount(0); await expect(page.getByText('used on this connection', { exact: false })).toHaveCount(0);
   await pass(page, 125);
   await expect(page.getByText(waiting)).toBeVisible(); expect(state.credentials).toEqual([]);
-  state.open = false;
+  state.open = null;
   await expect(async () => { await pass(page, 5); await expect(online(page)).toBeVisible({ timeout: 300 }); }).toPass({ timeout: 15_000 });
   expect(state.credentials).toHaveLength(1); expect(state.router).toBe(1);
 });
@@ -84,19 +93,78 @@ test('when nothing helps, one large button says what to do next', async ({ page 
   state.refusals = []; await connect.click(); await expect(online(page)).toBeVisible();
 });
 
-test('a bundle that stays signed in elsewhere ends the wait with the choice to move it', async ({ page }) => {
+// The router lets a phone it knows back in by itself. Then this page has nothing left to do, and no button may cut that connection.
+for (const [when, before] of [['while this page waits', -60], ['a moment before this page opened', 20]] as const) test(`the page says so when the router let the phone back in ${when}`, async ({ page }) => {
   const state = await service(page);
+  if (before > 0) state.open = { reports: true, issuedAt: await clock(page) - before * 1_000 };
   await page.goto(link); await expect(page.getByText(waiting)).toBeVisible();
-  await pass(page, 170);
+  if (before < 0) { await pass(page, -before); state.open = { reports: true, issuedAt: await clock(page) }; }
+  await pass(page, 30);
+  await expect(shown(page)).toHaveText('Connected'); await expect(page.getByText(waiting)).toHaveCount(0); await expect(page.getByText('another connection', { exact: false })).toHaveCount(0);
+  await pass(page, 130);
+  await expect(shown(page)).toHaveText('Connected'); await expect(page.locator('.feedback')).toHaveCount(0);
+  expect(state.credentials).toEqual([]);
+});
+
+test('a bundle that is online elsewhere ends the wait early, with the choice to move it', async ({ page }) => {
+  const state = await service(page); state.open!.reports = true;
+  await page.goto(link); await expect(page.getByText(waiting)).toBeVisible();
+  await pass(page, 35);
   await expect(page.getByText('possibly this phone before it changed its private Wi-Fi address', { exact: false })).toBeVisible();
   await expect(page.getByText(waiting)).toHaveCount(0); await expect(page.getByRole('button', { name: 'Move my Wi-Fi to this phone' })).toBeEnabled();
   expect(state.credentials).toEqual([]);
+});
+
+// Many phones switch the screen off long before the wait is over, and then this page stands still.
+const screenOff = (page: Page, off: boolean) => page.evaluate(hidden => { Object.defineProperty(document, 'hidden', { configurable: true, value: hidden }); Object.defineProperty(document, 'visibilityState', { configurable: true, value: hidden ? 'hidden' : 'visible' }); document.dispatchEvent(new Event('visibilitychange')); }, off);
+test('a phone that locked itself during the wait connects when it is unlocked', async ({ page }) => {
+  const state = await service(page);
+  await page.goto(link); await expect(page.getByText(waiting)).toBeVisible(); await pass(page, 20);
+  // Some phones let a page in the background run for a moment now and then. Nothing starts while nobody looks.
+  await screenOff(page, true); state.open = null; await page.clock.fastForward(180_000); await pass(page, 10);
+  expect(state.credentials).toEqual([]);
+  await screenOff(page, false);
+  await expect(async () => { await pass(page, 5); await expect(online(page)).toBeVisible({ timeout: 300 }); }).toPass({ timeout: 15_000 });
+  expect(state.credentials).toHaveLength(1); expect(state.router).toBe(1);
+});
+for (const [what, minutes, open] of [['the earlier connection is still open', 3, true], ['hours have passed', 180, false]] as const) test(`an unlocked phone stays on this page when ${what}`, async ({ page }) => {
+  const state = await service(page);
+  await page.goto(link); await expect(page.getByText(waiting)).toBeVisible(); await pass(page, 20);
+  if (!open) state.open = null;
+  await page.clock.fastForward(minutes * 60_000); await pass(page, 30);
+  await expect(page.getByText(waiting)).toHaveCount(0); expect(state.credentials).toEqual([]); expect(state.router).toBe(0);
+  if (open) { await expect(page.getByRole('button', { name: 'Move my Wi-Fi to this phone' })).toBeEnabled(); return; }
+  await expect(shown(page)).toHaveText('Not connected yet'); await expect(page.getByRole('button', { name: 'Connect now', exact: true })).toBeEnabled();
+});
+
+test('a phone unlocked away from PasoFi Wi-Fi is told to join it first', async ({ page }) => {
+  const state = await service(page);
+  await page.goto(link); await expect(page.getByText(waiting)).toBeVisible(); await pass(page, 20);
+  state.open = null; await page.route(login + '/pasofi.css', route => route.abort());
+  await page.evaluate(() => Object.defineProperty(navigator, 'connection', { configurable: true, value: { type: 'cellular' } }));
+  await page.clock.fastForward(180_000); await pass(page, 20);
+  await expect(page.getByText('Join PasoFi Wi-Fi on this phone and turn off mobile data, then tap Connect now.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect now', exact: true })).toBeEnabled(); expect(state.credentials).toEqual([]);
+});
+
+test('after the router refused, the text and the button use the same words', async ({ page }) => {
+  const state = await service(page, { open: false });
+  await page.goto(link); await expect(async () => { await pass(page, 5); await expect(online(page)).toBeVisible({ timeout: 300 }); }).toPass({ timeout: 15_000 });
+  state.open = { reports: false, issuedAt: await clock(page), pending: true };
+  await page.goto(link); await expect(page.getByText('PasoFi tried to connect you a moment ago. Tap Connect now to try again.')).toBeVisible();
+  await expect(shown(page)).toHaveText('Not connected yet'); await expect(page.getByRole('button', { name: 'Retry connection' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Connect now', exact: true }).click(); await expect(online(page)).toBeVisible();
+  // The prepared sign-in is asked for again, so nothing is used twice.
+  expect(new Set(state.credentials.map(({ requestKey }) => requestKey)).size).toBe(1);
 });
 
 test('the wait can be cancelled', async ({ page }) => {
   const state = await service(page);
   await page.goto(link); await expect(page.getByText(waiting)).toBeVisible();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click(); await expect(page.getByText(waiting)).toHaveCount(0);
-  state.open = false; await pass(page, 30);
+  // While the earlier connection is open there is no button to connect, so none is named.
+  await expect(page.locator('.feedback')).toHaveText('Automatic sign-in cancelled.');
+  state.open = null; await pass(page, 30);
   await expect(shown(page)).toHaveText('Not connected'); expect(state.credentials).toEqual([]);
+  await expect(page.locator('.feedback')).toHaveText('Automatic sign-in cancelled. Choose Connect to Wi-Fi when you are ready.');
 });
