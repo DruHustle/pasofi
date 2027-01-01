@@ -17,12 +17,23 @@ protocol and port.
 
 ## Existing product exceptions
 
-PasoFi's optional ten-minute welcome is keyed to the device's presented MAC
+PasoFi's optional free time (2 to 10 minutes) is keyed to the device's presented MAC
 address. It is not a per-person allowance and cannot prevent repeated free
 trials after address changes. Staff device whitelists deliberately create
 RouterOS `bypassed` bindings; a MAC or IP address is not a cryptographic device
 identity. Neither policy can support a claim that every user must pay before
 access, or that it is impossible to bypass the paid login.
+
+Where the [known phones](../portal/known-phones/README.md) settings are installed, the
+address has one more use, and it is a deliberate exception too. The router asks
+PasoFi about a phone by its presented address, and PasoFi lets it back online if that
+phone used a bundle at this site before and the bundle still runs. The Wi-Fi is open, so
+somebody at the site who copies the address of a phone that is away can use that
+bundle until its owner is back: one connection at a time, no account, no name, no
+purchase. It ends with Disconnect, signing out, using another phone or 30 days without a
+connection. The server's switch `PASOFI_KNOWN_PHONES=off` ends it at all sites at
+once. The router decides nothing by itself: RADIUS answers every time, with an empty
+password, and a silent authority means no access.
 
 The preflight reports these as `policy-exception`, preserves the current
 settings, and requires an owner decision. If strict paid-only access is the
@@ -146,13 +157,17 @@ flags and does not accept a caller-supplied `ready` or `approved` override.
    fresh credential/registry checks, one live grant per customer and the
    router's returned time/byte limits. A front-end login, receipt or VPN
    connection is not authority to forward traffic. Wrong/expired/revoked
-   credentials and unavailable authorization must not fall back to trial,
-   local users, MAC login or a stale cookie.
+   credentials and unavailable authorization must not fall back to paid
+   access through local users, a stale cookie or a router's own decision. The
+   bounded free time stays available. A sign-in by Wi-Fi address is accepted only
+   by RADIUS, for a bundle that is running.
 6. **Isolation and exceptions.** Test two separate clients and the actual
    downstream radios. Prevent direct peer and management access even when
    traffic remains within an AP/bridge and never reaches the gateway's IP
-   firewall. Verify that changing presented IP/MAC cannot inherit another
-   customer's authorization. Plain open-Wi-Fi MAC-based sessions cannot
+   firewall. Verify that changing the presented IP or an unknown MAC inherits
+   nothing. With known phones, a copied address of a known phone that is away can
+   use its running bundle; while that phone is online it must not open a second
+   connection. Plain open-Wi-Fi MAC-based sessions cannot
    provide cryptographic device assurance; use stronger link authentication
    where that assurance is required.
 
@@ -174,7 +189,7 @@ passwords, customer identifiers or packet payloads.
 | Revoke/logout/account change | Independently observe the old router session absent and old traffic denied; the new identity cannot reuse it. Preserve accounting until the reservation is safely closed. |
 | Authority/tunnel outage | New unauthenticated admission is denied. Existing granted sessions stay within router-enforced reserved limits and deadlines; outage does not reset allowance or silently grant a fresh trial. |
 | Router/uplink restart | No interim fail-open window; fresh packet tests, limits and conservative accounting reconciliation succeed after recovery. |
-| IP/MAC changes and a second device | No inheritance of another paid session or exemptions. Record any anonymous-trial repeatability as a product exception, not a passing strict paid-only result. |
+| IP/MAC changes and a second device | No inheritance of another paid session or exemptions, except the accepted one: with known phones, the copied address of a phone that is away brings back that phone's running bundle and nothing else. After Disconnect it must not. Record any anonymous-trial repeatability as a product exception, not a passing strict paid-only result. |
 | Every downstream AP/CPE path | Distinct client identities at the intended NAS; no hidden NAT, management bridge, spare uplink, peer path or IPv6 bridge bypass. |
 
 Complete the matrix separately at Kuwadzana and Lawfield Farm. A result on one

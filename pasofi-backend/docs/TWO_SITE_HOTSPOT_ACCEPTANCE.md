@@ -13,6 +13,24 @@ Run only with the owner's authorization and a qualified private router/RADIUS tr
 6. Attempt unauthorized NAS, invalid/expired/consumed voucher and unsupported authentication paths; verify rejection and absence of unintended access.
 7. Record timestamps, device/site IDs, evidence and any exceptions without recording passwords, voucher codes or customer recovery credentials. Repeat on actual iOS and Android devices before qualifying native cookie behaviour.
 
+### Coming back online, at both sites
+
+After the [new router pages](../pasofi-routeros/portal/welcome/README.md) and the [known phones settings](../pasofi-routeros/portal/known-phones/README.md) are installed at a site, and the server's switch is `on`. One Android phone (a Xiaomi if possible) and one iPhone, mobile data off, a small bundle each. Write down what happened at each site; one site does not stand for the other.
+
+| # | What to do | What passes |
+| --- | --- | --- |
+| 1 | Redeem a voucher on the website and connect | The PasoFi page with the usage stays open. Where a phone closes the sign-in window by itself, `login.pasofi.mobile.onesa.eu` in its browser shows data left and the end date. |
+| 2 | Walk away for five minutes with the screen off, and come back | Online again without any page. |
+| 3 | Pull the router's plug for a minute (owner there) | When the line is back, online again within about two minutes, without a page. |
+| 4 | Tap Disconnect, leave the Wi-Fi and join again | Not online by itself. The page says the bundle is waiting, and Connect works. |
+| 5 | Use a small bundle up with the PasoFi page open | The pop-up **Your bundle is used up** appears. |
+| 6 | The same with every window closed, then open the sign-in page | The same pop-up comes before the free time. Free time starts only after a tap. |
+| 7 | Buy a second bundle before the first has ended, and use the first up | The page offers the next bundle, and one tap starts it. |
+| 8 | Sign out on the website, or use the bundle on a second phone | The first phone no longer comes back by itself. |
+| 9 | Join with a phone that was never there | Its free time starts after about four to five seconds, without an error page. |
+| 10 | Where the [free time follows the line](../pasofi-routeros/portal/free-time/README.md): start it while the router's limit is 2 minutes, and another phone while it is 10 | Each countdown starts at that number, and the connection ends with it. |
+| 11 | Bring a phone that is known at the other site | The first connection here needs the usual sign-in. After that, this site knows it too. |
+
 Measure the intended simultaneous customer load and memory/uptime on the actual routers before assigning a capacity limit. Inspect and deliberately replace any old isolated pilot forwarding policy through a reviewed site-specific plan; never remove all pilot drops simply to obtain internet access.
 
 An isolated lab, a sales-site record or a redeemed voucher is not evidence of physical connectivity. Keep network access and native cookie capabilities disabled until their separate acceptance is complete.
