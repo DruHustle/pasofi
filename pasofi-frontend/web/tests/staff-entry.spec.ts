@@ -303,6 +303,9 @@ async function staffPage(page: Page, baseURL: string, signedIn: () => boolean, f
     target.protocol = local.protocol; target.host = local.host;
     await route.fulfill({ response: await page.request.get(target.href) });
   });
+  // The workspace is drawn again once these have answered, so they have to be complete.
+  const empty = { inventory: { inventory: [] }, sales: { sales: [], hasMore: false, nextOffset: null }, 'cash-shifts': { shifts: [], currencies: ['USD'], nextCursor: null }, 'cash-refunds': { refunds: [], nextCursor: null } };
+  for (const [path, json] of Object.entries(empty)) await page.route(`**/api/staff/${path}**`, route => route.fulfill({ json }));
   await page.route('**/api/staff/session', route => signedIn() ? route.fulfill({ json: agent }) : route.fulfill({ status: 401, json: { error: 'not_authenticated' } }));
   await page.route('**/api/staff/onesa/start', route => { state.started++; return fails ? route.fulfill({ status: 503, json: { error: 'service_unavailable' } }) : route.fulfill({ json: { authorizationUrl: 'https://auth.onesa.eu/authorize?state=test', expiresIn: 600 } }); });
   await page.route('https://auth.onesa.eu/**', route => { state.visits++; return route.fulfill({ contentType: 'text/html', body: '<h1>Synthetic sign-in</h1>' }); });
@@ -332,6 +335,7 @@ test('a sign-in that cannot start says so once and leaves the button', async ({ 
 test('staff who are signed in already just see their workspace', async ({ page, baseURL }) => {
   let here = true; const state = await staffPage(page, baseURL!, () => here);
   await page.goto(state.site + '/admin#sign-in');
+  await expect(page.getByRole('region', { name: 'Staff workspace' })).toContainText('Agent One'); await page.waitForTimeout(1_000);
   await expect(page.getByRole('region', { name: 'Staff workspace' })).toContainText('Agent One'); await expect(staffSignIn(page)).toHaveCount(0);
   expect(page.url()).toBe(state.site + '/admin');
   // The wish is over: signing out does not open the sign-in page.
