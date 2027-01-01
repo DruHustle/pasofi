@@ -161,7 +161,7 @@ async function confirmPaperSale(page: Page, queueReceipt = false) {
   await expect(page.getByLabel('Customer delivery')).toHaveCount(0);
   await expect(page.getByLabel('Customer mobile number')).toHaveCount(0);
   if (queueReceipt) {
-    const optIn = page.getByRole('checkbox', { name: 'Queue receipt print after this sale' });
+    const optIn = page.getByRole('checkbox', { name: 'Print receipt after this sale' });
     await expect(optIn).not.toBeChecked();
     await optIn.check();
   }
@@ -176,7 +176,7 @@ test('paid walk-in voucher is available without printing or sharing', async ({ p
   const state = await setup(page, {}, { printer: false });
   await page.setViewportSize({ width: 320, height: 800 });
   await confirmPaperSale(page);
-  await expect(page.getByText('Add a printer for this site', { exact: false })).toBeVisible();
+  await expect(page.getByText('Add a printer under Printer.', { exact: false })).toBeVisible();
   const delivery = page.getByRole('group', { name: 'Voucher delivery', exact: true });
   const email = delivery.getByRole('checkbox', { name: 'Email voucher', exact: true });
   const download = delivery.getByRole('checkbox', { name: 'Download voucher', exact: true });
@@ -214,7 +214,7 @@ test('58 mm system print and reprint reuse the same receipt and report unconfirm
   await expect(page.getByRole('button', { name: 'Print receipt', exact: true })).toBeEnabled();
   expect(state.actions).toEqual(['sale']);
   await page.getByRole('button', { name: 'Print receipt', exact: true }).click();
-  await expect(page.getByText('Printing is unconfirmed.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Check the paper before you print another copy.', { exact: false })).toBeVisible();
   await expect(page.locator('.agent-print-receipt')).toHaveCount(0);
   const first = await page.locator('body').getAttribute('data-printed');
   const firstSlips = JSON.parse(first!);
@@ -225,7 +225,7 @@ test('58 mm system print and reprint reuse the same receipt and report unconfirm
   expect(first).not.toContain('Duplicate copy');
   expect(state.outcomes).toEqual([{ status: 'unknown', code: 'submission_unverified' }]);
   await page.getByRole('button', { name: 'Reprint receipt', exact: true }).click();
-  await expect(page.getByText('Check whether the previous copy came out.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Did the last copy come out?', { exact: false })).toBeVisible();
   expect(state.queueRequests).toHaveLength(1);
   await page.getByRole('button', { name: 'Confirm duplicate copy' }).click();
   await expect.poll(() => state.outcomes.length).toBe(2);
@@ -326,7 +326,7 @@ test('a configured Epson printer still needs explicit opt-in for this sale', asy
 test('per-sale opt-in queues an Epson job only after payment and leaves the browser quiet', async ({ page }) => {
   const state = await setup(page, { paperWidth: 80, transport: 'epson_epos', autoPrint: true, address: '192.168.10.20' });
   await confirmPaperSale(page, true);
-  await expect(page.getByText('Queued for the site printer.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Sent to the printer.', { exact: false })).toBeVisible();
   expect(state.actions).toEqual(['sale', 'queue']);
   await expect(page.locator('body')).not.toHaveAttribute('data-printed', /./);
 });
@@ -334,14 +334,14 @@ test('per-sale opt-in queues an Epson job only after payment and leaves the brow
 for (const configured of [true, false]) test(`a receipt says what to do when ${configured ? 'the printer is switched off' : 'the site has no printer'}`, async ({ page }) => {
   await setup(page, { enabled: false }, { printer: configured });
   await confirmPaperSale(page);
-  await expect(page.getByText(configured ? 'The printer for this site is switched off. Choose Connect under Printer.' : 'Add a printer for this site under Printer.', { exact: false })).toBeVisible();
+  await expect(page.getByText(configured ? 'The printer is switched off. Choose Connect under Printer.' : 'Add a printer under Printer.', { exact: false })).toBeVisible();
 });
 
 test('a first printer is ready to use at once and a test receipt contains no voucher', async ({ page }) => {
   const state = await setup(page, {}, { printer: false });
   await page.goto('/admin');
   await openAgentSection(page, 'Printer');
-  await expect(page.getByRole('checkbox', { name: /Offer automatic queuing/ })).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Offer printing with each sale' })).not.toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Use this printer at this site' })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Default printer' })).toBeChecked();
   await expect(page.getByLabel('Paper width')).toHaveValue('58');

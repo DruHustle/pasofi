@@ -19,12 +19,12 @@ const deviceLabels: Record<string, string> = {
 
 function printerStatus(printer: Printer) {
   if (!printer.enabled) return 'Disconnected';
-  if (printer.transport === 'system') return 'Uses this device’s print dialog';
+  if (printer.transport === 'system') return 'Print dialog of this device';
   if (printer.deviceStatus && printer.deviceStatusAt) {
-    return `Last reported ${deviceLabels[printer.deviceStatus] ?? 'device status'} · ${staffDate(printer.deviceStatusAt)}`;
+    return `${deviceLabels[printer.deviceStatus] ?? 'Status unknown'} · ${staffDate(printer.deviceStatusAt)}`;
   }
-  if (printer.lastSeenAt) return `Worker last seen ${staffDate(printer.lastSeenAt)} · awaiting printer status`;
-  return 'Awaiting the site print worker';
+  if (printer.lastSeenAt) return `Print worker seen ${staffDate(printer.lastSeenAt)}`;
+  return 'Waiting for the print worker';
 }
 
 function PrinterSite({ staff, users, siteId, verify, refreshVersion, onChanged, nativeEnabled }: {
@@ -99,7 +99,7 @@ function PrinterSite({ staff, users, siteId, verify, refreshVersion, onChanged, 
       if (editing) await editPrinter(editing, preferences);
       else await addPrinter(owner, { ...preferences, siteId, transport, ...(transport === 'epson_epos' ? { address: address.trim() } : {}) });
       if (current()) reset();
-      return editing ? 'Printer settings saved.' : 'Printer added to this site.';
+      return editing ? 'Saved.' : 'Printer added.';
     });
   }
 
@@ -154,20 +154,20 @@ function PrinterSite({ staff, users, siteId, verify, refreshVersion, onChanged, 
       {feedback && <p className="feedback" role="status">{shownFeedback}</p>}
       {appLink && <a className="secondary" href={appLink} referrerPolicy="no-referrer" onClick={() => setAppLink('')}>Open PasoFi to print</a>}
       {loading && !printers.length && <p role="status">Loading printers…</p>}
-      {!loading && listed && !printers.length && <p>No printers set up for this site yet.</p>}
+      {!loading && listed && !printers.length && <p>No printers yet.</p>}
       {!!printers.length && <ul className="inventory-list printer-list">
         {printers.map(printer => <li key={printer.id}>
           <div>
             <strong>{printer.name}{printer.isDefault ? ' · Default' : ''}</strong>
             <span>{printerStatus(printer)}</span>
-            <span>{printer.paperWidth} mm · {printer.copies} {printer.copies === 1 ? 'copy' : 'copies'}{printer.enabled && printer.isDefault && printer.autoPrint ? ' · Per-sale queuing available' : ''}</span>
+            <span>{printer.paperWidth} mm · {printer.copies} {printer.copies === 1 ? 'copy' : 'copies'}{printer.enabled && printer.isDefault && printer.autoPrint ? ' · Prints after a sale' : ''}</span>
             {printer.transport === 'epson_epos' && <span>Epson ePOS · {printer.address}</span>}
           </div>
           <div className="purchase-actions">
             <button type="button" className="secondary" disabled={busy} onClick={() => edit(printer)}>Edit</button>
             <button type="button" className="secondary" disabled={busy} onClick={() => perform(async () => {
               await editPrinter(printer.id, { enabled: !printer.enabled });
-              return printer.enabled ? 'Printer disconnected.' : 'Printer enabled for this site.';
+              return printer.enabled ? 'Printer disconnected.' : 'Printer connected.';
             })}>{printer.enabled ? 'Disconnect' : 'Connect'}</button>
             <button type="button" className="secondary" disabled={busy || !printer.enabled} onClick={() => test(printer)}>Print test receipt</button>
             {nativeEnabled && canPrintWithPasoFi(printer) && <button type="button" className="secondary"
@@ -180,14 +180,14 @@ function PrinterSite({ staff, users, siteId, verify, refreshVersion, onChanged, 
       </ul>}
       {confirmation && <div className="notice">
         <p>{confirmation.kind === 'remove' ? `Remove ${confirmation.printer.name} and end its pending print requests?`
-          : `Create a credential for ${confirmation.printer.name}? This replaces any previous worker credential.`}</p>
+          : `Create a credential for ${confirmation.printer.name}? The old one stops working.`}</p>
         <div className="purchase-actions">
           <button type="button" className="secondary" disabled={busy} onClick={confirm}>{confirmation.kind === 'remove' ? 'Confirm removal' : 'Create worker credential'}</button>
           <button type="button" className="secondary" onClick={() => setConfirmation(null)}>Cancel</button>
         </div>
       </div>}
       {credential && <div className="notice">
-        <p>Keep this credential private. Enter it in this site’s print worker. This is the only time it appears.</p>
+        <p>Enter this in the site’s print worker. It appears only once.</p>
         <label>Site ID<input readOnly value={siteId} onFocus={event => event.currentTarget.select()} /></label>
         <label>Printer ID<input readOnly value={credential.printerId} onFocus={event => event.currentTarget.select()} /></label>
         <label>Worker credential<input readOnly value={credential.token} autoComplete="off" spellCheck={false} onFocus={event => event.currentTarget.select()} /></label>
@@ -204,16 +204,14 @@ function PrinterSite({ staff, users, siteId, verify, refreshVersion, onChanged, 
           </select></label>
           {draft.transport === 'epson_epos' ? <label>Printer IP address<input required maxLength={15} inputMode="decimal" autoComplete="off"
             disabled={!!editing} placeholder="192.168.10.20" value={draft.address} onChange={event => update('address', event.target.value)} />
-            <small>Use the printer’s private management-network address.</small></label>
-            : <p>Choose an available operating-system printer in the print dialog. Set the roll width there to match this profile.</p>}
+            </label> : null}
           <label>Paper width<select value={draft.paperWidth} onChange={event => update('paperWidth', Number(event.target.value) === 58 ? 58 : 80)}>
             <option value={58}>58 mm</option><option value={80}>80 mm</option>
           </select></label>
           <label>Copies<input type="number" required min={1} max={5} value={draft.copies || ''} onChange={event => update('copies', Number(event.target.value))} /></label>
           <label className="check-label"><input type="checkbox" checked={draft.enabled} onChange={event => update('enabled', event.target.checked)} />Use this printer at this site</label>
           <label className="check-label"><input type="checkbox" checked={isDefault} disabled={!draft.enabled} onChange={event => update('isDefault', event.target.checked)} />Default printer</label>
-          <label className="check-label"><input type="checkbox" checked={draft.autoPrint} onChange={event => update('autoPrint', event.target.checked)} />Offer automatic queuing for a paid walk-in receipt when the agent opts in during the sale</label>
-          {draft.autoPrint && draft.transport === 'system' && <small>Open the system print dialog from the receipt after the sale.</small>}
+          <label className="check-label"><input type="checkbox" checked={draft.autoPrint} onChange={event => update('autoPrint', event.target.checked)} />Offer printing with each sale</label>
         </fieldset>
         <div className="purchase-actions">
           <button type="submit" className="secondary" disabled={busy}>{editing ? 'Save printer' : 'Add printer'}</button>
@@ -241,7 +239,7 @@ export default function PrinterCenter({ staff, users, sites, preferredSiteId, ve
         <option value="" disabled>Choose a site</option>
         {choices.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
       </select></label>
-      {!site && <p>{choices.length ? 'Choose a site to manage its printers and see print history.' : 'No sites are available.'}</p>}
+      {!choices.length && <p>No sites yet.</p>}
     </section>
     {site && <PrinterSite key={`${staff.staffId}:${staff.version}:${site.id}`} siteId={site.id} staff={staff} users={users}
       verify={verify} refreshVersion={refreshVersion} onChanged={onChanged} nativeEnabled={nativeEnabled} />}

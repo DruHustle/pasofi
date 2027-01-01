@@ -277,7 +277,7 @@ test('an SMS outage on a retried sale keeps it saved, since the first try may st
   reply = { status: 503, error: 'sms_delivery_unavailable' };
   await page.getByRole('checkbox', { name: 'I will not take cash again for this sale.' }).check();
   await page.getByRole('button', { name: 'Check this sale' }).click();
-  await expect(page.getByText('SMS delivery isn’t working right now. An earlier try of this sale may still be finishing. Check it again in a minute; don’t take cash again.', { exact: true })).toBeVisible();
+  await expect(page.getByText('SMS isn’t working right now. Check this sale again in a minute; don’t take cash again.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Check this sale' })).toBeVisible();
   expect(await savedSale(page)).not.toBeNull();
   expect(keys).toHaveLength(2); expect(new Set(keys).size).toBe(1);

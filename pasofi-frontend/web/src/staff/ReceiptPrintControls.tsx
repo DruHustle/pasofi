@@ -115,15 +115,15 @@ export default function ReceiptPrintControls({ receipt, staff, verify, refreshVe
     <div className="workspace-section-head">
       <div>
         <h4>Receipt printing</h4>
-        <p>{loading ? 'Checking printers and print status…' : latest
+        <p>{loading ? 'Checking printers…' : latest
           ? `${printStatus[latest.status]}${latest.startedAt ? ` · ${staffDate(latest.startedAt)}` : ''}`
-          : ready ? 'No print requests for this receipt.' : 'Print status unavailable.'}</p>
-        {latest && <small>{original?.startedAt ? `Original attempt ${staffDate(original.startedAt)} · ` : ''}{reprints}{hasMore ? '+' : ''} {reprints === 1 && !hasMore ? 'reprint' : 'reprints'}</small>}
+          : ready ? 'Not printed yet.' : 'Print status unavailable.'}</p>
+        {latest && <small>{original?.startedAt ? `First copy ${staffDate(original.startedAt)} · ` : ''}{reprints}{hasMore ? '+' : ''} {reprints === 1 && !hasMore ? 'reprint' : 'reprints'}</small>}
       </div>
       <button type="button" className="secondary" disabled={busy || loading} onClick={() => { setLoading(true); setFeedback(''); setRefresh(value => value + 1); }}>Refresh print status</button>
     </div>
     {feedback && <p className="feedback" role="status">{feedback}</p>}
-    {ready && !printer && !inProgress && <p>{printers.length ? 'The printer for this site is switched off. Choose Connect under Printer.' : 'Add a printer for this site under Printer.'} The voucher and invoice can still be given to the customer.</p>}
+    {ready && !printer && !inProgress && <p>{printers.length ? 'The printer is switched off. Choose Connect under Printer.' : 'Add a printer under Printer.'}</p>}
     {printer && !inProgress && <div className="purchase-actions">
       <label>Receipt printer<select value={printer.id} disabled={busy} onChange={event => { setSelection(event.target.value); setConfirmReprint(null); }}>
         {available.map(item => <option key={item.id} value={item.id}>{item.name} · {item.paperWidth} mm</option>)}
@@ -140,7 +140,7 @@ export default function ReceiptPrintControls({ receipt, staff, verify, refreshVe
         disabled={busy} onClick={() => print('pasofi', latest)}>Print with PasoFi</button>}
     </div>}
     {confirmReprint && <div className="notice">
-      <p>{latest?.status === 'unknown' ? 'Check whether the previous copy came out. ' : ''}This prints a duplicate with the same voucher code.</p>
+      <p>{latest?.status === 'unknown' ? 'Did the last copy come out? ' : ''}This prints a second copy of the same voucher.</p>
       <div className="purchase-actions">
         <button type="button" className="secondary" disabled={busy || !ready || !!inProgress}
           onClick={() => print(confirmReprint)}>Confirm duplicate copy</button>

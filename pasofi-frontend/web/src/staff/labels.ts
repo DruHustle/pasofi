@@ -27,8 +27,8 @@ export const saleKind = (sale: { delivery: string; cardSerial?: string }) => sal
 export const sentBySms = (delivery: string) => delivery === 'sms' || delivery === 'both';
 
 const voucherStates: Record<string, string> = {
-  valid: 'Not used yet.', redeemed: 'Used: the customer has added it to their phone or account.',
-  voided_refund_due: 'Cancelled for a refund. The cash has not been returned yet.', refunded: 'Refunded.', revoked: 'Replaced or cancelled. It can no longer be used.',
+  valid: 'Not used yet.', redeemed: 'Used.',
+  voided_refund_due: 'Cancelled for a refund. The cash is not returned yet.', refunded: 'Refunded.', revoked: 'Replaced or cancelled.',
 };
 /** The customer showed a code of their own, so they have never seen the code of this voucher on paper. */
 const boughtByCode = (delivery: string) => delivery === 'receipt' || delivery === 'both';
@@ -37,12 +37,12 @@ const boughtByCode = (delivery: string) => delivery === 'receipt' || delivery ==
  * The website itself says when a code cannot do it. A connection that needs a review is not helped by any code: only an administrator settles it.
  */
 export function voucherAdvice({ sale, voucher }: { sale: { delivery: string }; voucher: { state: string; code?: string | null } }, admin = false): string[] {
-  const state = voucherStates[voucher.state] ?? 'This voucher can no longer be used.';
-  if (voucher.state === 'valid' && voucher.code) return [`${state} Give this only to the customer for this sale.`];
+  const state = voucherStates[voucher.state] ?? 'It can no longer be used.';
+  if (voucher.state === 'valid' && voucher.code) return [`${state} Give it only to the person who paid.`];
   if (voucher.state !== 'redeemed') return [state];
-  return [state, `Bundle lost but not used up? ${boughtByCode(sale.delivery) && voucher.code ? 'Give the customer the code above. It brings the bundle back. With an account, they only sign in.'
-    : 'The customer can enter the same code again on the PasoFi website, or sign in if they have an account.'}`,
-    `If the customer’s page says “Connection needs review”, ${admin ? 'settle that session under Wi-Fi sessions.' : 'ask an administrator. The code can’t help then.'}`];
+  return [state, `Bundle lost but not used up? ${boughtByCode(sale.delivery) && voucher.code ? 'Give the customer the code above. With an account, they only sign in.'
+    : 'The customer enters the same code again. With an account, they only sign in.'}`,
+    `If the customer’s page says “Connection needs review”, ${admin ? 'settle it under Wi-Fi sessions.' : 'ask an administrator.'}`];
 }
 
 /** Agents may take cash at this site. The Online location never takes any. */

@@ -41,9 +41,9 @@ export default function VoucherShare({ receipt }: { receipt: Receipt }) {
   async function copyMessage() {
     try {
       await navigator.clipboard.writeText(message);
-      setNote('Voucher message copied.');
+      setNote('Copied.');
     } catch {
-      setNote('Select the voucher code above to copy it manually.');
+      setNote('Select the voucher code above and copy it.');
     }
   }
 
@@ -54,7 +54,7 @@ export default function VoucherShare({ receipt }: { receipt: Receipt }) {
     setNote('');
     try { await navigator.share({ title: 'PasoFi voucher', text: message }); }
     catch (error) {
-      if (!(error instanceof DOMException && error.name === 'AbortError')) setNote('Sharing didn’t open. Copy the voucher message or choose another option below.');
+      if (!(error instanceof DOMException && error.name === 'AbortError')) setNote('Sharing didn’t open. Choose another way below.');
     }
   }
 
@@ -73,7 +73,7 @@ export default function VoucherShare({ receipt }: { receipt: Receipt }) {
 
   return <fieldset className="voucher-share-controls">
     <legend>Voucher delivery</legend>
-    {canShare && <div><button type="button" className="primary" onClick={() => void shareVoucher()}>Share voucher</button><p>Check the recipient before you send it.</p></div>}
+    {canShare && <div><button type="button" className="primary" onClick={() => void shareVoucher()}>Share voucher</button></div>}
     <div className="voucher-share-options">
       {options.map(({ channel, label }) => <label className="check-label" key={channel}>
         <input type="checkbox" checked={selected[channel]} onChange={event => select(channel, event.target.checked)} />
@@ -81,7 +81,6 @@ export default function VoucherShare({ receipt }: { receipt: Receipt }) {
       </label>)}
     </div>
     {(selected.email || selected.whatsapp) && <div>
-      <p>Copy the voucher message, then paste it into the draft and verify the recipient before sending.</p>
       <button type="button" className="secondary" onClick={() => void copyMessage()}>Copy voucher message</button>
     </div>}
     {selected.email && <div className="voucher-share-channel">

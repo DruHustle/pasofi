@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { expect, test, type CDPSession, type Page, type Route } from '@playwright/test';
+import { expect, test, type CDPSession, type Locator, type Page, type Route } from '@playwright/test';
 import { build, type Rollup } from 'vite';
 import type { Capabilities, Staff } from '../src/business';
 import { openAdminPage, savedOperations } from './admin-fixture';
@@ -116,14 +116,15 @@ async function device(page: Page): Promise<Device & { may: (confirm: boolean) =>
 }
 const card = (page: Page) => page.getByRole('region', { name: 'Quicker confirmation' });
 const turnOn = async (page: Page) => { await card(page).getByRole('button', { name: 'Turn on', exact: true }).click(); await expect(page.getByText(turnedOn, { exact: true })).toBeVisible(); };
-const turnedOn = 'Done. PasoFi now asks for Face ID, your fingerprint or your screen lock.';
-const deviceBar = 'Confirm it’s you with Face ID, your fingerprint or your screen lock.';
-const codeBar = 'Verify with your authenticator before making this change. You’ll come back to this page.';
+const turnedOn = 'Turned on.';
+const deviceBar = 'Confirm it’s you.';
+const codeBar = 'Confirm it’s you with your authenticator.';
 const confirmed = 'Confirmed. If your step isn’t done yet, press its button again.';
 const notYet = 'Not confirmed yet. Press Confirm to try again. If nothing happens, check your connection.';
 const confirmFirst = 'Confirm it’s you at the top of this page, then press the button again.', pressAgain = 'Press the button again.';
 const cannotSignIn = 'Sign-in can’t be reached right now. Try again in a moment.';
-const listNeedsCode = 'Confirm with your password and code to see access requests';
+/** The list of access requests needs the password and code. */
+const showRequests = (part: Page | Locator) => part.getByRole('button', { name: 'Show access requests', exact: true });
 const usePassword = (page: Page) => page.getByRole('button', { name: 'Use password and code', exact: true });
 async function fillShift(page: Page) {
   await openAgentSection(page, 'Cash shifts');
@@ -251,24 +252,23 @@ test('a list that needs the code says so in its own card, and nothing else is di
   await turnOn(page);
   const attention = page.getByRole('region', { name: 'Needs attention' });
   // Nobody knows whether anyone is waiting, so it is a quiet note and not something to do.
-  await expect(attention.getByText('Nothing needs your attention right now.')).toBeVisible(); await expect(attention.getByRole('listitem')).toHaveCount(0);
-  await expect(attention.getByText('Access requests are shown after your password and code.')).toBeVisible();
+  await expect(attention.getByText('Nothing right now.')).toBeVisible(); await expect(attention.getByRole('listitem')).toHaveCount(0);
   await expect(attention.getByRole('button', { name: 'Show access requests' })).toBeVisible();
   await expect(attention.getByRole('alert')).toHaveCount(0); await expect(attention.getByRole('button', { name: 'Retry unavailable sections' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Site sales' }).getByText('Kuwadzana', { exact: true })).toBeVisible();
   await openAdminPage(page, 'Team');
   const requests = page.getByRole('region', { name: 'Staff invitations and requests' });
-  await expect(requests.getByText(`${listNeedsCode}.`, { exact: true })).toBeVisible();
+  await expect(showRequests(requests)).toBeVisible();
   await expect(requests.getByText('No access requests.')).toHaveCount(0); await expect(requests.getByRole('button', { name: 'Refresh access requests' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Team members' }).getByText('Tendai')).toBeVisible();
   await expect(page.locator('.reauth-bar')).toHaveCount(0); expect(state.prompts).toBe(0);
-  await requests.getByRole('button', { name: 'Use password and code' }).click();
+  await showRequests(requests).click();
   // The sign-in cannot be reached here. The person is still signed in, so the workspace stays.
   await expect(page.getByText(cannotSignIn, { exact: true })).toBeFocused(); await expect(requests).toBeVisible();
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem('pasofi.staff-return') ?? '')).toContain('"tab":"people"');
   expect(state.removed).toBe(0);
   locked = false; await page.reload();
-  await expect(requests.getByRole('button', { name: 'Approve staff access' })).toBeVisible(); await expect(page.getByText(listNeedsCode, { exact: false })).toHaveCount(0);
+  await expect(requests.getByRole('button', { name: 'Approve staff access' })).toBeVisible(); await expect(showRequests(page)).toHaveCount(0);
 });
 
 test('a normal day asks for exactly two looks: opening and closing the shift', async ({ page }) => {
@@ -295,7 +295,7 @@ test('a normal day asks for exactly two looks: opening and closing the shift', a
 
 for (const [when, code, status, bar] of [
   ['this sign-in has no key', 'passkey_not_set_up', 409, codeBar], ['the service does not know the check yet', 'not_found', 404, codeBar],
-  ['the service is not there', 'service_unavailable', 503, deviceBar], ['the person was blocked meanwhile', 'not_authenticated', 401, 'Your staff sign-in has ended or changed. Sign in again to continue where you were.'],
+  ['the service is not there', 'service_unavailable', 503, deviceBar], ['the person was blocked meanwhile', 'not_authenticated', 401, 'Your sign-in has ended.'],
 ] as const) test(`when ${when}, one bar says how to go on`, async ({ page }) => {
   await device(page);
   const state = await open(page, { offer: false, recent: false, handle: (route, path) => path === '/api/staff/passkey/options' && answer(route, { error: code }, status) });
@@ -319,7 +319,7 @@ test('a proof the service does not count leads to password and code instead of a
 
 test('the offer holds Not now until the next sign-in with password and code', async ({ page, baseURL }) => {
   await device(page); const signIn = await secureStaffPage(page, baseURL!), state = await open(page, { path: signIn.page, handle: signIn.handle });
-  await expect(card(page)).toContainText('From now on, confirm with Face ID, your fingerprint or your screen lock instead of your password and code. Turn this on only if nobody else unlocks this device.');
+  await expect(card(page)).toContainText('Confirm with Face ID, fingerprint or screen lock? Only if nobody else unlocks this device.');
   await card(page).getByRole('button', { name: 'Not now' }).click(); await expect(card(page)).toHaveCount(0);
   await page.reload(); await expect(page.locator('#agent-nav')).toBeAttached(); await page.waitForLoadState('networkidle'); await expect(card(page)).toHaveCount(0);
   state.recent = false; await fillShift(page); await openShift(page).click(); await page.getByRole('button', { name: 'Verify staff sign-in' }).click();
@@ -362,15 +362,15 @@ test('the offer waits while a customer’s cash code waits', async ({ page }) =>
 test('a set-up that was cancelled changes nothing', async ({ page }) => {
   const phone = await device(page); await phone.may(false); const state = await open(page);
   await card(page).getByRole('button', { name: 'Turn on', exact: true }).click();
-  await expect(page.getByText('That was not turned on. You can go on with your password and code.', { exact: true })).toBeFocused(); await expect(card(page)).toHaveCount(0);
+  await expect(page.getByText('Not turned on. Your password and code still work.', { exact: true })).toBeFocused(); await expect(card(page)).toHaveCount(0);
   expect(state.setUps).toBe(0);
-  await openAgentSection(page, 'Cash shifts'); await expect(page.getByText('That was not turned on.', { exact: false })).toHaveCount(0);
+  await openAgentSection(page, 'Cash shifts'); await expect(page.getByText('Not turned on.', { exact: false })).toHaveCount(0);
 });
 
 test('a set-up after the code has become old asks for the code again', async ({ page }) => {
   await device(page); const state = await open(page); await expect(card(page)).toBeVisible();
   state.recent = false; await card(page).getByRole('button', { name: 'Turn on', exact: true }).click();
-  await expect(page.getByText(codeBar, { exact: true })).toBeVisible(); await expect(card(page)).toHaveCount(0); await expect(page.getByText('That was not turned on.', { exact: false })).toHaveCount(0);
+  await expect(page.getByText(codeBar, { exact: true })).toBeVisible(); await expect(card(page)).toHaveCount(0); await expect(page.getByText('Not turned on.', { exact: false })).toHaveCount(0);
 });
 
 test('customers never see the offer and never download it', async ({ page }) => {
@@ -433,7 +433,7 @@ for (const width of [320, 390, 820, 1280]) test(`the hint for access requests an
   await open(page, { as: admin, offer: false, handle: (route, path) => path === '/api/staff/administration' && answer(route, { error: 'staff_code_required' }, 428) });
   const note = page.getByRole('button', { name: 'Show access requests' }); await expect(note).toBeVisible(); await note.scrollIntoViewIfNeeded(); await fits(page, width, info.outputPath(`overview-${width}.png`));
   await openAdminPage(page, 'Team');
-  const hint = page.getByText(`${listNeedsCode}.`, { exact: true }); await hint.scrollIntoViewIfNeeded(); await fits(page, width, info.outputPath(`requests-${width}.png`));
+  const hint = showRequests(page); await hint.scrollIntoViewIfNeeded(); await fits(page, width, info.outputPath(`requests-${width}.png`));
   await page.getByRole('row').filter({ hasText: 'Owner' }).getByRole('button', { name: 'Your account' }).click();
   await page.getByRole('button', { name: 'Save staff decision' }).scrollIntoViewIfNeeded(); await fits(page, width, info.outputPath(`own-row-${width}.png`));
 });

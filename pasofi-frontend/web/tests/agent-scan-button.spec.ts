@@ -113,7 +113,7 @@ for (const [name, url, lookup] of [
   await page.goto('/admin'); await expect(scanButton(page)).toBeEnabled();
   state.held = [...held]; await page.reload();
   await scanned(page, url);
-  await say(page, 'The code is kept and checked in a moment.'); await expect(codeEntry(page)).not.toHaveValue('');
+  await say(page, 'Checking in a moment…'); await expect(codeEntry(page)).not.toHaveValue('');
   // Nothing can be sold before everything is known.
   await expect(page.locator('.sale-card').getByRole('checkbox')).toHaveCount(0); await expect(page.getByRole('button', { name: /^Confirm/ })).toHaveCount(0); expect(state.lookups).toEqual([]);
   state.release();
@@ -122,8 +122,8 @@ for (const [name, url, lookup] of [
 
 test('a code changed while it waits is not checked by itself', async ({ page }) => {
   const state = await service(page, { held: lists });
-  await page.goto('/admin'); await enterCode(page, cardCode); await say(page, 'The code is kept and checked in a moment.');
-  await codeEntry(page).fill('ABCD'); await expect(page.getByText('The code is kept', { exact: false })).toHaveCount(0);
+  await page.goto('/admin'); await enterCode(page, cardCode); await say(page, 'Checking in a moment…');
+  await codeEntry(page).fill('ABCD'); await expect(page.getByText('Checking in a moment…', { exact: false })).toHaveCount(0);
   state.release(); await expect(page.getByLabel('Or sell a new voucher')).toBeVisible();
   await expect(codeEntry(page)).toHaveValue('ABCD'); expect(state.lookups).toEqual([]);
 });
@@ -137,7 +137,7 @@ test('a lost sign-in check does not take the scan button away either', async ({ 
 for (const way of ['by itself when the line is back', 'with Try again'] as const) test(`after a lost connection the scan button stays and the page loads ${way}`, async ({ page }) => {
   await camera(page); const state = await service(page, { down: lists });
   await page.goto('/admin'); await largeButton(page);
-  await say(page, 'Sites and stock could not be loaded yet. PasoFi keeps trying.'); await largeButton(page);
+  await say(page, 'Sites and stock could not be loaded yet. Trying again…'); await largeButton(page);
   await scanned(page, printedVoucherUrl(cardCode)); await say(page, 'The code is kept.'); expect(state.lookups).toEqual([]);
   state.down = [];
   if (way === 'with Try again') await button(page, 'Try again').click(); else await online(page);
@@ -148,8 +148,8 @@ for (const way of ['by itself when the line is back', 'with Try again'] as const
 test('a list of sales that cannot be loaded does not hold up selling, and says so in its own place', async ({ page }) => {
   const state = await service(page, { down: ['/api/staff/sales'] });
   await page.goto('/admin'); await enterCode(page, cardCode); await expect(tile(page)).toContainText('Card 7K3Q-001');
-  await openAgentSection(page, 'Recent sales'); await say(page, 'Your sales could not be loaded.'); await expect(page.getByText('No sales recorded', { exact: false })).toHaveCount(0);
-  state.down = []; await button(page, 'Try again').filter({ visible: true }).click(); await say(page, 'No sales recorded for your account yet.');
+  await openAgentSection(page, 'Recent sales'); await say(page, 'Your sales could not be loaded.'); await expect(page.getByText('No sales yet.', { exact: false })).toHaveCount(0);
+  state.down = []; await button(page, 'Try again').filter({ visible: true }).click(); await say(page, 'No sales yet.');
 });
 
 test('a sign-in check without an answer repeats by itself, so the scan button comes without a reload', async ({ page }) => {
@@ -172,7 +172,7 @@ test('at a place without cash sales the scan button stays, and a scan leads to t
   await page.goto('/admin'); await sellingAt(page).selectOption(lawfield.id);
   await say(page, 'Cash sales are paused at this site. Choose another one.'); await largeButton(page);
   await scanned(page, cashCodeUrl(customerCode));
-  await say(page, 'The customer’s code is ready. Choose where you’re selling to check it.'); await expect(sellingAt(page)).toBeFocused(); expect(state.lookups).toEqual([]);
+  await say(page, 'Choose where you’re selling to check the code.'); await expect(sellingAt(page)).toBeFocused(); expect(state.lookups).toEqual([]);
   await sellingAt(page).selectOption(kuwadzana.id);
   await expect(tile(page)).toContainText('Take exactly$1.00'); expect(state.lookups).toEqual([{ code: customerCode, siteId: kuwadzana.id }]);
   // A card is known without a place, but is not sold before one is chosen. Until then one notice says why, and no cash is asked for.
@@ -205,7 +205,7 @@ test('no cash can be confirmed before the agent’s shift is known', async ({ pa
   await page.goto('/admin'); await enterCode(page, cardCode); await expect(tile(page)).toContainText('Card 7K3Q-001');
   const confirm = button(page, 'Confirm cash and activate card');
   await say(page, 'Checking your shift… Don’t take cash yet.'); await cashTick(page).check(); await expect(confirm).toBeDisabled();
-  state.release(); await say(page, 'You have no open shift at Kuwadzana. Open one before you take cash.'); await expect(page.getByText('Checking your shift', { exact: false })).toHaveCount(0);
+  state.release(); await say(page, 'Open a shift at Kuwadzana before you take cash.'); await expect(page.getByText('Checking your shift', { exact: false })).toHaveCount(0);
   await expect(confirm).toBeEnabled(); expect(state.sales).toEqual([]);
 });
 
@@ -214,19 +214,19 @@ const lateShift = (page: Page) => service(page, { sites: [kuwadzana, { ...lawfie
 test('a customer’s code that waits for the shift says so', async ({ page }) => {
   await remembered(page); const state = await lateShift(page);
   await page.goto('/admin'); await expect(page.getByLabel('Or sell a new voucher')).toBeVisible(); await enterCode(page, customerCode);
-  await say(page, 'The code is kept and checked in a moment.'); await largeButton(page); expect(state.lookups).toEqual([]);
-  state.release(); await expect(tile(page)).toContainText(`Customer’s code ${customerCode}`); await expect(page.getByText('The code is kept', { exact: false })).toHaveCount(0); expect(state.lookups).toHaveLength(1);
+  await say(page, 'Checking in a moment…'); await largeButton(page); expect(state.lookups).toEqual([]);
+  state.release(); await expect(tile(page)).toContainText(`Customer’s code ${customerCode}`); await expect(page.getByText('Checking in a moment…', { exact: false })).toHaveCount(0); expect(state.lookups).toHaveLength(1);
 });
 test('a bundle picked while a customer’s code waits takes its place', async ({ page }) => {
   await remembered(page); const state = await lateShift(page);
   await page.goto('/admin'); await expect(page.getByLabel('Or sell a new voucher')).toBeVisible(); await enterCode(page, customerCode);
-  await page.getByLabel('Or sell a new voucher').selectOption('flex'); await expect(tile(page)).toContainText('3 in stock'); await expect(page.getByText('The code is kept', { exact: false })).toHaveCount(0);
+  await page.getByLabel('Or sell a new voucher').selectOption('flex'); await expect(tile(page)).toContainText('3 in stock'); await expect(page.getByText('Checking in a moment…', { exact: false })).toHaveCount(0);
   state.release(); await say(page, 'Shift open'); await expect(tile(page)).toContainText('3 in stock'); await expect(tile(page)).not.toContainText('Customer’s code'); expect(state.lookups).toEqual([]);
 });
 
 for (const way of ['by itself when the line is back', 'with Try again'] as const) test(`after a lost connection the open shift is found ${way}`, async ({ page }) => {
   const state = await service(page, { sites: [kuwadzana, { ...lawfield, cashSalesApproved: true }], shifts: [kuwadzana.id], down: [...lists, '/api/staff/cash-shifts'] });
-  await page.goto('/admin'); await say(page, 'Sites and stock could not be loaded yet. PasoFi keeps trying.');
+  await page.goto('/admin'); await say(page, 'Sites and stock could not be loaded yet. Trying again…');
   state.down = [];
   if (way === 'with Try again') await button(page, 'Try again').click(); else await online(page);
   await expect(sellingAt(page)).toHaveValue(kuwadzana.id); await say(page, 'Shift open');
@@ -251,7 +251,7 @@ test('the camera closes when the sign-in ends, so that no card is read for nothi
 
 for (const [name, code, shown] of [['voucher card', cardCode, 'Card 7K3Q-001'], ['customer’s code', customerCode, `Customer’s code ${customerCode}`]]) test(`a ${name} read before the page was ready is still there after signing in again`, async ({ page }) => {
   const state = await service(page, { held: [...lists, '/api/staff/session'] });
-  await page.goto('/admin'); await enterCode(page, code); await say(page, 'The code is kept and checked in a moment.');
+  await page.goto('/admin'); await enterCode(page, code); await say(page, 'Checking in a moment…');
   state.signedOut = true; state.release(); await button(page, 'Sign in again').click();
   state.signedOut = false; await page.reload();
   await expect(tile(page)).toContainText(shown); await expect(cashTick(page)).not.toBeChecked(); expect(state.lookups).toHaveLength(1);
@@ -260,7 +260,7 @@ for (const [name, code, shown] of [['voucher card', cardCode, 'Card 7K3Q-001'], 
 test('while a sale is not confirmed the page says why there is no scan button, also before it has loaded', async ({ page }) => {
   const state = await service(page, { saleAnswer: 'lost' });
   await page.goto('/admin'); await enterCode(page, cardCode); await cashTick(page).check(); await button(page, 'Confirm cash and activate card').click();
-  const why = 'One sale is not confirmed yet. Don’t take cash again. Checking it can’t sell it twice. After that, scan the next one.';
+  const why = 'One sale is not confirmed yet. Don’t take cash again. Check it; it is counted once.';
   await say(page, why); await expect(scanButton(page)).toHaveCount(0);
   state.held = lists; await page.reload(); await say(page, why); await expect(scanButton(page)).toHaveCount(0);
   state.release(); state.saleAnswer = 'ok'; await page.getByRole('checkbox', { name: 'I will not take cash again for this sale.' }).check(); await button(page, 'Check this sale').click();
@@ -284,7 +284,7 @@ test('after a finished sale the next code can be scanned at once, while the stoc
   await page.goto('/admin'); await enterCode(page, cardCode); await cashTick(page).check();
   state.held = ['/api/staff/inventory']; await button(page, 'Confirm cash and activate card').click();
   await say(page, 'Sale confirmed: $1.00.'); await largeButton(page);
-  await scanned(page, cashCodeUrl(customerCode)); await say(page, 'The code is kept and checked in a moment.');
+  await scanned(page, cashCodeUrl(customerCode)); await say(page, 'Checking in a moment…');
   state.release(); await expect(tile(page)).toContainText('Customer’s code ABCDEFGHJK'); expect(state.sales).toHaveLength(1);
 });
 
@@ -292,7 +292,7 @@ test('a stock that could not be read after a sale stays marked until it is known
   const state = await service(page); const lost = 'Your stock could not be updated.';
   await page.goto('/admin'); await enterCode(page, cardCode); await cashTick(page).check();
   state.held = ['/api/staff/inventory']; await button(page, 'Confirm cash and activate card').click(); await say(page, 'Sale confirmed: $1.00. Card 7K3Q-001 is active.');
-  await enterCode(page, cardCode); await say(page, 'The code is kept and checked in a moment.');
+  await enterCode(page, cardCode); await say(page, 'Checking in a moment…');
   state.down = ['/api/staff/inventory']; state.release();
   await expect(tile(page)).toContainText('Card 7K3Q-001'); await say(page, lost);
   state.down = []; await online(page); await expect(page.getByText(lost)).toHaveCount(0); await expect(tile(page)).toContainText('Card 7K3Q-001');
@@ -318,7 +318,7 @@ test.describe('for an administrator', () => {
       state.held = []; await page.reload(); await openAdminPage(page, 'Voucher cards'); state.held = held; await page.reload();
     } else await openAdminPage(page, 'Voucher cards');
     await largeButton(page, scanCard(page)); await film(page, printedVoucherUrl(cardCode)); await scanCard(page).click();
-    await say(page, 'The code is kept and checked in a moment.'); expect(state.lookups).toEqual([]); await expect(page.getByRole('heading', { name: 'Print voucher cards' })).toHaveCount(0);
+    await say(page, 'Checking in a moment…'); expect(state.lookups).toEqual([]); await expect(page.getByRole('heading', { name: 'Print voucher cards' })).toHaveCount(0);
     state.release(); await say(page, 'Card 7K3Q-001: Not activated yet.'); expect(state.lookups).toEqual([{ code: cardCode }]);
     await expect(page.getByRole('heading', { name: 'Print voucher cards' })).toBeVisible();
   });
@@ -329,7 +329,7 @@ test.describe('for an administrator', () => {
     await page.reload(); await largeButton(page, scanCard(page)); await expect(button(page, lost === 'the lists' ? 'Retry unavailable sections' : 'Try again')).toBeEnabled({ timeout: 8_000 });
     await film(page, printedVoucherUrl(cardCode)); await scanCard(page).click();
     if (lost === 'the lists') { await say(page, 'Card 7K3Q-001: Not activated yet.'); return; }
-    await say(page, 'The code is kept and checked in a moment.');
+    await say(page, 'Checking in a moment…');
     state.checkLost = false; await online(page);
     await say(page, 'Card 7K3Q-001: Not activated yet.'); await expect(page.getByRole('heading', { name: 'Print voucher cards' })).toBeVisible();
   });
