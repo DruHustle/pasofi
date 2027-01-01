@@ -4,6 +4,7 @@ import {randomUUID} from 'node:crypto';
 import Fastify from 'fastify';
 import {jwtVerify} from 'jose';
 import {registerCustomerNetwork} from '../dist/network-lifecycle.js';
+import {phonesOn} from './fixtures/phones.mjs';
 
 async function fixture(t,work){
  const env={PAMOFI_CUSTOMER_NETWORK_ENABLED:'true',INTERNAL_RADIUS_ENABLED:'true',INTERNAL_NETWORK_SECRET:'test_network_secret_at_least_32_bytes',NETWORK_URL:'http://network.example.test',PAMOFI_TIME_ONLY_NETWORK_ENABLED:'false',PAMOFI_TIME_ONLY_NETWORK_SITE_IDS_JSON:'[]'};
@@ -35,9 +36,14 @@ async function fixture(t,work){
    }
    if(/^SELECT id,allowance_type(,phones,added_at,activated_at)? FROM purchase_entitlements/.test(sql)){
     assert.ok(sql.endsWith('FOR SHARE'));
-    assert.deepEqual(values,grant()?[grant().entitlement_id,customerId]:[customerId,siteId]);
-    state.log.push(grant()?'bound-entitlement-lock':'entitlement-lock');
-    return {rowCount:state.entitlement?1:0,rows:state.entitlement?[{id:entitlementId,allowance_type:state.allowanceType}]:[]};
+    const bound=!!grant()&&!sql.includes(',phones,');
+    // With several phones per bundle an open connection is first compared with the bundle that would be used.
+    if(grant()&&!bound)assert.equal(phonesOn,true);else assert.deepEqual(values,bound?[grant().entitlement_id,customerId]:[customerId,siteId]);
+    state.log.push(bound?'bound-entitlement-lock':'entitlement-lock');
+    return {rowCount:state.entitlement?1:0,rows:state.entitlement?[{id:entitlementId,allowance_type:state.allowanceType,phones:1}]:[]};
+   }
+   if(phonesOn&&sql.startsWith('SELECT g.id,g.window_key IS NULL AS unknown')){
+    assert.equal(values[0],customerId);return {rowCount:1,rows:[{id:grant().id,unknown:true,mine:true}]};
    }
    throw Error('unexpected query');
   }};
@@ -125,7 +131,7 @@ test('pending replay derives private authority from the locked grant and preserv
  assert.equal(state.privateCalls[0].requestKey,requestKey);
  assert.equal(state.privateCalls[0].replayCredentialId,pendingGrant.request_key);
  assert.deepEqual(state.eligibilityChecks,[null,credential.expiresAt]);
- assert.deepEqual(state.log,['connect','BEGIN','customer-lock','hold','grant-lock','bound-entitlement-lock','eligibility','upstream','eligibility','COMMIT','release']);
+ assert.deepEqual(state.log,['connect','BEGIN','customer-lock','hold','grant-lock',...(phonesOn?['entitlement-lock']:[]),'bound-entitlement-lock','eligibility','upstream','eligibility','COMMIT','release']);
  // An older caller can omit nasId only because the locked grant supplies it.
  const legacy=await send();assert.equal(legacy.statusCode,200);assert.deepEqual(legacy.json(),credential);
  assert.equal(state.privateCalls[1].nasId,nasId);assert.equal(state.privateCalls[1].replayCredentialId,pendingGrant.request_key);

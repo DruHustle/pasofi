@@ -79,7 +79,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
  const liveCashReady=demo||(process.env.PAMOFI_CASH_CUSTOMER_GO==='true'&&customerNetworkEnabled(demo)&&acceptedCashSites.size>0);
  const newCashSalesEnabled=enabled&&liveCashReady;
  const siteQualification={cash:(id:string)=>id!==onlineLocationId&&newCashSalesEnabled&&(demo||acceptedCashSites.has(id)),online:paymentSiteQualifier(demo)};
- const customerSites=(customerId:string|null=null)=>{if(!pool)throw Error('unavailable');return readCustomerSites(pool,siteQualification,customerId);};
+ const customerSites=(customerId:string|null=null,window?:string)=>{if(!pool)throw Error('unavailable');return readCustomerSites(pool,siteQualification,customerId,window);};
  // Existing paid vouchers may be redeemed during a sales outage only via an
  // independently approved recovery switch. No new sale or pairing is unlocked.
  const redemptionEnabled=!!pool&&!!keys&&(enabled||process.env.PAMOFI_VOUCHER_REDEMPTION_WHILE_SALES_PAUSED==='true');

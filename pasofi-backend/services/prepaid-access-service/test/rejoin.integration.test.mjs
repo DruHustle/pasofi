@@ -8,6 +8,7 @@ import pg from 'pg';
 import {buildApp} from '../dist/app.js';
 import {issueGrant,markNasRestart,reconcileGrant,recordAccounting} from '../dist/grants.js';
 import {rejoin} from '../dist/rejoin.js';
+import {phonesOn} from './fixtures/phones.mjs';
 
 // A phone that was online before comes back by its Wi-Fi address. The network
 // service vouches for the phone; only the ledger decides whether it may connect.
@@ -298,7 +299,7 @@ test('the route speaks contract 1 and asks the identity service itself',{skip},a
   body='{"open":true}';
   const yes=question({tap:true}),[code,answer]=await post('/internal/v1/radius/rejoin',yes,'radius:rejoin');
   assert.equal(code,200);
-  assert.deepEqual(Object.keys(answer).sort(),['deadline','endsAt','generation','grantId','issuedAt','reservedBytes']);
+  assert.deepEqual(Object.keys(answer).sort(),['deadline','endsAt','generation','grantId','issuedAt',...(phonesOn?['phones']:[]),'reservedBytes']);
   // The bundle ends a week after the connection began; the connection after a day.
   assert.equal(Date.parse(answer.endsAt)-Date.parse(answer.issuedAt),604800000);assert.equal(Date.parse(answer.deadline)-Date.parse(answer.issuedAt),86400000);
   // An ordinary sign-in is told the same end, before and after the bundle started.

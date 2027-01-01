@@ -312,7 +312,7 @@ export async function reconcileGrant(pool:Pool,evidence:AbsenceEvidence) {
       const p=previous.rows[0];
       if(p.grant_id!==g.id||p.kind!==(evidence.absent?'absent':'present')||p.observed_at.getTime()!==observed||Date.parse(p.detail.credentialRevokedAt)!==revoked)throw new GrantError('evidence_conflict');
       const hold=await client.query('SELECT 1 FROM network_account_holds WHERE customer_id=$1 AND grant_id=$2',[g.customer_id,g.id]);
-      if(hold.rowCount)return {state:'uncertain',closed:false,reviewRequired:true};
+      if(hold.rowCount||shared&&g.state!=='closed'&&g.accounting_anomaly)return {state:'uncertain',closed:false,reviewRequired:true};
       return {state:g.state,closed:g.state==='closed'};
     }
     // A committed observation can be acknowledged again without refreshing its evidence.
