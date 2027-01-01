@@ -64,12 +64,17 @@ export function useReturnedForm<T>(staffId: string, snapshot: () => T, name = 'w
   return saved && typeof saved === 'object' ? saved : null;
 }
 
-/** The open section of a staff workspace, kept in browser history so Back returns to the previous section. */
-export function useStaffTab<T extends string>(staffId: string, tabs: readonly T[], initial: () => T, changed: () => void): [T, (tab: T) => void] {
+/** Whether the browser's Back or Forward led to this page. Opening it or loading it again is a new visit. */
+const cameBack = () => (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'back_forward';
+/**
+ * The open section of a staff workspace, kept in browser history so Back returns to the previous section.
+ * With `startsAnew` a new visit opens the first section, not the one that was open last time.
+ */
+export function useStaffTab<T extends string>(staffId: string, tabs: readonly T[], initial: () => T, changed: () => void, startsAnew = false): [T, (tab: T) => void] {
   const known = (value: unknown): value is T => tabs.includes(value as T);
   const [first] = useState<T>(() => {
-    const returned = readStaffReturn(staffId)?.tab;
-    return known(returned) ? returned : known(history.state?.staffTab) ? history.state.staffTab : initial();
+    const returned = readStaffReturn(staffId)?.tab, kept = startsAnew && history.state?.page !== performance.timeOrigin && !cameBack() ? null : history.state?.staffTab;
+    return known(returned) ? returned : known(kept) ? kept : initial();
   });
   const [tab, setTab] = useState<T>(first);
   const onChange = useRef(changed);
@@ -77,13 +82,15 @@ export function useStaffTab<T extends string>(staffId: string, tabs: readonly T[
   useEffect(() => {
     // The section is open again. Its forms wait in memory for the parts that are still loading.
     forgetStored(); if (returned) returned.tab = '';
+    // This place in the history now shows the first section, so Back leads to it from the next one.
+    if (known(history.state?.staffTab) && history.state.staffTab !== first) history.replaceState({ staffTab: first, page: performance.timeOrigin }, '');
     const sync = (event: PopStateEvent) => { onChange.current(); setTab(known(event.state?.staffTab) ? event.state.staffTab : first); };
     window.addEventListener('popstate', sync);
     return () => window.removeEventListener('popstate', sync);
   }, []);
   function open(next: T) {
     if (next === tab) return;
-    history.pushState({ staffTab: next }, '');
+    history.pushState({ staffTab: next, page: performance.timeOrigin }, '');
     onChange.current(); setTab(next);
   }
   return [tab, open];
