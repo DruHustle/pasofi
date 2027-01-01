@@ -37,6 +37,47 @@ for (const guest of [true, false]) test(`cash taken while PasoFi was closed is t
   expect(phone.posts.filter(path => path === '/api/vouchers/redeem')).toHaveLength(1); expect(phone.credentials).toEqual([farm.nasId]);
 });
 
+test('a second code that nobody has sold yet does not hold up the bundle that is paid', async ({ page }) => {
+  const phone = await paidPhone(page);
+  await page.goto(`/connect#wifi?${atFarm}`); await page.goto('/#receipt?bundle=flex');
+  await getCode(page).click(); await expect(shownCode(page)).toContainText('CODEAAAAAA');
+  await page.goto('/favicon.svg'); phone.codes[0].status = 'ready';
+  await openAgain(page, '/#receipt?bundle=mini'); await expect(card(page)).toContainText(flexTerms);
+  await getCode(page).click(); await expect(shownCode(page)).toContainText('CODEBBBBBB');
+  await nav(page, 'Home').click(); await connect(page).click(); await online(page);
+  expect(phone.credentials).toEqual([farm.nasId]); expect(phone.codes.map(code => [code.status, code.redeemed])).toEqual([['ready', true], ['pending', false]]);
+});
+
+/** Notes whether one of these texts was on the page, even for a moment. */
+async function watchFor(page: Page, texts: string[]) {
+  const told: string[] = []; page.on('console', message => { if (message.text().startsWith('told ')) told.push(message.text()); });
+  await page.addInitScript(list => { const look = () => { for (const text of list) if (document.body?.innerText.includes(text)) console.info(`told ${text}`); requestAnimationFrame(look); }; look(); }, texts);
+  return told;
+}
+for (const guest of [true, false]) test(`on the way from the card to the Wi-Fi nobody is told to buy a bundle (${guest ? 'guest' : 'account'})`, async ({ page }) => {
+  // A slow line, so that every step in between can be seen.
+  let slow = false;
+  const phone = await paidPhone(page, { guest, before: async path => { if (slow && !path.endsWith('/capabilities')) await new Promise(done => setTimeout(done, 700)); return false; } });
+  const told = await watchFor(page, ['You have no bundle left', 'You have no data left', 'Sign up if you are new']);
+  await page.goto(`/connect#wifi?${atFarm}`); await expect(page.getByText('You have no bundle left', { exact: false }).or(page.getByText('You have no data left', { exact: false })).first()).toBeVisible();
+  await page.goto('/#receipt?bundle=flex'); await getCode(page).click(); await expect(shownCode(page)).toContainText('CODEAAAAAA');
+  await openAgain(page, '/favicon.svg'); phone.codes[0].status = 'ready';
+  await openAgain(page, '/'); await expect(card(page)).toBeVisible(); told.length = 0; slow = true;
+  await connect(page).click(); await online(page);
+  expect(told).toEqual([]); expect(phone.credentials).toEqual([farm.nasId]);
+});
+
+test('a check that gets no answer on the way from the card says nothing against the bundle', async ({ page }) => {
+  let lost = 0; const phone = await paidPhone(page, { before: (path, route) => { if (!lost || path !== '/api/customer/invoices') return false; lost--; void route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"service_unavailable"}' }); return true; } });
+  const told = await watchFor(page, ['You have no bundle left', 'You have no data left', 'Sign up if you are new']);
+  await page.goto(`/connect#wifi?${atFarm}`); await page.goto('/#receipt?bundle=flex'); await getCode(page).click(); await expect(shownCode(page)).toContainText('CODEAAAAAA');
+  await openAgain(page, '/favicon.svg'); phone.codes[0].status = 'ready';
+  await openAgain(page, '/'); await expect(card(page)).toBeVisible(); told.length = 0; lost = 1;
+  // It looks again after a few seconds, not after a minute.
+  await connect(page).click(); await expect.poll(() => lost).toBe(0); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 16_000 });
+  expect(told).toEqual([]); expect(phone.credentials).toEqual([farm.nasId]);
+});
+
 test('a card payment that arrived while PasoFi was closed leads straight to connecting', async ({ page }) => {
   const phone = await paidPhone(page);
   await page.goto(`/connect#wifi?${atFarm}`); await expect(page.getByRole('heading', { name: 'Connect to Wi-Fi' })).toBeVisible();
