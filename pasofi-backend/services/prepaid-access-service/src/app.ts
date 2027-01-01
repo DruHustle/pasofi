@@ -44,7 +44,7 @@ export function buildApp(demoStripeClient?: Stripe) {
   });
   const checkout=paymentConfiguration(demo);
   const stopCheckout=registerCheckout(app,pool,demo,customer,originAllowed,demoStripeClient);
-  const customerSites=registerCommerce(app,pool,demo,customer,originAllowed);
+  const customerSites=registerCommerce(app,pool,demo,customer,originAllowed,activityIdentity);
   registerCustomerNetwork(app,pool,demo,customer,originAllowed,customerSites);
   registerUsage(app,pool,customer,activityIdentity);
   app.addHook('onClose', async () => { await stopCheckout(); if (pool) await pool.end(); });

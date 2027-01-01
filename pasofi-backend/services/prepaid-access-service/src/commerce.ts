@@ -5,13 +5,15 @@ import {registerAgentCheckouts} from './agent-checkout-routes.js';
 import {registerReceiptPrinting} from './receipt-printing.js';
 import {agentCheckoutConfiguration} from './agent-checkouts.js';
 import {identityStaff} from './staff-identity.js';
+import {openGuest} from './identity-internal.js';
+import type {UsageIdentity} from './usage-activity.js';
 export {identityStaff} from './staff-identity.js';
 import {createCashReference,cancelCashReference,lookupCashReference,referenceQuote,referenceStatus} from './cash-references.js';
 import {randomUUID} from 'node:crypto';
 import {SignJWT,jwtVerify} from 'jose';
 import type {FastifyInstance,FastifyReply,FastifyRequest} from 'fastify';
 import type {Pool} from 'pg';
-import {sellVoucher,redeemVoucher,readVoucher,readEcoCashDelivery,voucherSmsMessage,VoucherError,normalized,voucherCodePattern} from './vouchers.js';
+import {sellVoucher,redeemVoucher,voucherHolder,readVoucher,readEcoCashDelivery,voucherSmsMessage,VoucherError,normalized,voucherCodePattern} from './vouchers.js';
 import {cardSerialSql,createCardBatch,listCardBatches,lookupCard,readCardSheet,voidCards} from './voucher-cards.js';
 import {loadDeliveryKeys,unseal} from './delivery-crypto.js';
 import {ecocashCheckoutAvailable,ecocashManualAvailable,paymentConfiguration,paymentSiteQualifier} from './checkout.js';
@@ -67,7 +69,7 @@ function stockLines(b:Record<string,unknown>):StockLine[]|null{
  return (lines as StockLine[]).sort((a,b)=>a.bundleId<b.bundleId?-1:1);
 }
 async function boundedJson(response:Response){if(!response.body)throw Error('unavailable');const chunks:Buffer[]=[];let size=0;for await(const part of response.body as unknown as AsyncIterable<Uint8Array>){size+=part.length;if(size>16384)throw Error('unavailable');chunks.push(Buffer.from(part));}return record(JSON.parse(Buffer.concat(chunks).toString('utf8')));}
-export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean,customer:Customer,originAllowed:(request:FastifyRequest)=>boolean){
+export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean,customer:Customer,originAllowed:(request:FastifyRequest)=>boolean,identity:(request:FastifyRequest)=>Promise<UsageIdentity|null>){
  const keys=loadDeliveryKeys(),commission=Number(process.env.PAMOFI_AGENT_COMMISSION_BPS??0),cashCurrencies=configuredCashCurrencies(process.env.PAMOFI_CASH_CURRENCIES);
  const enabled=process.env.PAMOFI_COMMERCE_ENABLED==='true'&&!!keys&&Number.isInteger(commission)&&commission>=0&&commission<=10000;
  // Only an explicit, site-accepted production launch may issue NEW cash sales.
@@ -109,7 +111,7 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
    return s as unknown as Staff;
   }catch{reply.code(503).send({error:'identity_unavailable'});return null;}
  }
- async function account(request:FastifyRequest,reply:FastifyReply,requireCommerce=true){if(requireCommerce&&!enabled){reply.code(404).send({error:'commerce_disabled'});return null;}if(!pool){reply.code(503).send({error:'unavailable'});return null;}if(request.method!=='GET'&&!originAllowed(request)){reply.code(403).send({error:'origin_rejected'});return null;}try{const id=await customer(request);if(!id)reply.code(401).send({error:'not_authenticated'});return id;}catch{reply.code(503).send({error:'identity_unavailable'});return null;}}
+ async function account(request:FastifyRequest,reply:FastifyReply,requireCommerce=true,signedOut=false){if(requireCommerce&&!enabled){reply.code(404).send({error:'commerce_disabled'});return null;}if(!pool){reply.code(503).send({error:'unavailable'});return null;}if(request.method!=='GET'&&!originAllowed(request)){reply.code(403).send({error:'origin_rejected'});return null;}try{const id=await customer(request);if(!id&&!signedOut)reply.code(401).send({error:'not_authenticated'});return id;}catch{reply.code(503).send({error:'identity_unavailable'});return null;}}
  async function visibleSale(s:Staff,id:string){if(!uuid.test(id))return null;const result=await pool!.query(`${saleRows} WHERE s.id=$1`,[id]);const row=result.rows[0];return row&&allowedSite(s,row.site_id)&&(s.role!=='agent'||row.agent_id===s.staffId)?row:null;}
  registerCashRefunds(app,pool,(request,reply,roles)=>staff(request,reply,roles,false,request.method!=='GET'),limits);
  registerEcoCashManualStaff(app,pool,demo,(request,reply,roles,recent)=>staff(request,reply,roles,false,recent),limits);
@@ -350,16 +352,45 @@ export function registerCommerce(app:FastifyInstance,pool:Pool|null,demo:boolean
     return {...reference,receipt:{sale:saleDto(sale,version),voucher:await readVoucher(pool!,sale.id,keys!)}};
    }catch(error){return errors(reply,error);}
   });
+ // The voucher as a way back. The bundle stays with the guest who redeemed its code, so an
+ // empty window that enters the code becomes that guest's window.
+ async function redeemOrReopen(request:FastifyRequest,reply:FastifyReply,id:string|null,code:string,version:AllowanceContractVersion){
+  const holder=await voucherHolder(pool!,id,code,demo,version);
+  if(!holder){
+   if(!id)throw new VoucherError('invalid_or_used');
+   return redeemVoucher(pool!,id,code,demo,version);
+  }
+  // Identity knows which customers have an account. It opens nothing for a signed-in customer, and says so.
+  const windowInUse=holder.windowInUse&&(await identity(request))?.guest!==false;
+  const answer=await openGuest(request,demo,holder.guestId,!windowInUse&&!holder.boughtMore);
+  const refused='refused' in answer?answer.refused:null;
+  if(refused==='member_target')throw new VoucherError('voucher_in_account');
+  if(windowInUse)throw new VoucherError('voucher_window_in_use');
+  if(holder.boughtMore)throw new VoucherError('voucher_needs_help');
+  if('refused' in answer)throw new VoucherError(refused==='member_session'?'voucher_signed_in':refused==='too_many'?'voucher_open_limit':'not_authenticated');
+  const redeemed=await redeemVoucher(pool!,holder.guestId,code,demo,version);
+  reply.header('Set-Cookie',answer.setCookie);
+  return redeemed;
+ }
  // Each customer session has its own budget before the per-account check below;
  // the 600 per address ceiling replaces the earlier 240 per address limit.
  for(const version of [1,2] as const)app.post(`/v${version}/vouchers/redeem`,{onRequest:limits.customer(20)},async(request,reply)=>{
   if(!redemptionEnabled)return reply.code(404).send({error:'voucher_redemption_disabled'});
-  const id=await account(request,reply,false);if(!id)return;
-  redemptionAccounts.set(request,id);
+  const b=record(request.body),reopen=b.reopen===true;
+  // A request that opens a guest ends the window's own session. When its answer gets lost, the
+  // same request comes again with the ended cookie, and may still ask for the same guest.
+  const cookie=reopen?limits.customerKey(request):null,id=await account(request,reply,false,!!cookie);
+  const limited=id??(reply.sent?null:cookie);if(!limited)return;
+  redemptionAccounts.set(request,limited);
   const limit=await checkRedemptionRate(request);
   if(!limit.isAllowed&&limit.isExceeded)return reply.header('Retry-After',limit.ttlInSeconds).code(429).send({error:'voucher_redemption_rate_limited'});
-  const b=record(request.body);if(typeof b.code!=='string'||b.code.length>64)return reply.code(400).send({error:'invalid_or_used'});
-  try{return await redeemVoucher(pool!,id,b.code,demo,version);}catch(error){return errors(reply,error);}
+  if(typeof b.code!=='string'||b.code.length>64)return reply.code(400).send({error:'invalid_or_used'});
+  try{return reopen?await redeemOrReopen(request,reply,id,b.code,version):await redeemVoucher(pool!,id!,b.code,demo,version);}
+  catch(error){
+   // A window without a session learns nothing about a code.
+   const known=error instanceof VoucherError||error instanceof AllowanceError;
+   return known&&(!id||error.code==='not_authenticated')?reply.code(401).send({error:'not_authenticated'}):errors(reply,error);
+  }
  });
  async function internal(request:FastifyRequest,reply:FastifyReply,scope:string){const secret=process.env.INTERNAL_DELIVERY_SECRET;if(!enabled||!pool||!secret||Buffer.byteLength(secret)<32||(!demo&&secret.startsWith('DEMO_ONLY_'))){reply.code(503).send({error:'unavailable'});return false;}try{const header=request.headers.authorization;if(!header?.startsWith('Bearer '))throw Error();const {payload}=await jwtVerify(header.slice(7),new TextEncoder().encode(secret),{algorithms:['HS256'],issuer:'notification',subject:'notification',audience:'prepaid-access',requiredClaims:['iat','exp','sub'],maxTokenAge:'30s'});if(payload.scope!==scope){reply.code(403).send({error:'forbidden'});return false;}return true;}catch{reply.code(401).send({error:'unauthorized'});return false;}}
  app.get<{Params:{id:string}}>('/internal/v1/deliveries/:id',async(request,reply)=>{

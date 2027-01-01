@@ -152,34 +152,42 @@ export async function sellVoucher(pool:Pool, agentId:string, siteId:string, bund
   return {saleId,voucherId:voucher.id,code:voucher.code,replayed:false};
  });
 }
-export async function redeemVoucher(pool:Pool, customerId:string, raw:string, demo=false,version:AllowanceContractVersion=1) {
+function voucherHash(raw:string):Buffer{
  const code=normalized(raw);
  if(code.length!==16 || [...code].some(c=>!alphabet.includes(c))) throw new VoucherError('invalid_or_used');
+ return digest(code);
+}
+// The locked voucher with the terms of its sale, or why this code has no value.
+async function lockVoucher(client:PoolClient,codeHash:Buffer,demo:boolean):Promise<Record<string,any>>{
+ const result=await client.query(`SELECT v.*,s.bundle_id,s.allowance_type,s.byte_limit::text AS allowance,s.validity_seconds,s.sold_at,s.start_by,s.start_by>=now() AS usable,d.paired_customer_id
+   FROM issued_vouchers v JOIN agent_sales s ON s.id=v.sale_id LEFT JOIN agent_sale_deliveries d ON d.sale_id=s.id WHERE v.code_hash=$1 FOR UPDATE OF v`,[codeHash]);
+ let v=result.rows[0];
+ if(!v && demo) {
+   // Reversal also locks the credit before the voucher. Once acquired, its state and
+   // the voucher state must remain eligible until the entitlement write commits.
+   const credit=(await client.query(`SELECT c.id FROM ecocash_credits c JOIN issued_vouchers v ON v.ecocash_credit_id=c.id
+     WHERE v.code_hash=$1 AND c.environment='simulation' AND c.state='issued' FOR UPDATE OF c`,[codeHash])).rows[0];
+   if(credit) v=(await client.query(`SELECT v.*,c.bundle_id,c.allowance_type,c.byte_limit::text AS allowance,c.validity_seconds,
+     c.paid_at AS sold_at,c.start_by,c.start_by>=clock_timestamp() AS usable
+     FROM issued_vouchers v JOIN ecocash_credits c ON c.id=v.ecocash_credit_id WHERE c.id=$1 AND v.code_hash=$2 FOR UPDATE OF v`,[credit.id,codeHash])).rows[0];
+ }
+ if(!v) v=(await client.query(`SELECT v.*, 'bench-qa'::text AS bundle_id, 'metered' AS allowance_type,
+     '8388608' AS allowance, 600 AS validity_seconds, b.issued_at AS sold_at,
+     b.issued_at + interval '2 hours' AS start_by, b.issued_at + interval '2 hours' > clock_timestamp() AS usable
+     FROM issued_vouchers v JOIN bench_voucher_issues b ON b.id=v.bench_issue_id
+     WHERE v.code_hash=$1 FOR UPDATE OF v`,[codeHash])).rows[0];
+ if(!v){
+  // A pre-printed card has no value until an agent records its cash sale.
+  const card=(await client.query('SELECT state FROM voucher_cards WHERE code_hash=$1',[codeHash])).rows[0];
+  throw new VoucherError(card?.state==='printed'?'card_not_activated':'invalid_or_used');
+ }
+ if(v.sale_id && (await client.query("SELECT id FROM cash_refunds WHERE sale_id=$1 AND state IN ('approved','paying','paid')",[v.sale_id])).rowCount)throw new VoucherError('voucher_refunded');
+ return v;
+}
+export async function redeemVoucher(pool:Pool, customerId:string, raw:string, demo=false,version:AllowanceContractVersion=1) {
+ const codeHash=voucherHash(raw);
  return tx(pool,async client=>{
-  const codeHash=digest(code);
-  const result=await client.query(`SELECT v.*,s.bundle_id,s.allowance_type,s.byte_limit::text AS allowance,s.validity_seconds,s.sold_at,s.start_by,s.start_by>=now() AS usable,d.paired_customer_id
-    FROM issued_vouchers v JOIN agent_sales s ON s.id=v.sale_id LEFT JOIN agent_sale_deliveries d ON d.sale_id=s.id WHERE v.code_hash=$1 FOR UPDATE OF v`,[codeHash]);
-  let v=result.rows[0];
-  if(!v && demo) {
-    // Reversal also locks the credit before the voucher. Once acquired, its state and
-    // the voucher state must remain eligible until the entitlement write commits.
-    const credit=(await client.query(`SELECT c.id FROM ecocash_credits c JOIN issued_vouchers v ON v.ecocash_credit_id=c.id
-      WHERE v.code_hash=$1 AND c.environment='simulation' AND c.state='issued' FOR UPDATE OF c`,[codeHash])).rows[0];
-    if(credit) v=(await client.query(`SELECT v.*,c.bundle_id,c.allowance_type,c.byte_limit::text AS allowance,c.validity_seconds,
-      c.paid_at AS sold_at,c.start_by,c.start_by>=clock_timestamp() AS usable
-      FROM issued_vouchers v JOIN ecocash_credits c ON c.id=v.ecocash_credit_id WHERE c.id=$1 AND v.code_hash=$2 FOR UPDATE OF v`,[credit.id,codeHash])).rows[0];
-  }
-  if(!v) v=(await client.query(`SELECT v.*, 'bench-qa'::text AS bundle_id, 'metered' AS allowance_type,
-      '8388608' AS allowance, 600 AS validity_seconds, b.issued_at AS sold_at,
-      b.issued_at + interval '2 hours' AS start_by, b.issued_at + interval '2 hours' > clock_timestamp() AS usable
-      FROM issued_vouchers v JOIN bench_voucher_issues b ON b.id=v.bench_issue_id
-      WHERE v.code_hash=$1 FOR UPDATE OF v`,[codeHash])).rows[0];
-  if(!v){
-   // A pre-printed card has no value until an agent records its cash sale.
-   const card=(await client.query('SELECT state FROM voucher_cards WHERE code_hash=$1',[codeHash])).rows[0];
-   throw new VoucherError(card?.state==='printed'?'card_not_activated':'invalid_or_used');
-  }
-  if(v.sale_id && (await client.query("SELECT id FROM cash_refunds WHERE sale_id=$1 AND state IN ('approved','paying','paid')",[v.sale_id])).rowCount)throw new VoucherError('voucher_refunded');
+  const v=await lockVoucher(client,codeHash,demo);
   if(v.paired_customer_id&&v.paired_customer_id!==customerId)throw new VoucherError('invalid_or_used');
   assertAllowanceContract(v,version);
   if(v.state==='redeemed' && v.redeemed_by===customerId){
@@ -193,6 +201,55 @@ export async function redeemVoucher(pool:Pool, customerId:string, raw:string, de
     VALUES ($1,NULL,$2,$3,$4,$5,$6,$7,$8,$9)`,[entitlementId,v.id,customerId,v.bundle_id,v.allowance,v.validity_seconds,v.sold_at,v.start_by,allowanceType(v)]);
   await client.query("UPDATE issued_vouchers SET state='redeemed',redeemed_by=$2 WHERE id=$1",[v.id,customerId]);
   return {entitlementId,replayed:false};
+ });
+}
+/** What a customer still has: bundles left to use, and money or cash codes that become one. */
+async function possessions(client:PoolClient,customerId:string):Promise<{usable:boolean;boughtUsable:boolean;paying:boolean;cashCode:boolean}>{
+ return (await client.query(`WITH own AS (
+   SELECT e.source_voucher_id IS NULL AS bought,e.revoked_at IS NULL AND NOT (e.allowance_type='metered' AND e.consumed_bytes>=e.byte_limit)
+     AND CASE WHEN e.activated_at IS NULL THEN e.start_by>=now() ELSE e.activated_at+make_interval(secs=>e.validity_seconds)>now() END AS usable
+    FROM purchase_entitlements e WHERE e.customer_id=$1)
+  SELECT COALESCE(bool_or(usable),false) AS usable,COALESCE(bool_or(bought AND usable),false) AS "boughtUsable",
+   -- Money that is on its way, or that somebody at PasoFi still has to look at.
+   EXISTS(SELECT 1 FROM provider_payment_attempts a JOIN purchase_orders o ON o.id=a.order_id
+    WHERE o.customer_id=$1 AND o.status='awaiting_payment' AND a.state NOT IN ('failed','reversed')) AS paying,
+   -- An agent may be taking cash for this code, or has taken it and the bundle is not redeemed yet.
+   EXISTS(SELECT 1 FROM receipt_pairings p WHERE p.customer_id=$1 AND CASE WHEN p.sale_id IS NULL THEN p.cancelled_at IS NULL AND p.expires_at>now()
+    ELSE EXISTS(SELECT 1 FROM issued_vouchers v JOIN agent_sales s ON s.id=v.sale_id WHERE v.sale_id=p.sale_id AND v.state='valid' AND s.start_by>=now()) END) AS "cashCode"
+  FROM own`,[customerId])).rows[0];
+}
+/**
+ * The voucher as a way back: the guest who holds this code, or null when this customer redeems it
+ * like any other. A guest holds a code after redeeming it, and from the sale on when the agent sold
+ * it for the guest's own cash code. Nothing is written here. `customerId` is null when a request is
+ * repeated whose first answer got lost: it opened the guest and ended the window's own session.
+ *
+ * `windowInUse`: this window has something of its own left to use, which would be out of reach
+ * afterwards. `boughtMore`: the guest also has a bundle left that was not paid with a code, or a
+ * payment for one, and a code must never open more than codes paid for.
+ */
+export async function voucherHolder(pool:Pool,customerId:string|null,raw:string,demo=false,version:AllowanceContractVersion=1):Promise<{guestId:string;windowInUse:boolean;boughtMore:boolean}|null>{
+ const codeHash=voucherHash(raw);
+ return tx(pool,async client=>{
+  const v=await lockVoucher(client,codeHash,demo);
+  assertAllowanceContract(v,version);
+  if(v.state==='valid'&&!v.usable)throw new VoucherError('voucher_expired');
+  const guestId:string|null=v.state==='redeemed'?v.redeemed_by:v.state==='valid'?v.paired_customer_id??null:null;
+  if(!guestId||guestId===customerId)return null;
+  if(v.state==='redeemed'){
+   const bundle=(await client.query(`SELECT e.revoked_at,e.activated_at IS NULL AND e.start_by<now() AS expired,
+     CASE WHEN e.activated_at IS NULL THEN NULL
+      WHEN e.allowance_type='metered' AND e.consumed_bytes>=e.byte_limit
+       THEN (SELECT LEAST(max(g.last_accounting_at),e.activated_at+make_interval(secs=>e.validity_seconds)) FROM access_grants g WHERE g.entitlement_id=e.id)
+      ELSE e.activated_at+make_interval(secs=>e.validity_seconds) END<now()-interval '1 day' AS used_up
+    FROM purchase_entitlements e WHERE e.source_voucher_id=$1`,[v.id])).rows[0];
+   if(!bundle)throw new VoucherError('unavailable');
+   if(bundle.revoked_at)throw new VoucherError('invalid_or_used');
+   if(bundle.used_up)throw new VoucherError('voucher_used_up');
+   if(bundle.expired)throw new VoucherError('voucher_expired');
+  }
+  const window=customerId&&await possessions(client,customerId),guest=await possessions(client,guestId);
+  return {guestId,windowInUse:!!window&&(window.usable||window.paying||window.cashCode),boughtMore:guest.boughtUsable||guest.paying};
  });
 }
 export async function replaceVoucher(pool:Pool, saleId:string, key:DeliveryKeys){

@@ -896,7 +896,7 @@ paths:
     post:
       security: [{CustomerSession: []}]
       summary: Redeem one voucher into the current customer account
-      description: Exact origin required, with 10 requests per minute. Paired vouchers belong only to the paired customer. Redemption queues the entitlement. With global sales disabled, pre-existing vouchers can be redeemed only when the independent voucher-recovery flag is explicitly enabled; no new payment/sale is allowed. Simulated inbound EcoCash codes can be redeemed only in demo mode and their entitlements cannot authorize a network session.
+      description: Exact origin required, with 10 requests per minute. Paired vouchers belong only to the paired customer. Redemption queues the entitlement. With global sales disabled, pre-existing vouchers can be redeemed only when the independent voucher-recovery flag is explicitly enabled; no new payment/sale is allowed. Simulated inbound EcoCash codes can be redeemed only in demo mode and their entitlements cannot authorize a network session. With reopen true, a browser whose guest has nothing left to use becomes the guest who holds the code. Every answer without it stays as it was.
       requestBody:
         required: true
         content:
@@ -906,9 +906,17 @@ paths:
               required: [code]
               properties:
                 code: {type: string, maxLength: 64}
+                reopen: {type: boolean, description: 'Website only. Installed apps reject a cookie from this address and do not send it.'}
       responses:
-        '200': {description: entitlementId and replayed; an owner retry returns the original entitlement}
-        '409': {description: invalid_or_used including ownership mismatch}
+        '200':
+          description: entitlementId and replayed; an owner retry returns the original entitlement. Set-Cookie only when reopen opened the guest who holds the code; a repeated request gets the same cookie.
+        '409':
+          description: >-
+            invalid_or_used including ownership mismatch. Only with reopen also voucher_used_up (ended more than a day ago),
+            voucher_expired, voucher_in_account, voucher_signed_in (a signed-in customer entered a guest's code),
+            voucher_window_in_use (this browser's guest still has a bundle, a payment or a cash code of its own),
+            voucher_needs_help (the guest also has a bundle that was not paid with a code) and
+            voucher_open_limit (opened five times within a day).
         '429': {description: Request rate exceeded}
   /internal/v1/deliveries/{id}:
     parameters:

@@ -78,6 +78,15 @@ Configure `VOUCHER_DELIVERY_ACTIVE_KEY_ID` and `VOUCHER_DELIVERY_KEYS_JSON`, a J
 
 Notification obtains transient message details from `GET /internal/v1/deliveries/:id` using a short-lived JWT with issuer/subject `notification`, audience `prepaid-access`, scope `delivery:read`, and separate `INTERNAL_DELIVERY_SECRET` of at least 32 bytes. Set `PAMOFI_SMS_DELIVERY_ENABLED=true` alongside `OUTBOX_DISPATCH_ENABLED=true`, a valid event secret, and the compatible notification worker; SMS is unavailable without that complete dispatch path. HTTPS is required outside demo/development. Sendai remains separately qualified and disabled by default.
 
+### A voucher as a way back
+
+A guest's bundle is reachable only through one browser's session. When that window is gone, its voucher code brings it back: `POST /v1/vouchers/redeem` with `reopen: true` opens the guest who holds the code in the browser that entered it. The bundle never changes its owner. A guest holds a code after redeeming it. A voucher that was sold for a guest's own cash code is held from the sale on, so its printed or texted code also works in a new window, and is then redeemed for that guest.
+
+- Nothing opens when the browser's guest still has something to use (`voucher_window_in_use`), when the customer is signed in (`voucher_signed_in`), when the code belongs to an account (`voucher_in_account`), or when the guest also has a bundle or a payment that no code paid for (`voucher_needs_help`).
+- The code must still be worth something: a bundle that ended more than a day ago answers `voucher_used_up`, one that was not started in time `voucher_expired`.
+- Identity opens one guest at most five times within 24 hours (`voucher_open_limit`), ends the empty window's session and returns the cookie. When the answer gets lost, the same request with the old cookie gets the same guest and the same cookie. Any other request without a session is answered `401 not_authenticated`, whatever the code.
+- Without `reopen` nothing changes. Installed apps do not send it, because they refuse a cookie from this address. Release identity and the internal gateway first.
+
 ## Quote status and browser boundaries
 
 `POST /v1/orders` accepts `{bundleId,mode:'demo'|'checkout'}`. Demo is the backward-compatible default and unavailable outside demo/development. Checkout currently requires explicit local mock enablement. Idempotency binds the bundle and mode; checkout orders cannot use demo-confirm. In mock mode, `GET /v1/payments/methods` filters for an active location/published bundle; `POST /v1/orders/:id/checkout` verifies ownership, origin and a UUID idempotency key. Neither route offers an external payment method.
