@@ -29,7 +29,7 @@ After the [new router pages](../pasofi-routeros/portal/welcome/README.md) and th
 | 8 | Sign out on the website, on every phone that is signed in with this bundle. Another time: use the bundle on a second phone | The first phone no longer comes back, by itself or with a tap. |
 | 9 | Join with a phone that was never there | Its free time starts after about four to five seconds, without an error page. |
 | 10 | Where the [free time follows the line](../pasofi-routeros/portal/free-time/README.md): start it while the router's limit is 2 minutes, and another phone while it is 10 | Each countdown starts at that number, and the connection ends with it. |
-| 11 | Bring a phone that is known at the other site | The first connection here needs the usual sign-in. After that, this site knows it too. |
+| 11 | Bring a phone that is known at the other site | The first connection here needs the usual sign-in. After that, this site knows it and the other one no longer does. |
 | 12 | On a phone that came back online by itself, open PasoFi's website and connect the bundle again there, also with **Move my Wi-Fi to this phone** | A PasoFi page opens, and the phone is online. RouterOS's own page ("Internet hotspot - Log in") does not appear. |
 
 Measure the intended simultaneous customer load and memory/uptime on the actual routers before assigning a capacity limit. Inspect and deliberately replace any old isolated pilot forwarding policy through a reviewed site-specific plan; never remove all pilot drops simply to obtain internet access.
