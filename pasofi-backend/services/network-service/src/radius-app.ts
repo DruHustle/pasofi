@@ -136,9 +136,9 @@ export function buildRadiusApp(options:Options) {
   if(!known)throw new RadiusRefused('none','unknown phone');
   // Only known phones are counted, so that invented addresses cannot use up the
   // router's share. Those cost no more than invented sign-in details do. Beyond
-  // the share the page must ask again: a bare refusal would look like no bundle.
-  if(!limits.question(nas.id))throw new RadiusRefused('wait','too many');
-  if(!limits.mayAccept(key))throw new RadiusInvalid('too many');
+  // the share, and beyond a phone's own ten returns in ten minutes, the page must
+  // ask again: a bare refusal would look like no bundle.
+  if(!limits.question(nas.id)||!limits.mayAccept(key))throw new RadiusRefused('wait','too many');
   return alone(key,async()=>{
    const {customerId,version}=known,signIn=await openAddressSignIn(options.pool,{phone,nasId:nas.id,sessionId,customerId,version});
    let grant:Record<string,unknown>;

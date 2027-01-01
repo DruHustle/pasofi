@@ -55,7 +55,9 @@ reads it; `Session-Timeout` is only the end of this connection.
 without a page: `off` (default), `learn` (remember phones, let none in by
 address) or `on`. Any other value stops the listener from starting. Only the
 RADIUS listeners read it, each site's its own (the table below). A change works
-only after that listener is recreated; a restart keeps the old value.
+only after that listener is recreated; a restart keeps the old value. Do it in a quiet
+hour, and let `learn` run for some days before `on`: see [the order at a
+site](../../pasofi-routeros/portal/known-phones/README.md#the-order-at-a-site).
 
 After an ordinary Access-Accept the listener stores a hash of the Wi-Fi address
 that the router reported, different per site, with the customer. The key comes
@@ -77,19 +79,19 @@ with an accept or with HTTP 401 and a `Reply-Message`:
 
 | `Reply-Message` | Meaning |
 | --- | --- |
-| `PF:wait` | The last connection is not settled yet, the customer is moving to another phone, the router asked too often, or a service did not answer clearly; ask again |
+| `PF:wait` | The last connection is not settled yet, the customer is moving to another phone, the router asked too often, the phone was let in too often, or a service did not answer clearly; ask again |
 | `PF:used-up` | The bundle ended and no other one is waiting |
 | `PF:next` | The bundle ended and another one that works at this site waits; only `start-` begins it |
 | `PF:paused` | The customer pressed Disconnect; only `start-` or an ordinary sign-in ends that |
 | `PF:review` | The account is under review |
 | `PF:none` | Unknown phone, no open account session, or no bundle for this site |
-| none | The switch is off, the names differ, or the phone was let in too often |
+| none | The switch is off, or the names differ. The router's page takes this for "no bundle" |
 
 A refusal must stay an HTTP 401: FreeRADIUS turned a 200 with `Auth-Type` Reject
 into an accept. Limits per listener: 600 questions a minute per router from known
 phones, which is room for about 70 phones that wait after a power cut, and ten
-accepted questions in ten minutes per phone. Beyond the 600 a known phone gets
-`PF:wait` and the ledger is not asked. When there were questions, the log has one
+accepted questions in ten minutes per phone. Beyond either limit a known phone gets
+`PF:wait` and the ledger is not asked; the log counts it as `too many`. When there were questions, the log has one
 line a minute per NAS with the number of each outcome:
 
 ```text

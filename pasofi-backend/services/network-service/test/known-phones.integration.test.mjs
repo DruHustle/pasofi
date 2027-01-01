@@ -191,7 +191,7 @@ at('a router has 600 questions a minute, and beyond that a known phone asks agai
  const person=await s.customer(),phone=s.phone();await (await phone.signIn(person)).stop(1,1);
  for(let i=0;i<70;i++)assert.equal(await s.phone().back(),'PF:none');
  for(let i=0;i<10;i++)await (await phone.back()).stop(1,1);
- assert.deepEqual((await phone.ask()).reply,{status:401,body:{error:'rejected'}});
+ assert.equal(await phone.back(),'PF:wait');
  // An ordinary sign-in is not limited, and other phones have the rest of the minute.
  const others=Array.from({length:19},()=>s.phone()),next=others[0];for(const other of others)await other.signIn(await s.customer());
  for(let i=0;i<31;i++)for(const answer of await Promise.all(others.map(other=>other.back())))assert.equal(answer,'PF:wait');
@@ -202,6 +202,19 @@ at('a router has 600 questions a minute, and beyond that a known phone asks agai
  s.identity.open=true;
  await s.round();assert.ok(await phone.signIn(person),'an ordinary sign-in is not limited either');
  await s.flush();assert.match(s.lines.at(-1),/unknown phone 71, accepted 10, too many 4, wait 589$/);
+});
+
+at('a phone that was let in ten times is told to wait, never that it has no bundle',async s=>{
+ const person=await s.customer(),phone=s.phone();await (await phone.signIn(person)).stop(1,1);
+ for(let i=0;i<10;i++)await (await phone.back()).stop(1,1);
+ // A refusal without a reason would read as "no bundle", and the page would say: wait for
+ // tomorrow or buy. The ledger would now say "none", so it was not asked either.
+ s.identity.open=false;
+ for(const word of ['','again-','start-'])assert.equal(await phone.back(word),'PF:wait',`after "${word}"`);
+ s.identity.open=true;
+ assert.equal((await person.grants()).length,11,'nothing was opened for them');
+ assert.ok(await phone.signIn(person),'an ordinary sign-in is not limited');
+ await s.flush();assert.match(s.lines.at(-1),/accepted 10, too many 3$/);
 });
 
 at('after a power cut twenty waiting phones are all back within a minute',async s=>{
