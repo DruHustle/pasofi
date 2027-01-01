@@ -12,7 +12,7 @@ export const flexTerms = '5 GB · 30 days';
 const orderId = 'ffffffff-ffff-4fff-8fff-ffffffffffff', attemptId = 'abababab-abab-4bab-8bab-abababababab', saleId = 'ffffffff-eeee-4eee-8eee-eeeeeeeeeeee';
 const days = (count: number) => new Date(Date.now() + count * 86400_000).toISOString();
 
-type Bundle = { terms: typeof flex; running: boolean; startBy: string; purchasedAt: string };
+type Bundle = { terms: typeof flex; running: boolean; startBy: string; purchasedAt: string; returnCode?: string };
 type CashCode = { key: string; id: string; code: string; bundleId: string; status: 'pending' | 'ready' | 'expired' | 'cancelled'; redeemed: boolean };
 export type Phone = {
   guest: boolean; signedIn: boolean; bundle: Bundle | null; codes: CashCode[]; order: null | 'open' | 'paid';
@@ -67,7 +67,7 @@ export async function paidPhone(page: Page, start: Partial<Phone> = {}): Promise
     }
     if (path === '/api/ended-bundle') return json({ running: !!phone.bundle?.running, ended: null });
     if (path === '/api/access') return json({ customerId, hasMore: false, nextOffset: null, entitlements: phone.bundle ? [{ id: entitlementId, bundle_id: phone.bundle.terms.id, byte_limit: phone.bundle.terms.byte_limit, consumed_bytes: '0',
-      validity_seconds: phone.bundle.terms.validity_seconds, purchased_at: phone.bundle.purchasedAt, activated_at: phone.bundle.running ? phone.bundle.purchasedAt : null, revoked_at: null, start_by: phone.bundle.startBy }] : [] });
+      validity_seconds: phone.bundle.terms.validity_seconds, purchased_at: phone.bundle.purchasedAt, activated_at: phone.bundle.running ? phone.bundle.purchasedAt : null, revoked_at: null, start_by: phone.bundle.startBy, ...phone.bundle.returnCode && { returnCode: phone.bundle.returnCode } }] : [] });
     if (path === '/api/customer/invoices') return json({ hasMore: false, nextOffset: null, invoices: [...phone.invoices, ...(paid ? [{ id: saleId, number: 'PF-SYNTHETIC', sourceType: 'cash', saleId, pairingId: paid.id, issuedAt: new Date().toISOString(), paidAt: new Date().toISOString(), currency: 'USD', totalMinor: 500, simulation: false }] : [])] });
     if (path === '/api/receipt-pairings' && method === 'POST') {
       const { bundleId } = request.postDataJSON() as { bundleId: string }, key = request.headers()['idempotency-key'];
