@@ -85,7 +85,7 @@ export function useConfirmedHotspot(usage: UsageSnapshot | null, fresh: boolean)
     if (nasId && (!linked || linked === nasId.toLowerCase())) rememberHotspot(nasId);
   }, [nasId]);
 }
-export default function NetworkAccess({ customerId, capabilities, usage, fresh, unverified = false, refreshing, refresh, onUpgradeRequired, onBuyData, reconnect = null, onReconnectHandled, connect = null, onConnectHandled, onOnline, autoSubmit = true }: { customerId: string; capabilities: Capabilities; usage: UsageSnapshot | null; fresh: boolean; unverified?: boolean; refreshing: boolean; refresh: () => Promise<void>; onUpgradeRequired?: () => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void; connect?: ConnectRequest | null; onConnectHandled?: () => void; onOnline?: () => void; autoSubmit?: boolean }) {
+export default function NetworkAccess({ customerId, capabilities, usage, fresh, unverified = false, refreshing, refresh, onUpgradeRequired, onBuyData, reconnect = null, onReconnectHandled, connect = null, onConnectHandled, endGuest, onOnline, autoSubmit = true }: { customerId: string; capabilities: Capabilities; usage: UsageSnapshot | null; fresh: boolean; unverified?: boolean; refreshing: boolean; refresh: () => Promise<void>; onUpgradeRequired?: () => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void; connect?: ConnectRequest | null; onConnectHandled?: () => void; endGuest?: (error: unknown) => boolean; onOnline?: () => void; autoSubmit?: boolean }) {
   const captive = useMemo(() => captiveBrowser(), []);
   const [sites, setSites] = useState<NetworkPoint[]>([]), [nasId, setNasId] = useState(''), [hintedNas, setHintedNas] = useState<string | null>(null);
   const [sitesLoading, setSitesLoading] = useState(true), [sitesError, setSitesError] = useState(false), [sitesAttempt, setSitesAttempt] = useState(0);
@@ -227,7 +227,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
       if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/login' || result.siteId !== selected.siteId || result.nasId !== selected.nasId || result.loginUrl !== selected.loginUrl || typeof result.username !== 'string' || typeof result.password !== 'string' || (capabilities.allowanceContractVersion === 2 && result.accessContractVersion !== 1 && result.accessContractVersion !== 2) || !Number.isFinite(Date.parse(result.expiresAt))) throw Error('invalid_connection_details');
       joining.current = Date.now(); setCredentials({ ...result, shownUntil: endsIn(networkRequestLifetimeMs) }); await refresh();
     } catch (error) {
-      if (isCurrent(revision)) {
+      // An ended guest has no login to use again. The page around this panel then says what to do.
+      if (isCurrent(revision) && !endGuest?.(error)) {
         submitOnReady.current = false; promptOnReady.current = false;
         const expired = requestExpired(error);
         // A lost response must retry the same preparation. Rotate only after
@@ -263,7 +264,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
         } else { noteLeft(customerId); setMessage(disconnectingMessage); }
         await refresh();
       }
-    } catch (error) { if (isCurrent(revision)) { setAutomatic(null); showProblem(messageFor(error)); } }
+    } catch (error) { if (isCurrent(revision) && !endGuest?.(error)) { setAutomatic(null); showProblem(messageFor(error)); } }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
   const retryPending = !!request.current && request.current.customerId === customerId && !credentials && session?.state === 'pending' && session.siteId === request.current.siteId && session.nasId === request.current.nasId && !session.disconnectRequested;
