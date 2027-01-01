@@ -110,6 +110,8 @@
 .customer-workspace .customer-wifi-intro p{margin:0;font-size:12px;max-width:590px}
 .customer-workspace .connection-state{border-radius:12px;padding:13px 15px;background:#f2f5f3;color:#5b7266;font-size:12px}
 .customer-workspace .connection-state.connected{color:#1a6448;background:#dff4e8}
+.customer-workspace .connection-state.not-yet{color:var(--customer-forest);font-size:17px;font-weight:700}
+.customer-workspace .network-connect{width:100%;min-height:56px;font-size:16px;scroll-margin:84px 0}
 .customer-workspace :is(.network-automatic,.network-move){display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 14px}
 .customer-workspace :is(.network-automatic,.network-move) p{flex:1 1 220px;margin:0}
 .customer-workspace .network-move{border:1px dashed #c9d9cf;border-radius:12px;padding:12px 14px;color:#4e655a;font-size:13px}

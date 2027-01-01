@@ -1728,9 +1728,54 @@ for (const visited of [false, true]) test(`with two hotspots and a router that n
   if (visited) await page.addInitScript(nas => localStorage.setItem('pasofi.hotspotHint.v1', JSON.stringify({ nas, at: Date.now() - 60_000 })), here.nasId);
   const requests = await nativeApp(page, redeeming({ sites: [here, second] }), { nearby: true });
   await scanVoucher(page, appURL); await saysAdded(page);
-  await expect(page.getByText('Choose your PasoFi hotspot, then Connect to Wi-Fi.')).toBeVisible();
+  await expect(page.getByText('Choose your PasoFi hotspot, then tap Connect now.')).toBeVisible();
   await expect(page.getByLabel('Where are you?')).toHaveValue(visited ? here.nasId : '');
   expect(asked(requests)).toBe(0);
+});
+// After a power cut, or on a weak line, one refusal or one lost answer must not end the attempt.
+const pass = async (page: Page, seconds: number) => { for (let left = seconds; left > 0; left -= 5) { await page.clock.runFor(Math.min(5, left) * 1_000); await page.waitForTimeout(40); } };
+const closing = () => ({ ...usageSnapshot('0', { allowanceBytes: '5000000000' }), connectivity: 'stale', session: { grantId: attemptId, entitlementId: usageEntitlementId, siteId: here.siteId, nasId: here.nasId, state: 'active', connected: false, issuedAt: new Date(Date.now() - 600_000).toISOString(), deadline: inFuture(3600_000), lastAccountingAt: new Date(Date.now() - 120_000).toISOString(), allowanceType: 'metered',
+  reservedBytes: '0', chargedBytes: '0', reservationOutstandingBytes: '0', disconnectRequested: false, accountingAnomaly: false, accountingStale: true } });
+const keys = (requests: Sent[]) => sent(requests, 'POST', '/api/network/credentials').map(({ data }) => JSON.parse(data!).requestKey);
+for (const [why, refusals] of [['the earlier connection closes a moment later', [[409, 'session_pending_or_active'], [409, 'session_pending_or_active']]], ['two answers are lost', [[503, 'request_failed'], [503, 'request_failed']]]] as [string, [number, string][]][]) test(`the phone is connected although ${why}`, async ({ page, appURL }) => {
+  await page.clock.install(); await cameraShowing(page, scannedCode);
+  const answers = redeeming(), left = [...refusals];
+  const requests = await nativeApp(page, sent => { const refusal = sent.path === '/api/network/credentials' && left.shift(); return refusal ? reply({ error: refusal[1] }, refusal[0]) : answers(sent); }, { nearby: true }), received = await routerPage(page);
+  await scanVoucher(page, appURL);
+  await expect(async () => { await pass(page, 5); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 300 }); }).toPass({ timeout: 20_000 });
+  expect(received).toHaveLength(1); expect(asked(requests)).toBe(3);
+  // The same preparation is asked for again, so nothing is used twice.
+  expect(new Set(keys(requests)).size).toBe(1);
+});
+test('the app waits for an earlier connection to end and then connects', async ({ page, appURL }) => {
+  await page.clock.install(); await cameraShowing(page, scannedCode);
+  const answers = redeeming(); let open = true;
+  const requests = await nativeApp(page, sent => open && sent.path === '/api/usage' ? reply(closing()) : answers(sent), { nearby: true }); await routerPage(page);
+  await scanVoucher(page, appURL); await pass(page, 5);
+  await expect(page.getByText('Reconnecting. This can take up to 2 minutes. Keep PasoFi open.')).toBeVisible(); await expect(page.locator('.connection-state')).toHaveText('Not connected yet');
+  await expect(page.getByRole('button', { name: 'Move my Wi-Fi to this phone' })).toBeVisible();
+  await pass(page, 60); expect(asked(requests)).toBe(0);
+  open = false;
+  await expect(async () => { await pass(page, 5); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 300 }); }).toPass({ timeout: 20_000 });
+  expect(asked(requests)).toBe(1);
+});
+test('a voucher added on a phone that is online leaves its connection alone', async ({ page, appURL }) => {
+  await page.clock.install(); await cameraShowing(page, scannedCode);
+  const answers = redeeming(), online = closing(); online.connectivity = 'recent_accounting'; online.session = { ...online.session, connected: true, accountingStale: false };
+  const requests = await nativeApp(page, sent => sent.path === '/api/usage' ? reply(online) : answers(sent), { nearby: true }); await routerPage(page);
+  await scanVoucher(page, appURL); await saysAdded(page); await pass(page, 20);
+  await expect(page.locator('.connection-state')).toHaveText('Connected'); await expect(page.locator('.network-automatic')).toHaveCount(0); expect(asked(requests)).toBe(0);
+});
+test('when nothing helps the app says that it is not connected yet, with one large button', async ({ page, appURL }) => {
+  await page.clock.install(); await page.setViewportSize({ width: 320, height: 568 }); await cameraShowing(page, scannedCode);
+  const answers = redeeming(); let lost = true;
+  const requests = await nativeApp(page, sent => lost && sent.path === '/api/network/credentials' ? reply({ error: 'request_failed' }, 503) : answers(sent), { nearby: true }); await routerPage(page);
+  await scanVoucher(page, appURL); await expect.poll(() => asked(requests)).toBeGreaterThan(0); await pass(page, 170);
+  await expect(page.locator('.network-automatic')).toHaveCount(0); await expect(page.locator('.connection-state')).toHaveText('Not connected yet');
+  const now = page.getByRole('button', { name: 'Connect now', exact: true }); await expect(now).toBeEnabled();
+  const box = (await now.boundingBox())!, bar = (await page.getByRole('navigation').boundingBox())!; expect(box.height).toBeGreaterThanOrEqual(56); expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
+  const tries = asked(requests); await pass(page, 30); expect(asked(requests)).toBe(tries);
+  lost = false; await now.click(); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible();
 });
 test('a voucher that was used up before does not pretend to connect', async ({ page, appURL }) => {
   await cameraShowing(page, scannedCode);
