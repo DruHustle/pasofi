@@ -67,8 +67,9 @@ sentence therefore goes on with "Voucher already redeemed? Enter its code again.
 into this window, and nobody pays twice.
 
 Nothing is sent by itself after a refused sign-in, and not within 15 seconds after an
-accepted one, so the page cannot run in circles when a connection does not hold. One
-exception: `alogin.html` ended a running connection for a sign-in from the website, and that
+accepted one, so the page cannot run in circles when a connection does not hold. Disconnect
+on `logout.html` ends these 15 seconds: the customer ended that connection, so the page asks at
+once and says that the bundle is waiting. One exception: `alogin.html` ended a running connection for a sign-in from the website, and that
 sign-in was then refused. The page asks once with `start-<address>`, so that the phone does
 not stay offline.
 

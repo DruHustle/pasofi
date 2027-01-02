@@ -544,6 +544,14 @@ test('Disconnect takes the note away, so the first page never leads that custome
   assert.doesNotMatch(scripts({ var: 'synthetic-user', 'session-id': 'synthetic-pass', 'login-by': 'trial' }).join(), /paid/);
   const [script, ...more] = scripts({ 'login-by': 'https' }); assert.deepEqual(more, []);
   vm.runInNewContext(script, { localStorage }); assert.equal(notes.size, 0);
+  // The connection was ended on purpose, so it is no connection that did not hold: the first page asks at once again,
+  // and a customer with a waiting bundle reads about it instead of free time or "buy", however soon they come back.
+  for (const trial of ['yes', 'no']) {
+    const session = new Map(); await firstVisit(trial, { answers: [true], session, now: 1e9 }); assert.equal(session.size, 1);
+    vm.runInNewContext(script, { localStorage, sessionStorage: { removeItem: key => session.delete(key) } });
+    const back = await firstVisit(trial, { answers: ['PF:paused'], session, now: 1e9 + 5_000 });
+    assert.deepEqual([back.sent, back.submitted, back.title()], [[again], 0, 'Your bundle is waiting.']);
+  }
   // A sign-in window without storage still shows the page.
   vm.runInNewContext(script, {});
 });
