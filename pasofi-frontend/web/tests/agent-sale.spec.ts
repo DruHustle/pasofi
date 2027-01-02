@@ -157,7 +157,7 @@ test('a clear answer about an unconfirmed sale is passed on, and a fault is not'
   state.answer = 'sale_not_recorded'; await checkAgain(page);
   await say(page, 'No sale was found for this request. New sales are paused.');
   state.answer = 'too_many_requests'; state.status = 429; await checkAgain(page);
-  await say(page, 'Too many attempts. Wait a minute before trying again.');
+  await say(page, 'Too many tries. Wait a minute, then try again.');
   state.answer = 'commerce_unavailable'; state.status = 503; await checkAgain(page);
   await say(page, 'No answer yet. Wait a moment, then check it again.');
   await expect(tile(page)).toContainText('Not confirmed yet'); expect(new Set(state.sales.map(item => item.key)).size).toBe(1);

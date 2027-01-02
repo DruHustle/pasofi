@@ -70,12 +70,12 @@ for (const allowed of [2, 3, 4, 5]) test(`this phone online: Connect and Usage s
   if (allowed === 3) await fits(page, page.getByTestId('live-usage'), info.outputPath('usage-online.png'));
 });
 for (const [allowed, example, title, text] of [
-  ...[3, 4, 5].map(allowed => [allowed, placeFree, `In use on 1 of ${allowed} phones`, 'If this phone is already online, you do not need to do anything.'] as const),
-  ...[2, 3, 4, 5].map(allowed => [allowed, allPlacesTaken, `In use on ${allowed} phones`, 'Tap Connect this phone. The next page lets you move the Wi-Fi here.'] as const)]) test(`this phone not online: ${title}`, async ({ page, appURL }, info) => {
+  ...[3, 4, 5].map(allowed => [allowed, placeFree, `In use on 1 of ${allowed} phones`, 'If this phone is online, there is nothing to do.'] as const),
+  ...[2, 3, 4, 5].map(allowed => [allowed, allPlacesTaken, `In use on ${allowed} phones`, ''] as const)]) test(`this phone not online: ${title}`, async ({ page, appURL }, info) => {
   const state = await app(page, appURL, { example: allowing(example, allowed) });
-  await open(page, 'Check usage'); await expect(phones(page)).toContainText(`${title}. ${text}`); await expect(connectPhone(page)).toBeVisible();
+  await open(page, 'Check usage'); await expect(phones(page).getByText(text ? `${title}. ${text}` : title, { exact: true })).toHaveCount(1); await expect(connectPhone(page)).toBeVisible();
   if (allowed === 3) await fits(page, phones(page), info.outputPath('usage.png'));
-  await open(page, 'Connect to Wi-Fi'); await expect(shown(page)).toHaveText(title); await expect(page.getByText(text, { exact: true })).toHaveCount(1); await expect(page.getByText(onePhone)).toHaveCount(0);
+  await open(page, 'Connect to Wi-Fi'); await expect(shown(page)).toHaveText(title); await expect(page.getByText(text || title, { exact: true })).toHaveCount(1); await expect(page.getByText(onePhone)).toHaveCount(0);
   if (allowed === 3) await fits(page, main(page), info.outputPath('connect.png'));
   // It gets its details also when every place is taken: only the router's page can offer the move.
   await connectPhone(page).click(); await expect.poll(() => page.evaluate(() => (window as any).sheets?.length ?? 0)).toBe(1); expect(state.credentials).toHaveLength(1); expect(state.disconnects).toEqual([]);
@@ -83,7 +83,7 @@ for (const [allowed, example, title, text] of [
 test('a next bundle for more phones is announced on Connect and on Usage', async ({ page, appURL }, info) => {
   await app(page, appURL, { example: nextForFive }); const next = page.getByText('Your next bundle works on 5 phones. It starts when this one ends.', { exact: true });
   for (const screen of ['Connect to Wi-Fi', 'Check usage'] as const) { await open(page, screen); await expect(next).toHaveCount(1); }
-  await expect(code(page)).toContainText('Use the same code on your other phones.'); await fits(page, page.getByTestId('live-usage'), info.outputPath('usage-next.png'));
+  await expect(code(page)).toContainText('It opens your bundle on any phone.'); await fits(page, page.getByTestId('live-usage'), info.outputPath('usage-next.png'));
 });
 
 for (const [what, example] of Object.entries({ 'this phone online': thisPhoneOnline, 'another phone': placeFree, 'all places taken': allPlacesTaken, 'a next bundle for more': nextForFive })) test(`without the field no screen speaks of several phones: ${what}`, async ({ page, appURL }) => {
@@ -102,7 +102,7 @@ test('Help says that each bundle names its phones', async ({ page, appURL }) => 
 
 test('one code in one place, for the way back and for the other phones', async ({ page, appURL }) => {
   await app(page, appURL, { example: thisPhoneOnline }); const value = 'ABCD-EFGH-JKMN-PQRS';
-  for (const screen of ['Connect to Wi-Fi', 'Check usage'] as const) { await open(page, screen); await expect(code(page)).toHaveCount(1); await expect(code(page)).toContainText(value); await expect(code(page)).toContainText('Use the same code on your other phones.'); expect((await main(page).innerText()).split(value).length - 1, screen).toBe(1); }
+  for (const screen of ['Connect to Wi-Fi', 'Check usage'] as const) { await open(page, screen); await expect(code(page)).toHaveCount(1); await expect(code(page)).toContainText(value); await expect(code(page)).toContainText('It opens your bundle on any phone.'); expect((await main(page).innerText()).split(value).length - 1, screen).toBe(1); }
 });
 for (const guest of [true, false]) test(`a bundle paid by card: ${guest ? 'a guest signs up here and signs in there' : 'somebody with an account is not asked'}`, async ({ page, appURL }) => {
   await app(page, appURL, { example: placeFree, guest }); await open(page, 'Check usage'); await expect(phones(page)).toBeVisible();
@@ -112,7 +112,7 @@ for (const guest of [true, false]) test(`a bundle paid by card: ${guest ? 'a gue
 const enterCode = async (page: Page) => { await open(page, 'Redeem voucher'); await (await voucherField(page)).fill('ABCDEFGHJKLMNPQR'); await main(page).getByRole('button', { name: 'Redeem voucher', exact: true }).click(); };
 for (const [words, example] of [['This bundle works on 3 phones at once. First used on 30 December. Not you? Please call PasoFi.', placeFree], ['First used on 30 December. Not you? Please call PasoFi.', nextForFive]] as const) test(`a phone that joins by code reads: ${words}`, async ({ page, appURL }) => {
   await app(page, appURL, { example, joins: true, redeem: [{ entitlementId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', replayed: true, customerId, firstUsedAt: '2026-12-30T10:00:00.000Z' }, 200] });
-  await open(page, 'Redeem voucher'); await expect(page.getByText('Keep your code private. Use the same code on your other phones.', { exact: true })).toBeVisible();
+  await open(page, 'Redeem voucher'); await expect(page.getByText('Keep your code private. It opens your bundle on any phone.', { exact: true })).toBeVisible();
   await enterCode(page); await expect(page.locator('.customer-first-used')).toHaveText(words);
 });
 for (const [answer, words] of [

@@ -150,7 +150,7 @@ export default function DemoPurchase({ bundle, close, signedOut }: { bundle: Bun
         setAccess(previous => [...new Map([...previous, ...current.entitlements].map(item => [item.id, item])).values()]);
         setNextOffset(current.hasMore && Number.isInteger(current.nextOffset) ? current.nextOffset : null);
       }
-    } catch (error) { if (mounted.current) failure(error, 'More bundles could not be loaded. Please try again.'); }
+    } catch (error) { if (mounted.current) failure(error, 'More bundles could not be loaded. Try again.'); }
     finally { if (mounted.current) setBusy(false); }
   }
   async function signOut() {
@@ -159,7 +159,7 @@ export default function DemoPurchase({ bundle, close, signedOut }: { bundle: Bun
     try {
       await api<void>('/api/session', { method: 'DELETE' });
       clearSessionSecrets(); announceSessionChange('signed_out'); signedOut();
-    } catch { if (mounted.current) setMessage('Sign out could not be completed. Your account details have not been cleared. Please try again.'); }
+    } catch { if (mounted.current) setMessage('Sign out could not be completed. Your account details have not been cleared. Try again.'); }
     finally { if (mounted.current) setBusy(false); }
   }
   const expired = !!order && Date.parse(order.quote_expires_at) <= now;

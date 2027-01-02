@@ -118,7 +118,7 @@ test('the contact card shows while the first check runs, then AI chat replaces i
   await page.goto('/#help');
   await expect.poll(() => state.availabilityReads).toBeGreaterThan(0);
   await expect(page.getByRole('region', { name: 'Need a hand?', exact: true })).toBeVisible();
-  await expect(page.getByText('Checking AI chat availability…')).toHaveCount(0);
+  await expect(page.locator('.help-chat-notice', { hasText: 'Loading…' })).toHaveCount(0);
   release();
   const chat = page.getByRole('region', { name: 'Ask PasoFi', exact: true });
   await expect(chat.getByRole('textbox')).toBeEnabled();
@@ -157,7 +157,7 @@ test('rate limit survives clearing with a visible cooldown and no automatic retr
   await chat.getByRole('button', { name: 'Clear chat', exact: true }).click();
   await expect(chat.getByRole('log')).toHaveCount(0);
   await chat.getByRole('textbox').fill('How do vouchers work?');
-  await expect(chat.getByText(/Please wait before sending another question/)).toBeVisible();
+  await expect(chat.getByText(/Too many questions/)).toBeVisible();
   await expect(chat.getByRole('button', { name: 'Send question', exact: true })).toBeDisabled();
   limited = false; await page.clock.fastForward(2100);
   await expect(chat.getByRole('button', { name: 'Send question', exact: true })).toBeEnabled();

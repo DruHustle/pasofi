@@ -9,7 +9,7 @@ export const otherPhones = ({ inUse, thisPhone }: PhonesInUse) => Math.max(0, in
 /** This window has no connection, but other phones do. Null while nobody uses the bundle. */
 export function phonesElsewhere(phones: PhonesInUse): { title: string; text: string; full: boolean } | null {
   const others = otherPhones(phones), full = others >= phones.allowed;
-  return !others ? null : full ? { full, title: `In use on ${others} phones`, text: 'Tap Connect this phone. The next page lets you move the Wi-Fi here.' }
-    : { full, title: `In use on ${others} of ${phones.allowed} phones`, text: 'If this phone is already online, you do not need to do anything.' };
+  return !others ? null : full ? { full, title: `In use on ${others} phones`, text: '' }
+    : { full, title: `In use on ${others} of ${phones.allowed} phones`, text: 'If this phone is online, there is nothing to do.' };
 }
 export const nextPhones = (phones: number) => `Your next bundle works on ${phones} phones. It starts when this one ends.`;

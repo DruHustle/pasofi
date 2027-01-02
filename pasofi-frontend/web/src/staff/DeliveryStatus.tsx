@@ -5,7 +5,7 @@ import type { Sale } from './AgentWorkspace';
 
 type Delivery = { id?: string; state: string; createdAt?: string; lastError?: string; simulation: boolean; attempts: { id: string; state: string; createdAt: string; deliveredAt: string | null; chargeAmount: string | null; chargeScale: number | null; chargeCurrency: string | null }[] };
 // Opened only for a sale whose voucher was sent by SMS.
-const labels: Record<string, string> = { queued: 'Waiting for the delivery service', awaiting_delivery_details: 'Preparing the message', ready: 'Ready to submit', submitted: 'Submitted; delivery not yet confirmed', unknown: 'Delivery outcome unknown', delivered: 'Provider reports delivered', failed: 'Delivery failed', canceled: 'Delivery canceled' };
+const labels: Record<string, string> = { queued: 'Not sent yet', awaiting_delivery_details: 'Preparing the message', ready: 'Ready to send', submitted: 'Sent, not confirmed yet', unknown: 'Result not known', delivered: 'Delivered', failed: 'Not delivered', canceled: 'Canceled' };
 export default function DeliveryStatus({ staff, sale, enabled, close }: { staff: Staff; sale: Sale; enabled: boolean; close: () => void }) {
   const [delivery, setDelivery] = useState<Delivery | null>(null), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const [reason, setReason] = useState(''), [confirmed, setConfirmed] = useState(false), [pending, setPending] = useState(false);

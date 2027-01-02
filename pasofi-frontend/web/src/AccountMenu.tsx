@@ -129,7 +129,7 @@ export default function AccountMenu({ session, onSession, current, open, help, s
       // Without its own sign-up, the service registers new customers elsewhere; the Account screen links there.
       if (!entry.signup && !accountKnown() && !hotspotPortal) { setBusy(''); close(false); open('recovery', trigger.current!); return; }
       if (!await startProductSignIn(false, currentCustomerScreen, false, session === 'guest', entry.signup && !accountKnown(), left)) setBusy('');
-    } catch (problem) { setError(signInProblem(problem, 'Sign-up and sign-in are unavailable right now. Please try again.', session === 'guest')); setBusy(''); }
+    } catch (problem) { setError(signInProblem(problem, 'Sign-up and sign-in are unavailable right now. Try again.', session === 'guest')); setBusy(''); }
   }
   async function signOut() {
     if (busy) return;
@@ -164,8 +164,8 @@ export default function AccountMenu({ session, onSession, current, open, help, s
     [{ label: 'Help', icon: 'help', run: go(help) }],
   ];
   // Signed-out visitors see the way in straight away, with no status line above it.
-  const status = staff ? 'Signed in' : checking ? 'Checking your account…' : session === 'member' ? 'Signed in' : session === 'guest' ? 'Not signed in' : null;
-  const detail = staff ? `${staff.name}${staff.role ? ` · ${roleNames[staff.role]}` : ''}` : checking ? '' : session === 'member' ? email ?? 'Your PasoFi account' : session === 'guest' ? 'Sign up to keep what you buy' : '';
+  const status = staff ? 'Signed in' : checking ? 'Checking your account…' : session === 'member' ? 'Signed in' : null;
+  const detail = staff ? `${staff.name}${staff.role ? ` · ${roleNames[staff.role]}` : ''}` : checking ? '' : session === 'member' ? email ?? 'Your PasoFi account' : '';
 
   return <div className="pf-account" ref={root} onKeyDown={expanded ? keys : undefined} data-sentry-block="">
     <button ref={trigger} type="button" className="pf-avatar-button" aria-label="Your account" aria-haspopup="menu" aria-expanded={expanded} aria-controls={expanded ? menuId : undefined} aria-current={current ? 'page' : undefined} data-session={session ?? 'unknown'} onClick={toggle}>

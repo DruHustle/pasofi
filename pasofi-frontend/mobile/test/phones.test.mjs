@@ -32,8 +32,8 @@ test('the words for this phone, another phone and a full bundle', () => {
     assert.equal(phonesHere({ allowed, inUse: 2, thisPhone: true }), `In use on 2 of ${allowed} phones`);
     assert.equal(phonesElsewhere({ allowed, inUse: 0, thisPhone: false }), null);
     const full = phonesElsewhere({ allowed, inUse: allowed, thisPhone: false });
-    assert.equal(full.title, `In use on ${allowed} phones`); assert.equal(full.text, 'Tap Connect this phone. The next page lets you move the Wi-Fi here.');
-    if (allowed > 2) assert.deepEqual(phonesElsewhere({ allowed, inUse: 1, thisPhone: false }), { full: false, title: `In use on 1 of ${allowed} phones`, text: 'If this phone is already online, you do not need to do anything.' });
+    assert.equal(full.title, `In use on ${allowed} phones`); assert.equal(full.text, '');
+    if (allowed > 2) assert.deepEqual(phonesElsewhere({ allowed, inUse: 1, thisPhone: false }), { full: false, title: `In use on 1 of ${allowed} phones`, text: 'If this phone is online, there is nothing to do.' });
   }
   assert.equal(otherPhones({ allowed: 3, inUse: 2, thisPhone: true }), 1); assert.equal(otherPhones({ allowed: 3, inUse: 2, thisPhone: false }), 2); assert.equal(otherPhones({ allowed: 3, inUse: 0, thisPhone: true }), 0);
   assert.equal(nextPhones(5), 'Your next bundle works on 5 phones. It starts when this one ends.');

@@ -151,7 +151,8 @@ test('the hotspot can still be chosen by hand', async ({ page }) => {
   expect(state.credentials.map(({ nasId }) => nasId)).toEqual([kuwadzana.nasId]);
 });
 
-test('the address the router leads to after the sign-in opens Usage, which says to keep it open', async ({ page }, info) => {
+test('the address the router leads to after the sign-in opens Usage, and the Wi-Fi window says where to find it later', async ({ page }, info) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 14; SM-A155F; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0.0.0 Mobile Safari/537.36' }));
   const state = await phone(page); state.connected = true;
   await page.goto(`${origin}/connect#usage?nas=${lawfield.nasId}`);
   await expect(page).toHaveURL(/\/connect#usage$/);

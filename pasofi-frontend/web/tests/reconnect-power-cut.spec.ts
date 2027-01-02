@@ -113,7 +113,7 @@ for (const before of ['', ', also when it was made on this phone once']) test(`a
   await page.goto(link); await expect(page.getByText(waiting)).toBeVisible();
   await pass(page, 35);
   // The router sent this phone here to sign in, and the connection runs on without it.
-  await expect(shown(page)).toHaveText('Your bundle is in use on another phone'); await expect(page.getByText('It may also be this phone’s old connection.', { exact: false })).toBeVisible();
+  await expect(shown(page)).toHaveText('Your bundle is in use on another phone'); await expect(page.getByText('If this phone is online, there is nothing to do.', { exact: true })).toBeVisible();
   await expect(page.getByText(waiting)).toHaveCount(0); await expect(page.getByRole('button', { name: 'Move my Wi-Fi to this phone' })).toBeEnabled();
   expect(state.credentials).toEqual([]);
 });

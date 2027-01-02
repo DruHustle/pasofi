@@ -63,9 +63,9 @@ test('invoice delivery values normalize only new requests and reject invalid inv
   expect(() => parseInvoicePage({ ...invoicePage, invoices: [{ ...invoice, totalMinor: 1.1 }] })).toThrow();
   expect(() => parseInvoicePage({ ...invoicePage, hasMore: true, nextOffset: null })).toThrow();
   expect(invoiceFilename('../../private?token=secret')).not.toContain('/');
-  expect(invoiceStatusText('email', { state: 'submitted' })).toBe('Email submitted. Delivery is not confirmed.');
+  expect(invoiceStatusText('email', { state: 'submitted' })).toBe('Email sent, not confirmed yet.');
   expect(invoiceStatusText('email', { state: 'delivered' })).toBe('Delivery status is not available.');
-  expect(invoiceStatusText('email', { state: 'delivered', deliveredAt: '2026-11-05T12:00:00Z' })).toBe('Mail server confirmed delivery.');
+  expect(invoiceStatusText('email', { state: 'delivered', deliveredAt: '2026-11-05T12:00:00Z' })).toBe('Email delivered.');
   expect(invoiceStatusText('sms', { state: 'delivered', deliveredAt: '2026-11-05T12:00:00Z', channel: 'email' })).toBe('Delivery status is not available.');
 });
 
@@ -249,9 +249,9 @@ test('paid invoice history stays compact and usable while purchase and delivery 
   await page.setViewportSize({ width: 320, height: 844 });
   expect(statusReads).toBe(0);
   await history.getByRole('button', { name: 'Delivery status for invoice PF-000001' }).click();
-  await expect(history).toContainText('Email submitted. Delivery is not confirmed.');
+  await expect(history).toContainText('Email sent, not confirmed yet.');
   delivered = true; await history.getByRole('button', { name: 'Delivery status for invoice PF-000001' }).click();
-  await expect(history).toContainText('Mail server confirmed delivery.'); await expect(history).toContainText('Confirmed at'); expect(statusReads).toBe(2);
+  await expect(history).toContainText('Email delivered.'); await expect(history).toContainText('Confirmed at'); expect(statusReads).toBe(2);
   const file = page.waitForEvent('download'); await history.getByRole('button', { name: 'Download invoice PF-000001' }).click();
   expect((await file).suggestedFilename()).toBe('PasoFi-PF-000001.pdf');
 });

@@ -54,7 +54,7 @@ export default function UseRecoveryKey({ opened, close }: { opened: () => void; 
         : reason.status === 429 ? 'Too many tries. Wait a minute, then try again.'
         : reason.code === 'onesa_sign_in_required' ? 'This key cannot open the account. Open Account and sign in with your email and password.'
         : reason.status === 400 || reason.status === 401 ? 'The reference and key do not match. Check both and try again.'
-        : storageFault(reason) ?? 'Your account could not be opened right now. Nothing was changed. Please try again.');
+        : storageFault(reason) ?? 'Your account could not be opened right now. Nothing was changed. Try again.');
     } finally { if (mounted.current) setBusy(false); }
   }
   const submit = (event: FormEvent) => { event.preventDefault(); if (!busy) void open(false); };

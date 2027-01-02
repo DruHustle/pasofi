@@ -79,7 +79,7 @@ for (const allowed of [2, 3, 4, 5]) test(`this phone online: Home and Usage say 
 });
 
 for (const allowed of [3, 4, 5]) test(`another window: one of ${allowed} phones is online, and the button connects this one`, async ({ page }, info) => {
-  const state = await phone(page, { example: allowing(placeFree, allowed) }), title = `In use on 1 of ${allowed} phones`, nothing = 'If this phone is already online, you do not need to do anything.';
+  const state = await phone(page, { example: allowing(placeFree, allowed) }), title = `In use on 1 of ${allowed} phones`, nothing = 'If this phone is online, there is nothing to do.';
   await page.goto('/#usage'); await expect(phones(page)).toContainText(`${title}. ${nothing}`); await expect(connectPhone(page)).toBeVisible();
   if (allowed === 3) await everywhere(page, phones(page), 'usage-free', name => info.outputPath(name));
   await page.goto('/#wifi'); await expect(shown(page)).toHaveText(title); await expect(page.getByText(nothing, { exact: true })).toBeVisible();
@@ -88,11 +88,11 @@ for (const allowed of [3, 4, 5]) test(`another window: one of ${allowed} phones 
   await connectPhone(page).click(); await expect.poll(() => state.routed).toBe(1); expect(state.credentials).toHaveLength(1); expect(state.disconnects).toEqual([]);
 });
 
-for (const allowed of [2, 3, 4, 5]) test(`all ${allowed} places taken: the page says what the next one does, and prepares this phone all the same`, async ({ page }, info) => {
-  const state = await phone(page, { example: allowing(allPlacesTaken, allowed) }), text = 'Tap Connect this phone. The next page lets you move the Wi-Fi here.';
-  await page.goto('/#usage'); await expect(phones(page)).toContainText(`In use on ${allowed} phones. ${text}`);
+for (const allowed of [2, 3, 4, 5]) test(`all ${allowed} places taken: the page says so, and prepares this phone all the same`, async ({ page }, info) => {
+  const state = await phone(page, { example: allowing(allPlacesTaken, allowed) }), full = `In use on ${allowed} phones`;
+  await page.goto('/#usage'); await expect(phones(page).getByText(full, { exact: true })).toHaveCount(1);
   if (allowed === 3) await everywhere(page, phones(page), 'usage-full', name => info.outputPath(name));
-  await page.goto('/#wifi'); await expect(shown(page)).toHaveText(`In use on ${allowed} phones`); await expect(page.getByText(text, { exact: true })).toHaveCount(1);
+  await page.goto('/#wifi'); await expect(shown(page)).toHaveText(full); await expect(page.getByText(full, { exact: true })).toHaveCount(1);
   await expect(page.getByText(onePhone)).toHaveCount(0);
   if (allowed === 3) await everywhere(page, page.locator('.customer-detail-grid'), 'home-full', name => info.outputPath(name));
   await connectPhone(page).click(); await expect.poll(() => state.routed).toBe(1); expect(state.credentials).toHaveLength(1); expect(state.disconnects).toEqual([]);
@@ -101,7 +101,7 @@ for (const allowed of [2, 3, 4, 5]) test(`all ${allowed} places taken: the page 
 test('a next bundle for more phones is announced on Home and on Usage', async ({ page }, info) => {
   await phone(page, { example: nextForFive }); const next = 'Your next bundle works on 5 phones. It starts when this one ends.';
   for (const screen of ['wifi', 'usage']) { await page.goto(`/#${screen}`); await expect(page.getByText(next, { exact: true })).toHaveCount(1); await expect(page.getByText('Your bundle is in use on', { exact: false })).toHaveCount(0); }
-  await expect(code(page)).toContainText('Use the same code on your other phones.');
+  await expect(code(page)).toContainText('It opens your bundle on any phone.');
   await everywhere(page, page.getByTestId('live-usage'), 'usage-next', name => info.outputPath(name));
 });
 
@@ -118,7 +118,7 @@ for (const [what, example] of Object.entries({ 'this phone online': thisPhoneOnl
 for (const [what, example, value] of [['all places taken', allPlacesTaken, 'ABCD-EFGH-JKMN-PQRS'], ['this phone online', thisPhoneOnline, 'ABCD-EFGH-JKMN-PQRS']] as const) test(`one code in one place, for the way back and for the other phones: ${what}`, async ({ page }) => {
   await phone(page, { example });
   for (const screen of ['wifi', 'usage']) {
-    await page.goto(`/#${screen}`); await expect(code(page), screen).toHaveCount(1); await expect(code(page)).toContainText(value); await expect(code(page)).toContainText('Use the same code on your other phones.');
+    await page.goto(`/#${screen}`); await expect(code(page), screen).toHaveCount(1); await expect(code(page)).toContainText(value); await expect(code(page)).toContainText('It opens your bundle on any phone.');
     await expect(page.getByText(value, { exact: false }).filter({ visible: true }).locator('visible=true').last()).toBeVisible(); expect((await main(page).innerText()).split(value).length - 1, screen).toBe(1);
   }
 });
@@ -134,7 +134,7 @@ test('somebody with an account is not asked to sign up for the other phones', as
 
 const enterCode = async (page: Page) => { await page.goto('/#voucher'); await (await voucherField(page)).fill('ABCDEFGHJKLMNPQR'); await main(page).getByRole('button', { name: 'Redeem voucher', exact: true }).click(); };
 test('the voucher page says the same code works on the other phones', async ({ page }) => {
-  await phone(page, { sells: true }); await page.goto('/#voucher'); await expect(page.getByText('Keep your code private. Use the same code on your other phones.', { exact: true })).toBeVisible();
+  await phone(page, { sells: true }); await page.goto('/#voucher'); await expect(page.getByText('Keep your code private. It opens your bundle on any phone.', { exact: true })).toBeVisible();
 });
 test('a phone that joins by code is told for how many phones the bundle is', async ({ page }, info) => {
   await phone(page, { example: placeFree, joins: true, redeem: [{ entitlementId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', replayed: true, customerId, firstUsedAt: '2026-12-30T10:00:00.000Z' }, 200] });

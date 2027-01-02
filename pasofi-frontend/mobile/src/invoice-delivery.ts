@@ -55,7 +55,7 @@ export function invoiceDeliveryLabel(channel: InvoiceDelivery['channel']): strin
 }
 
 export function invoiceStatusText(channel: InvoiceDelivery['channel'], delivery: unknown): string {
-  if (channel === 'download') return 'PDF ready. No email or SMS delivery was requested.';
+  if (channel === 'download') return 'PDF ready.';
   const unavailable = 'Delivery status is not available.';
   if (!delivery || typeof delivery !== 'object') return unavailable;
   const status = delivery as { state?: unknown; channel?: unknown; deliveredAt?: unknown };
@@ -63,15 +63,15 @@ export function invoiceStatusText(channel: InvoiceDelivery['channel'], delivery:
   const name = channel === 'email' ? 'Email' : 'SMS link';
   if (status.state === 'delivered') {
     if (typeof status.deliveredAt !== 'string' || !Number.isFinite(Date.parse(status.deliveredAt))) return unavailable;
-    return channel === 'email' ? 'Mail server confirmed delivery.' : 'Provider confirmed SMS delivery.';
+    return channel === 'email' ? 'Email delivered.' : 'SMS delivered.';
   }
   const labels: Record<string, string> = {
-    queued: `${name} queued. Delivery is not confirmed.`,
-    submitting: `${name} is being submitted. Delivery is not confirmed.`,
-    submitted: `${name} submitted. Delivery is not confirmed.`,
-    failed: `${name} delivery failed. The PDF is still available.`,
-    unknown: `${name} delivery is unconfirmed. Check again before requesting another copy.`,
-    canceled: `${name} delivery was canceled. The PDF is still available.`,
+    queued: `${name} not sent yet.`,
+    submitting: `${name} is being sent.`,
+    submitted: `${name} sent, not confirmed yet.`,
+    failed: `${name} could not be delivered. The PDF is still here.`,
+    unknown: `${name} not confirmed. Check again before you ask for another copy.`,
+    canceled: `${name} was cancelled. The PDF is still here.`,
   };
   return typeof status.state === 'string' ? labels[status.state] ?? unavailable : unavailable;
 }

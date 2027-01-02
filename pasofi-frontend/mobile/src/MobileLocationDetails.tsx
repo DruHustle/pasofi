@@ -89,7 +89,7 @@ export function MobileLocationDetails({ hotspot, isActive, updateLayout, focusHe
     {copyResult === 'copying' && <p ref={copyStatus} role="status">Copying…</p>}
     {copyResult === 'copied' && <p ref={copyStatus} role="status">{hotspot.address ? 'Address copied.' : 'Map link copied.'}</p>}
     {copyResult === 'manual' && <label className="mobile-location-copy">{hotspot.address ? 'Copy this address' : 'Copy this map link'}<input readOnly value={hotspot.address ?? hotspot.url} aria-label={`${hotspot.address ? 'Address' : 'Map link'} for ${hotspot.name}`} ref={copyInput} onFocus={event => event.currentTarget.select()}/><span>Copy could not complete. Select the text above and copy it.</span></label>}
-    {browserFailure && <p role="status">{browserFailure === 'directions' ? 'Directions' : 'WhatsApp'} could not be opened. Please try again.</p>}
+    {browserFailure && <p role="status">{browserFailure === 'directions' ? 'Directions' : 'WhatsApp'} could not be opened. Try again.</p>}
   </div>;
 }
 

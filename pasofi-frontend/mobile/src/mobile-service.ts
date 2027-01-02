@@ -10,10 +10,10 @@ const reuseForMs = 15_000;
 type ServiceSnapshot = { capabilities: Capabilities | null; loading: boolean; message: string; receivedAt: number; rechecking?: boolean };
 // The welcome time or a bundle ending stops this app as well as the browser. Then
 // only the router's own sign-in window still opens, from the phone's Wi-Fi settings.
-const reconnectHint = 'If this phone is on PasoFi Wi-Fi, open Wi-Fi in your phone’s settings and choose PasoFi. The sign-in window opens there.';
+const reconnectHint = 'On PasoFi Wi-Fi? Open Wi-Fi in your phone’s settings and choose PasoFi.';
 // That window does not know a bundle bought here without an account, so it first has to go on one.
-const signUpHint = 'Turn on mobile data, sign up here, then turn it off and sign in in the PasoFi Wi-Fi window.';
-const unreachable = (what: string) => `${what} ${guestSessionHere() ? signUpHint : reconnectHint} You can still browse bundles and help.`;
+const signUpHint = 'Turn on mobile data and sign up here. Then sign in in the PasoFi Wi-Fi window.';
+const unreachable = (what: string) => `${what} ${guestSessionHere() ? signUpHint : reconnectHint}`;
 export type MobileService = ServiceSnapshot & { qualified: boolean; ensureFresh: () => void; refresh: () => void };
 const qualifiedCapabilities = (value: Capabilities | null) => !!value && value.mobileCookies === true
   && (!usesNativeCustomerApi || value.nativeCustomerApiVersion === 1);

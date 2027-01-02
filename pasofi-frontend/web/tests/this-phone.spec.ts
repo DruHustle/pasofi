@@ -51,7 +51,7 @@ async function phone(page: Page, { who = holder, guest = true, connection = null
 const elsewhere = (): Connection => ({ id: 1, since: ago(hour), reports: true });
 const enterCode = async (page: Page) => { await (await voucherField(page)).fill(code); await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click(); };
 const shown = (page: Page) => page.locator('.connection-state'), move = (page: Page) => page.getByRole('button', { name: 'Move my Wi-Fi to this phone', exact: true });
-const inUse = 'Your bundle is in use on another phone', nobodyKnows = 'If this phone is online, there is nothing to do. If not, move your Wi-Fi here.';
+const inUse = 'Your bundle is in use on another phone', nobodyKnows = 'If this phone is online, there is nothing to do.';
 const connectedHere = async (page: Page) => { await expect(page.getByText('Connected', { exact: true })).toHaveCount(0); await expect(page.locator('.connection-state.connected, .success-mark')).toHaveCount(0); };
 const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 const again = (page: Page) => page.getByRole('button', { name: 'Check connection' }).click();
@@ -69,9 +69,8 @@ test('a code whose bundle runs on another phone says so, with one button in sigh
   await page.goto('/#voucher'); await enterCode(page);
   await expect(shown(page)).toHaveText(inUse);
   await connectedHere(page); await expect(page.getByText('Your bundle is back.')).toHaveCount(0);
-  await expect(page.getByText('It may also be this phone’s old connection. That one ends by itself in about two minutes.')).toBeVisible();
   // Somebody who is online here in another window has nothing to worry about.
-  await expect(page.getByText('Is this phone online already? Then there is nothing to do.')).toBeVisible();
+  await expect(page.getByText(nobodyKnows, { exact: true })).toBeVisible();
   // The first button of the page itself, without scrolling, also on a narrow phone.
   for (const [width, height] of [[390, 760], [320, 760], [320, 568]]) {
     await page.setViewportSize({ width, height }); await page.evaluate(() => scrollTo(0, 0));

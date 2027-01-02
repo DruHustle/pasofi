@@ -8,16 +8,12 @@ import './invoices.css';
 type InvoiceScope = 'customer' | 'staff';
 type Verify = () => Promise<unknown>;
 const invoiceFailure = (error: unknown) => error instanceof ApiError && [404, 405, 501].includes(error.status)
-  ? 'Invoices are not available here yet.' : messageFor(error, 'The invoice PDF could not be loaded. Please try again.');
+  ? 'Invoices are not available here yet.' : messageFor(error, 'The invoice PDF could not be loaded. Try again.');
 
-export function InvoiceDeliveryFields({ value, onChange, disabled = false, emailEnabled = false, smsEnabled = false, downloadText }: {
+export function InvoiceDeliveryFields({ value, onChange, disabled = false, emailEnabled = false, smsEnabled = false }: {
   value: InvoiceDelivery; onChange: (value: InvoiceDelivery) => void; disabled?: boolean; emailEnabled?: boolean; smsEnabled?: boolean;
-  /** Replaces the promise of a copy in History, which only an account has. */
-  downloadText?: string;
 }) {
-  if (!emailEnabled && !smsEnabled && value.channel === 'download') {
-    return <p>{downloadText ?? 'Your paid invoice will be available in History.'}</p>;
-  }
+  if (!emailEnabled && !smsEnabled && value.channel === 'download') return null;
   return <div className="invoice-preference">
     <label>Invoice copy<select value={value.channel} disabled={disabled} onChange={event => onChange({ channel: event.target.value as InvoiceDelivery['channel'] })}>
       <option value="download">Download PDF</option>
@@ -30,7 +26,7 @@ export function InvoiceDeliveryFields({ value, onChange, disabled = false, email
       value={value.recipient ?? ''} placeholder={value.channel === 'email' ? 'you@example.com' : '+263…'}
       onChange={event => onChange({ ...value, recipient: event.target.value })}
     /></label>}
-    <small>{value.channel === 'download' ? downloadText ?? 'Your invoice stays in History.' : value.channel === 'email' ? 'We send the invoice by email after payment.' : 'We send a link by SMS after payment. It works for 7 days.'}</small>
+    {value.channel === 'sms' && <small>The link works for 7 days.</small>}
   </div>;
 }
 
@@ -88,7 +84,7 @@ export function InvoiceDownload({ scope, ownerKey, verify, invoice, saleId, orde
       const blob = await apiPdf(`/api/${scope}/invoices/${found.id}/pdf`, { signal: controller.signal });
       await verify(); if (!current()) return;
       const result = await exportInvoicePdf(blob, invoiceFilename(found.number), controller.signal);
-      if (current()) setMessage(result === 'canceled' ? '' : result === 'shared' ? 'PDF opened in your device’s share controls.' : 'PDF download started.');
+      if (current()) setMessage(result === 'canceled' ? '' : result === 'shared' ? 'PDF opened.' : 'PDF download started.');
     } catch (error) { if (current()) setMessage(next === 'status' && !(error instanceof ApiError && [401, 403].includes(error.status)) ? 'Delivery status is not available.' : next === 'resend' ? messageFor(error, 'The invoice could not be sent again. Try again or download it.') : invoiceFailure(error)); }
     finally { if (current()) { active.current = null; setAction(null); } }
   }
@@ -168,7 +164,7 @@ export function InvoiceLink() {
       const blob = await apiPdf('/api/invoice-downloads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: link.token }), signal: controller.signal });
       if (!current()) return;
       const result = await exportInvoicePdf(blob, 'PasoFi-paid-invoice.pdf', controller.signal);
-      if (current()) setMessage(result === 'canceled' ? '' : result === 'shared' ? 'PDF opened in your device’s share controls.' : 'PDF download started.');
+      if (current()) setMessage(result === 'canceled' ? '' : result === 'shared' ? 'PDF opened.' : 'PDF download started.');
     } catch (error) {
       if (current()) setMessage(error instanceof ApiError && [400, 404, 410].includes(error.status) ? 'This invoice link has expired or is unavailable. Ask the sender for a new copy.' : invoiceFailure(error));
     } finally { if (current()) { active.current = null; setBusy(false); } }

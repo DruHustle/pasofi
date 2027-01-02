@@ -51,7 +51,7 @@ export function PurchaseContextNotice({ show, loading, retry }: {
 }) {
   if (!show) return null;
   return <div className="notice" role="status">
-    <p>{loading ? 'Checking checkout availability…' : 'Checkout is unavailable here. Try again or ask an agent for help.'}</p>
+    <p>{loading ? 'Loading…' : 'Checkout is unavailable here. Try again or ask an agent for help.'}</p>
     {!loading && <button type="button" className="secondary" onClick={retry}>Retry checkout</button>}
   </div>;
 }

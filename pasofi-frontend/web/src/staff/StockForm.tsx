@@ -125,7 +125,7 @@ export default function StockForm({ staff, active, users, products, stock, capab
       if (!rejected) {
         // From here on only the same request may be sent again.
         if (sent && !stopped) setPending({ ...request, key });
-        say(stopped ? signInCheckMessage : !sent && !pending && !(error instanceof ApiError) ? 'Nothing was sent. Check your connection, then try again.' : messageFor(error, 'No answer yet. Send it again to see the result. It is counted once.'));
+        say(stopped ? signInCheckMessage : !sent && !pending && !(error instanceof ApiError) ? 'Nothing was sent. Check your connection, then try again.' : messageFor(error, 'No answer yet. Send it again. It is counted once.'));
         return;
       }
       setPending(null);
@@ -148,7 +148,7 @@ export default function StockForm({ staff, active, users, products, stock, capab
       <input type="radio" name="stock-choice" checked={(pending ?? form).taking === value} disabled={busy || !!pending} onChange={() => choose({ taking: value })} />{value ? 'Take back' : 'Give stock'}</label>)}</div>
     {!taking && !capabilities.staffSales && <p className="notice">Customer sales are paused.{canSend ? '' : ' Stock can’t be given right now.'}</p>}
     <form className="form-grid" noValidate onSubmit={send}>
-      {pending ? <div className="notice"><p><strong>No answer yet: {pending.taking && 'taking back '}{inWords(waiting!.map(item => `${item.quantity} of ${waitingName!(item.bundleId)}`))} {pending.taking ? 'from' : 'for'} {agentName(pending.body.agentId)}</strong></p><p>Send it again to see the result. It is counted once.</p></div>
+      {pending ? <div className="notice"><p><strong>No answer yet: {pending.taking && 'taking back '}{inWords(waiting!.map(item => `${item.quantity} of ${waitingName!(item.bundleId)}`))} {pending.taking ? 'from' : 'for'} {agentName(pending.body.agentId)}</strong></p><p>Send it again. It is counted once.</p></div>
         : taking && choices.length === 0 && holders.length === 0 ? <p>No agent has stock to take back.</p>
         : <fieldset disabled={busy || !canSend}>
           <label>Agent<select value={agentId} onChange={event => choose({ agentId: event.target.value, take: { ...form.take, quantities: {} } })}><option value="">{taking ? 'Choose an agent' : 'Choose an approved agent'}</option>{choices.map(id => <option key={id} value={id}>{choiceLabel(id)}</option>)}</select></label>

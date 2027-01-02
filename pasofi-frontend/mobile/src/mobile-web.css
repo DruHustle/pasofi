@@ -149,8 +149,6 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .mobile-app .mobile-quick-actions button.is-primary{background:#fff;border-color:#dfe6ee}
 .mobile-app .mobile-quick-actions button{color:#0a1628}
 .mobile-app .mobile-icon-button[aria-current=page]{background:#0070f2;border-radius:999px}
-.mobile-app .customer-how{margin:14px 0 4px;border-top:1px solid #e1e7ef;padding-top:10px}
-.mobile-app .customer-how>summary{display:flex;align-items:center;min-height:44px;color:#0057d9;font-weight:700}
 
 /* The established website story, including the full uncropped photograph. */
 .mobile-home-story{display:grid;grid-template-columns:minmax(0,1fr);margin-top:12px;background:#e7efff;border:1px solid #d0def8;border-radius:15px;overflow:hidden}

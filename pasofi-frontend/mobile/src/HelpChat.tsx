@@ -76,10 +76,10 @@ export default function HelpChat({ contact }: { contact: ReactNode }) {
       if (!current()) return;
       let detail = 'The assistant could not answer. Try again or use WhatsApp.';
       if (error instanceof ApiError && error.status === 429) {
-        detail = 'Too many questions have been sent. Please wait before trying again.';
+        detail = 'Too many questions. Wait a moment, then try again.';
         if (error.retryAfterMs) { const time = Date.now(); setNow(time); setRetryAt(time + Math.min(error.retryAfterMs, 300_000)); }
       } else if (error instanceof ApiError && error.code === 'invalid_help_chat_request') {
-        detail = 'This question could not be accepted. Try a shorter PasoFi question without private details.';
+        detail = 'Ask a shorter question about PasoFi, without private details.';
       } else if (error instanceof ApiError && (error.code === 'help_chat_unavailable' || error.code === 'mobile_api_not_configured')) {
         detail = 'The AI assistant is not available right now.';
         setAvailability('unavailable');
@@ -109,7 +109,7 @@ export default function HelpChat({ contact }: { contact: ReactNode }) {
   }
   function clear() {
     answerGeneration.current++; answerRequest.current?.abort(); answerRequest.current = null; activeQuestion.current = null;
-    setTurns([]); setDraft(''); setSending(false); setFailure(null); setNotice('Conversation cleared from this Help screen.'); focusInput();
+    setTurns([]); setDraft(''); setSending(false); setFailure(null); setNotice('Conversation cleared.'); focusInput();
   }
 
   // Without AI chat, Help shows only the contact card. It also shows while the first check runs,
@@ -127,7 +127,7 @@ export default function HelpChat({ contact }: { contact: ReactNode }) {
     </div>
     <p id={`${id}-scope`} className="help-chat-intro">The AI assistant cannot see your account.</p>
     <p id={`${id}-privacy`} className="help-chat-privacy">Do not share passwords, payment details or voucher codes. Messages are sent to Onesa AI.</p>
-    {availability === 'checking' && <p role="status" className="help-chat-notice">Checking AI chat availability…</p>}
+    {availability === 'checking' && <p role="status" className="help-chat-notice">Loading…</p>}
     {availability === 'unavailable' && <div className="help-chat-notice"><p role="status">The AI assistant is not available right now.</p><button type="button" className="help-chat-secondary" onClick={() => void checkAvailability()}>Check AI availability</button></div>}
     {turns.length > 0 && <div ref={transcript} className="help-chat-transcript" role="log" aria-label="AI conversation" aria-live="polite" aria-relevant="additions text" tabIndex={0}
       onScroll={event => { const node = event.currentTarget; followLatest.current = node.scrollHeight - node.scrollTop - node.clientHeight < 32; }}>
@@ -142,7 +142,7 @@ export default function HelpChat({ contact }: { contact: ReactNode }) {
     {failure && <div className="help-chat-error"><p role="alert">{failure.detail}</p>
       <button type="button" className="help-chat-secondary" disabled={sending || availability !== 'available' || retrySeconds > 0} onClick={() => void ask(failure.message, failure)}>Retry question</button>
     </div>}
-    {retrySeconds > 0 && <p className="help-chat-notice" role="status" aria-live="off">Please wait before sending another question. Try again in {retrySeconds} {retrySeconds === 1 ? 'second' : 'seconds'}.</p>}
+    {retrySeconds > 0 && <p className="help-chat-notice" role="status" aria-live="off">Too many questions. Try again in {retrySeconds} {retrySeconds === 1 ? 'second' : 'seconds'}.</p>}
     {notice && <p role="status" className="help-chat-notice">{notice}</p>}
     {(availability === 'available' || turns.length > 0) && <>
       {turns.length === 0 && <div className="help-chat-starters" aria-label="Suggested questions">{starters.map(question => <button type="button" key={question} className="help-chat-secondary" disabled={sending || retrySeconds > 0} onClick={() => { setDraft(question); focusInput(); }}>{question}</button>)}</div>}

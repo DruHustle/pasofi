@@ -588,7 +588,7 @@ test('a dropped connection says the cash code still works, and only until it doe
   reply = route => route.fallback(); await page.clock.runFor(10_000);
   await expect(lost).toHaveCount(0); await expect(shown).toBeVisible();
   // Any other answer keeps its own words, and also goes once a check works again.
-  const slow = page.getByText('Too many attempts. Wait a minute before trying again.', { exact: true });
+  const slow = page.getByText('Too many tries. Wait a minute, then try again.', { exact: true });
   reply = route => json(route, { error: 'rate_limited' }, 429); await page.clock.runFor(5_000);
   await expect(slow).toBeVisible(); await expect(lost).toHaveCount(0);
   reply = route => route.fallback(); await page.clock.runFor(10_000); await expect(slow).toHaveCount(0);

@@ -106,7 +106,7 @@ export default function EcoCashChecks({ staff, users = [], bundleName = planName
       if (rejected) finishMutation(owner, 'ecocash-check');
       if (!live.current) return;
       if (rejected) { setDraft(null); setChoice(null); await read(view, search.trim()).catch(() => undefined); }
-      if (live.current) setMessage(messageFor(error, 'No answer yet. Send it again; it is only counted once.'));
+      if (live.current) setMessage(messageFor(error, 'No answer yet. Send it again. It is counted once.'));
     } finally { if (live.current) setBusy(false); }
   }
   const amount = toMinor(received), price = choice?.payment.amountMinor ?? 0, tooLow = amount !== null && amount < price;
@@ -165,9 +165,9 @@ export default function EcoCashChecks({ staff, users = [], bundleName = planName
       <button className="secondary" aria-pressed={view === 'checked'} disabled={busy} onClick={() => void show('checked')}>Checked</button>
       <form onSubmit={event => { event.preventDefault(); if (search.trim()) void show('search', search.trim()); }}><input type="search" aria-label="Approval code" placeholder="Approval code" minLength={4} maxLength={64} autoComplete="off" spellCheck={false} value={search} onChange={event => setSearch(event.target.value)} /><button className="secondary" disabled={busy || !search.trim()}>Find</button></form>
     </div>
-    {draft && !busy && <div className="notice"><p>No answer yet for {draft.code}. Send it again; it is only counted once.</p><button className="primary" onClick={() => void send(draft)}>Send again</button></div>}
+    {draft && !busy && <div className="notice"><p>No answer yet for {draft.code}. Send it again. It is counted once.</p><button className="primary" onClick={() => void send(draft)}>Send again</button></div>}
     {message && <p className="feedback" role="status">{shownMessage}</p>}
-    {failed && page && <p className="notice" role="status">This list could not be refreshed. It may be out of date.</p>}
+    {failed && page && <p className="notice" role="status">Payments could not be refreshed. This list may be old.</p>}
     {!page && !failed && <p role="status">Loading EcoCash payments…</p>}
     {page && view === 'checked' && !!page.days?.length && <details className="ecocash-days" open><summary>Daily totals</summary>
       <div className="table-scroll"><table className="stack-table"><thead><tr><th>Day</th><th>Payments</th><th>Received</th><th>Sent back</th></tr></thead><tbody>{page.days.map(day => <tr key={day.day}>

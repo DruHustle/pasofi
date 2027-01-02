@@ -64,13 +64,13 @@ function check() {
   });
 }
 
-const cardNeedsInternet = 'Card payment needs internet access. Pay during your free welcome time, switch to mobile data, or buy a voucher from a PasoFi agent.';
+const cardNeedsInternet = 'Card payment needs internet. Pay during your free minutes, with mobile data, or in cash with an agent.';
 
 /** Shown instead of starting a card checkout whose payment form cannot load. */
 export function cardFormUnavailableMessage(savedCheckout: boolean) {
   const reason = hotspotPortal ? cardNeedsInternet
-    : 'The secure card form couldn’t load. Check your internet connection and try again, or buy a voucher from a PasoFi agent.';
-  return `${reason} ${savedCheckout ? 'Your saved checkout is unchanged.' : 'No order was created and nothing was charged.'}`;
+    : 'The card form could not load. Check your connection, or pay cash with an agent.';
+  return `${reason} ${savedCheckout ? 'Your saved checkout is unchanged.' : 'Nothing was charged.'}`;
 }
 
 /** Shown when a saved checkout's payment form cannot load. */

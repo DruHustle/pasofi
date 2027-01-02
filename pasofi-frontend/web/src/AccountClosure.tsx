@@ -48,7 +48,7 @@ function AccountClosure({ inApp = false, onDeleted }: { inApp?: boolean; onDelet
   </section>;
   if (step === 'deleted') return <section className="customer-danger-zone" aria-labelledby="account-closure-heading" aria-live="polite">
     <h3 id="account-closure-heading" ref={heading} tabIndex={-1}>Your account has been deleted</h3>
-    <p>You are signed out. You can sign up again with the same email at any time.</p>
+    <p>You are signed out.</p>
     <button className="secondary" onClick={() => onDeleted?.(logout)}>Done</button>
   </section>;
   return <section className="customer-danger-zone" aria-labelledby="account-closure-heading" aria-busy={step === 'deleting'}>

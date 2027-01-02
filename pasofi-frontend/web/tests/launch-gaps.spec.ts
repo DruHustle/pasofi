@@ -54,7 +54,7 @@ async function prepareCardCheckout(page: Page) {
   await page.getByRole('button', { name: /^Continue to pay/ }).click();
 }
 const savedPurchase = (page: Page) => page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('pamofi.operation:')));
-const notCreated = 'The secure card form couldn’t load. Check your internet connection and try again, or buy a voucher from a PasoFi agent. No order was created and nothing was charged.';
+const notCreated = 'The card form could not load. Check your connection, or pay cash with an agent. Nothing was charged.';
 
 test('the Stripe check loads the same script as @stripe/stripe-js', () => {
   const library = readFileSync(new URL('../node_modules/@stripe/stripe-js/dist/pure.mjs', import.meta.url), 'utf8');
@@ -118,7 +118,7 @@ test('a saved card checkout stays saved when Stripe cannot load', async ({ page 
   await page.reload();
 
   await page.getByRole('button', { name: 'Continue saved checkout' }).click();
-  await expect(page.getByText('The secure card form couldn’t load. Check your internet connection and try again, or buy a voucher from a PasoFi agent. Your saved checkout is unchanged.', { exact: true })).toBeVisible();
+  await expect(page.getByText('The card form could not load. Check your connection, or pay cash with an agent. Your saved checkout is unchanged.', { exact: true })).toBeVisible();
   expect(calls.orders).toBe(1);
   expect((await savedPurchase(page)).some(key => key.endsWith(':purchase-details'))).toBe(true);
 });
@@ -217,7 +217,7 @@ test('a site that is not accepted for cash releases the refused sale', async ({ 
   await page.getByLabel('Customer delivery').selectOption('paper');
   await page.getByRole('checkbox', { name: /received .*1\.00 in cash/i }).check();
   await page.getByRole('button', { name: 'Confirm cash and issue voucher' }).click();
-  await expect(page.getByText(`This site has not passed live customer-access acceptance. Do not collect cash here until it is approved. ${notRecorded}`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`Cash sales are not open at this site yet. Do not take cash. ${notRecorded}`, { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Check this sale' })).toHaveCount(0);
   expect(await savedSale(page)).toBeNull();
   expect(keys).toHaveLength(1);

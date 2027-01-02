@@ -53,7 +53,7 @@ const offer = (page: Page) => page.locator('.customer-voucher-back');
 test('an empty window says how a bundle comes back, and the code brings it back', async ({ page }) => {
   const state = await service(page);
   await page.goto('/#wifi');
-  await expect(offer(page).getByText('Had a bundle on this phone? Your voucher code brings it back.')).toBeVisible();
+  await expect(offer(page).getByText('Had a bundle on this phone?')).toBeVisible();
   await offer(page).getByRole('button', { name: 'Enter voucher code' }).click();
   await expect(page).toHaveURL(/#voucher$/);
   // Something private the empty guest left in this tab.
@@ -70,7 +70,8 @@ test('an empty window says how a bundle comes back, and the code brings it back'
   await expect(offer(page)).toHaveCount(0);
   await page.goto('/#usage');
   await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
-  await expect(page.getByText('To check it later,', { exact: false })).toContainText('open login.pasofi.mobile.onesa.eu on PasoFi Wi-Fi.');
+  // A browser finds this page again by itself; only the Wi-Fi window needs an address for later.
+  await expect(page.locator('.customer-follow-usage')).toHaveCount(0);
   expect(state.created).toBe(0);
 });
 
@@ -182,5 +183,5 @@ for (const [who, holds] of [['nobody yet', null], ['a guest with a bundle', form
 
 test('guests are told to keep their code, because it is the way back', async ({ page }) => {
   await service(page); await page.goto('/#voucher');
-  await expect(page.getByText('Keep your code private. It brings a lost bundle back.')).toBeVisible();
+  await expect(page.getByText('Keep your code private. It opens your bundle on any phone.')).toBeVisible();
 });

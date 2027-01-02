@@ -3,6 +3,7 @@ import { currentCustomerScreen, customerSignInAvailability, registrationUrl, rem
 import { hotspotPortal } from './api';
 import { signInProblem } from './signin-reachability';
 import { iphoneSignInWindow } from './hotspot-hint';
+import { guestBought } from './guest-purchases';
 import { captiveBrowser } from './reconnect';
 import { usePageRestored } from './page-restored';
 import { accountKnown, inspectBrowserSession, onSessionChange } from './session';
@@ -51,6 +52,14 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     return () => controller.abort();
   }, [availabilityAttempt]);
 
+  // Only somebody who has bought something here reads that an account keeps it.
+  const asksWhatIsHere = accountScreen && account === 'guest' && !connecting, [bought, setBought] = useState(false);
+  useEffect(() => {
+    let active = true; setBought(false);
+    if (asksWhatIsHere) void guestBought().then(value => { if (active) setBought(value); });
+    return () => { active = false; };
+  }, [asksWhatIsHere]);
+
   async function signIn(signup = false, returnTo: string | (() => string) = currentCustomerScreen) {
     if (busy) return;
     setBusy(signup ? 'sign-up' : 'sign-in'); setError('');
@@ -58,7 +67,7 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     try {
       const session = await inspectBrowserSession().catch(() => null);
       if (!await startProductSignIn(false, returnTo, retryAccount, session?.guest === true, signup, left)) setBusy(null);
-    } catch (problem) { setError(signInProblem(problem, `${signup ? 'Sign-up' : 'Sign-in'} is temporarily unavailable. Please try again.`, account === 'guest')); setBusy(null); }
+    } catch (problem) { setError(signInProblem(problem, `${signup ? 'Sign-up' : 'Sign-in'} is temporarily unavailable. Try again.`, account === 'guest')); setBusy(null); }
   }
 
   if (account === 'member' && !retryAccount) return null;
@@ -104,7 +113,7 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     }}>Sign up</a>.</p>}
     {/* The password is reset on the sign-in page itself, under the password field. */}
     {accountScreen && <button type="button" className="text-button pf-onesa-sign-in-forgot" disabled={!!busy || pending} onClick={() => signIn()}>Forgot password?</button>}
-    {accountScreen && account === 'guest' && !connecting && <p className="pf-onesa-sign-in-kept">If you bought something here, sign up to keep it.</p>}
+    {bought && <p className="pf-onesa-sign-in-kept">Sign up to keep what you bought here.</p>}
     {/* What was bought without an account stays where it was bought, and this window is a different place.
         In the iPhone's Wi-Fi window the Safari card below has its own, shorter way back from the website. */}
     {connecting && hotspotPortal && signupAvailable && <p className="pf-onesa-sign-in-hint">Bought {iphoneSignInWindow() ? '' : 'on the website or '}in the app? Sign up there, then sign in here.</p>}

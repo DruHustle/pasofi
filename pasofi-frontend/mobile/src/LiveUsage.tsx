@@ -98,7 +98,7 @@ export default function LiveUsage({ usage, neverStarted = '', children }: { usag
   const remainingPercent = total > 0n ? Math.max(0, 100 - percent) : 0;
   const countedAge = snapshot?.lastAccountingAt ? Math.max(0, (Date.parse(snapshot.asOf) - Date.parse(snapshot.lastAccountingAt)) / 1000 + (ageSeconds ?? 0)) : null;
   // Only claim a "last confirmed balance" when one is on screen.
-  const statusText = status === 'upgrade' ? 'Update PasoFi to see these bundles. Your purchases are safe.' : status === 'offline' ? snapshot ? 'Offline · last known balance' : 'Offline · balance not checked yet' : status === 'paused' ? 'Updates paused while this view is inactive' : status === 'stale' ? snapshot ? 'Update delayed · last known balance' : 'Balance check delayed' : status === 'ready' ? '' : 'Checking your data balance…';
+  const statusText = status === 'upgrade' ? 'Update PasoFi to see these bundles. Your purchases are safe.' : status === 'offline' ? snapshot ? 'Offline · last known balance' : 'Offline · balance not checked yet' : status === 'paused' ? 'Updates paused' : status === 'stale' ? snapshot ? 'Update delayed · last known balance' : 'Balance check delayed' : status === 'ready' ? '' : 'Checking your data balance…';
   const session = snapshot?.session;
   // Bundle validity comes from the entitlement, never the shorter session-grant deadline.
   // Anchor the countdown to the server snapshot plus monotonic age, avoiding device clock skew.

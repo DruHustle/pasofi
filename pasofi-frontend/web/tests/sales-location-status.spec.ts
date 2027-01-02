@@ -72,7 +72,7 @@ test('stale sales location review is rejected and a fresh decision uses the curr
  await page.getByLabel('Reason',{exact:true}).fill('Pause new sales for the reviewed commissioning window');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);await page.screenshot({path:testInfo.outputPath('sales-location-review-1280.png'),fullPage:true});
  state.site={...state.site,enabled:false,version:'2'};
- await page.getByRole('button',{name:'Pause new sales',exact:true}).click();await expect(page.getByText('This record changed while you were reviewing it.',{exact:false})).toBeVisible();
+ await page.getByRole('button',{name:'Pause new sales',exact:true}).click();await expect(page.getByText('This has changed meanwhile.',{exact:false})).toBeVisible();
  await expect(page.locator('.inventory-list').getByText('Paused',{exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'Send it again'})).toHaveCount(0);
  await page.getByRole('button',{name:`Review sales status for ${longLocationName}`}).click();await page.getByLabel('Reason',{exact:true}).fill('Enable after reviewing the latest sales location state');await page.getByRole('button',{name:'Open new sales',exact:true}).click();
  await expect(page.getByText(`Saved: new sales are open at ${longLocationName}.`,{exact:false})).toBeFocused();await expect(page.locator('.inventory-list').getByText('Selling',{exact:true})).toBeVisible();

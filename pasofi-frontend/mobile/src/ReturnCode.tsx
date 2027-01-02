@@ -25,7 +25,7 @@ export function returnCodeOf(bundles: Bundle[], now: number): { code: string; al
 }
 
 /** The code in one line, to copy or to scan. It is shown only where the bundle is, and kept nowhere on the phone. */
-export default function ReturnCode({ code, alone = true, shared = false, copy }: { code: string; alone?: boolean; shared?: boolean; copy: (text: string) => Promise<void> }) {
+export default function ReturnCode({ code, alone = true, copy }: { code: string; alone?: boolean; copy: (text: string) => Promise<void> }) {
   const [copied, setCopied] = useState<'' | 'copied' | 'failed'>(''), [open, setOpen] = useState(false), alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   async function copyCode() {
@@ -35,7 +35,7 @@ export default function ReturnCode({ code, alone = true, shared = false, copy }:
   }
   return <section className="return-code" aria-label="Your code" data-testid="return-code">
     <p>Your code <strong>{code}</strong></p>
-    <p>Keep it. {alone ? shared ? 'Use the same code on your other phones.' : 'It brings your bundle back on this or another phone.' : 'If this phone loses your bundle, PasoFi can find it with this code.'}</p>
+    <p>Keep it. {alone ? 'It opens your bundle on any phone.' : 'Lost your bundle? Call PasoFi with this code.'}</p>
     <div className="return-code-actions">
       <button type="button" className="text-button" onClick={() => void copyCode()}>Copy code</button>
       <button type="button" className="text-button" aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? 'Hide QR code' : 'Show QR code'}</button>

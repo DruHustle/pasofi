@@ -68,7 +68,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
         ? 'Your account is ready. Open the link in the email we sent you, then sign in. Look in your spam folder too.'
       : reason==='existing'
         ? 'What you bought here without signing in cannot move to that account. If you sign in now, you lose it.'
-        : fault ? `Sign-in could not finish. ${fault}` : 'Sign-in could not finish. Please try again.');},working=>{if(mounted)setSigningIn(working);})
+        : fault ? `Sign-in could not finish. ${fault}` : 'Sign-in could not finish. Try again.');},working=>{if(mounted)setSigningIn(working);})
       .then(stop=>{if(mounted)setNativeReturnReady(true);return stop;})
       .catch(()=>{if(mounted){setNativeReturnFailed(true);setNativeReturnReady(true);}return ()=>{};});
     return ()=>{mounted=false;void listener.then(stop=>stop()).catch(()=>{});};
@@ -86,7 +86,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
   useEffect(() => { if (screen === 'onesa') { setSignInMessage(''); setAccountExists(false); } }, [screen]);
   const signInAnyway = async () => {
     try { await leaveGuestPurchases(); setAccountExists(false); setSignInMessage(''); setFailedReturns(value => value + 1); openSignIn(); }
-    catch { setSignInMessage('Sign-in is unavailable right now. Please try again.'); }
+    catch { setSignInMessage('Sign-in is unavailable right now. Try again.'); }
   };
   const retryService = () => { setSignInMessage(''); setAccountExists(false); setMessage(''); service.refresh(); };
   const webShortcut = shortcut && webShortcuts[shortcut];
@@ -132,7 +132,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     return () => clearTimeout(timer);
   }, [onAccount, openingFailed]);
   // The heading the opened screen will show, so it does not change once loaded.
-  const pendingHeading = ({ access: 'Your usage', history: 'Your activity', recovery: 'Your account', purchase: 'Checkout', receipt: 'Buy with an agent', voucher: 'Redeem a voucher', wifi: 'Connect to Wi-Fi' } as Partial<Record<CustomerTab, string>>)[activeTab] ?? 'My PasoFi';
+  const pendingHeading = ({ access: 'Your usage', history: 'History', recovery: 'Your account', purchase: 'Checkout', receipt: 'Buy with an agent', voucher: 'Redeem a voucher', wifi: 'Connect to Wi-Fi' } as Partial<Record<CustomerTab, string>>)[activeTab] ?? 'My PasoFi';
   return <div className="mobile-customer">
     {loading && <section className="workspace customer-workspace" aria-labelledby="pending-customer-heading" aria-busy="true">
       <div className="purchase-head customer-page-heading"><div><h2 id="pending-customer-heading" tabIndex={-1}>{pendingHeading}</h2></div></div>

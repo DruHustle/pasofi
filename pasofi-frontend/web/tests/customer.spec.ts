@@ -3,7 +3,7 @@ for (const width of [320, 360, 1280]) {
   test(`mock purchase on ${width}px`, async ({page}, testInfo) => {
     await page.setViewportSize({width,height:850});
     await page.goto('/');
-    await expect(page.locator('.demo').getByText('DEMONSTRATION')).toBeVisible();
+    await expect(page.locator('.demo').getByText('Demonstration.')).toBeVisible();
     await page.getByRole('button',{name:'Try 5 GB for 7 days demo bundle'}).click();
     await expect(page.getByRole('heading',{name:'Try a bundle'})).toBeVisible();
     await page.getByRole('button',{name:'Create demo order'}).click();
@@ -106,7 +106,7 @@ test('signing out revokes this browser session and clears its purchase from view
   expect((await page.request.get('/api/session')).status()).toBe(200);
   // One tap signs out; there is no key to save first.
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await expect(page.getByText('Signed out of this device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('You are signed out.', { exact: true })).toBeVisible();
   await expect(page.getByText('Queued · not connected')).toHaveCount(0);
   expect((await page.request.get('/api/session')).status()).toBe(401);
   // The old cookie is revoked on the server too, not only dropped by this browser.

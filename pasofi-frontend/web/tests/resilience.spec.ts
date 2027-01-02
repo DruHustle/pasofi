@@ -167,7 +167,7 @@ test('failed signout preserves the account view; successful signout clears only 
   expect(await page.evaluate(() => sessionStorage.getItem('pamofi.orderRetry:test'))).toBe('private');
   await expect(page.getByRole('heading', { name: 'Your demo access' })).toBeVisible();
   fail = false; await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await expect(page.getByText('Signed out of this device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('You are signed out.', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Your demo access' })).toHaveCount(0);
   expect(await page.evaluate(() => sessionStorage.getItem('pamofi.orderRetry:test'))).toBeNull();
   expect(await page.evaluate(() => sessionStorage.getItem('unrelated.preference'))).toBe('keep');
@@ -262,10 +262,9 @@ test('service banner reflects disabled, demo and unavailable capabilities withou
     return true;
   });
   await page.goto('/#bundles');
-  await expect(page.locator('.demo')).toContainText('SERVICE IN PREPARATION');
-  await expect(page.locator('.demo')).toContainText('Purchases and connections are not yet available');
+  await expect(page.locator('.demo')).toHaveText('Purchases and Wi-Fi are not available yet.');
   state = 'demo'; await page.reload();
-  await expect(page.locator('.demo')).toContainText('DEMONSTRATION');
+  await expect(page.locator('.demo')).toHaveText('Demonstration. Purchases and Wi-Fi are not available yet.');
   state = 'unavailable'; await page.reload();
-  await expect(page.locator('.demo')).toContainText('SERVICE STATUS UNAVAILABLE');
+  await expect(page.locator('.demo')).toContainText('PasoFi could not be reached.');
 });

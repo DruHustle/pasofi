@@ -7,7 +7,7 @@ function useStaffPage(opened?: () => void) {
   const [failed, setFailed] = useState(false);
   return {
     open: () => { setFailed(false); void openStaffWorkspace().then(opened, () => setFailed(true)); },
-    problem: failed && <p role="alert">Staff sign-in could not be opened. Please try again.</p>,
+    problem: failed && <p role="alert">Staff sign-in could not be opened. Try again.</p>,
   };
 }
 

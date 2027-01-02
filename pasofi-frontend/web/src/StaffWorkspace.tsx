@@ -26,7 +26,7 @@ async function staffSignInOrigin(signal?: AbortSignal) {
   const target = origin && new URL(origin);
   return target && target.protocol === 'https:' && target.origin === origin ? origin : null;
 }
-const staffSignInDown = 'Staff sign-in is unavailable right now. Please try again in a moment.';
+const staffSignInDown = 'Staff sign-in is unavailable right now. Try again in a moment.';
 export default function StaffWorkspace({ close, capabilities, onCustomerSignedOut }: { close: () => void; capabilities: Capabilities | null; onCustomerSignedOut?: () => void }) {
   const [step, setStep] = useState<Step>('loading'), [staff, setStaff] = useState<Staff | null>(null);
   const [email, setEmail] = useState(''), [password, setPassword] = useState(''), [displayName, setDisplayName] = useState('');
@@ -64,7 +64,7 @@ export default function StaffWorkspace({ close, capabilities, onCustomerSignedOu
       if (staff && error instanceof ApiError && error.status === 401) { setReauthenticate('session'); return; }
       setStaff(null);
       if (error instanceof ApiError && error.status === 401) setStep(capabilities?.demo && new URLSearchParams(location.hash.split('?')[1] ?? '').get('apply') === '1' ? 'register' : 'login');
-      else { setStep('unavailable'); setMessage(error instanceof ApiError && error.status < 500 ? messageFor(error) : 'PasoFi can’t be reached right now. Please try again in a moment.'); }
+      else { setStep('unavailable'); setMessage(error instanceof ApiError && error.status < 500 ? messageFor(error) : 'PasoFi can’t be reached right now. Try again in a moment.'); }
     } finally { if (isCurrent(requestGeneration)) setBusy(false); }
   }
   useEffect(() => {

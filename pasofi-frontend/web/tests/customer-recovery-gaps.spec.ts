@@ -7,7 +7,7 @@ const routerLogin = 'https://login.pasofi.mobile.onesa.eu/login';
 const kuwadzana = { nasId: '11111111-1111-4111-8111-111111111111', siteId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', siteName: 'Kuwadzana', name: 'Shop', loginUrl: routerLogin };
 const goromonzi = { nasId: '22222222-2222-4222-8222-222222222222', siteId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', siteName: 'Goromonzi', name: 'Farm', loginUrl: routerLogin };
 const grantId = '33333333-3333-4333-8333-333333333333', orderId = 'ffffffff-ffff-4fff-8fff-ffffffffffff', pairingId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
-const notStarted = 'The payment did not go through. Nothing was charged. Choose “Continue saved checkout” to try again, or cancel this checkout.';
+const notStarted = 'The payment did not go through. Nothing was charged. Try again, or cancel this checkout.';
 const future = () => new Date(Date.now() + 86_400_000).toISOString();
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const reconnectTo = (nasId: string) => `/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu&nas=${nasId}`;
@@ -157,7 +157,7 @@ test('a status reply that arrives after cancelling does not replace the cancelle
   const late = page.waitForResponse(response => response.url().endsWith('/status'));
   release(); await late; await page.waitForTimeout(500);
   await expect(cancelled).toBeVisible();
-  await expect(page.getByText('does not match the saved agent checkout', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('does not match your agent’s offer', { exact: false })).toHaveCount(0);
 });
 
 // The first card attempt fails before Stripe has a payment; the next one opens.
@@ -266,7 +266,7 @@ test('a wrong sign-in code and a refused permission each say what to do', async 
   await expect(page.getByText('This sign-in code did not work. Create a new one on your other device.', { exact: true })).toBeVisible();
   await page.goto('/#voucher'); await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(page.getByText('Your account is not allowed to do this. If it should be, ask PasoFi or your administrator.', { exact: true })).toBeVisible();
+  await expect(page.getByText('This account is not allowed to do this. Ask PasoFi.', { exact: true })).toBeVisible();
 });
 
 test('a cash code stays open on a phone whose clock is wrong, until its five minutes or the server end it', async ({ page }) => {

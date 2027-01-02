@@ -118,7 +118,7 @@ test('the voucher screen drops its account prompt when hotspot sign-in is unavai
   await answered;
   await expect(await voucherField(page)).toBeVisible();
   await expectNoSignInBox(page);
-  await expect(page.getByText('Have an account? Sign in before you redeem.', { exact: true })).toBeHidden();
+  await expect(page.getByText('Have an account? Sign in first.', { exact: true })).toBeHidden();
 });
 
 test('the sign-in box still shows on the hotspot once it is available', async ({ page }) => {
@@ -126,7 +126,7 @@ test('the sign-in box still shows on the hotspot once it is available', async ({
   await page.goto(origin + '/connect');
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   await page.goto(origin + '/connect#voucher');
-  await expect(page.getByText('Have an account? Sign in before you redeem.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Have an account? Sign in first.', { exact: true })).toBeVisible();
   await expect(page.locator('.customer-voucher-account').getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
 });
 
@@ -174,7 +174,7 @@ test('card checkout on the hotspot explains it needs internet and creates no ord
   await page.goto(origin + '/connect#checkout?bundle=flex');
 
   await page.getByRole('button', { name: /^Continue to pay/ }).click();
-  await expect(page.getByText('Card payment needs internet access. Pay during your free welcome time, switch to mobile data, or buy a voucher from a PasoFi agent. No order was created and nothing was charged.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Card payment needs internet. Pay during your free minutes, with mobile data, or in cash with an agent. Nothing was charged.', { exact: true })).toBeVisible();
   expect(calls.orders).toBe(0);
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('pamofi.operation:')))).toEqual([]);
 });

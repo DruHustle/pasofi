@@ -120,7 +120,7 @@ for (const account of ['sign-up', 'sign-in', 'unavailable'] as const) test(`a gu
   const name = account === 'sign-up' ? 'Sign up' : 'Sign in', save = reminder.getByRole('button', { name, exact: true });
   await expect(reminder.getByRole('button')).toHaveText([name]);
   await save.click();
-  await expect(reminder.getByRole('alert')).toHaveText(`${account === 'sign-up' ? 'Sign-up' : 'Sign-in'} is temporarily unavailable. Please try again.`);
+  await expect(reminder.getByRole('alert')).toHaveText(`${account === 'sign-up' ? 'Sign-up' : 'Sign-in'} is temporarily unavailable. Try again.`);
   await save.click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
   const kept = { returnTo: '/#usage', claimGuest: true, ...(account === 'sign-up' ? { signup: true } : {}) };
@@ -167,8 +167,7 @@ for (const known of [false, true]) test(`checkout promises only what a purchase 
   if (known) await page.addInitScript(() => localStorage.setItem('pasofi.accountKnown', '1'));
   await page.goto('/#checkout?bundle=flex');
   await payReady(page);
-  await expect(page.locator('.customer-payment-card .summary-tile span')).toHaveText(`5 GB · 7 days · Works on this device. ${known ? 'Sign in first' : 'Sign up'} to use it on all your devices.`);
-  await expect(page.getByText('Download your invoice after paying.', { exact: true })).toBeVisible();
+  await expect(page.locator('.customer-payment-card .summary-tile span')).toHaveText('5 GB · 7 days');
   await expect(page.getByText(/History/).and(page.locator('.customer-payment-card *'))).toHaveCount(0);
 });
 
@@ -185,12 +184,10 @@ for (const [width, height] of [[360, 640], [375, 667], [390, 844], [1280, 900]])
   // On a phone the chosen entry already says it all; the wide page keeps its summary.
   await expect(page.locator('.customer-order-summary')).toBeVisible({ visible: width > 760 });
   await expect(page.locator('.customer-order-summary')).toContainText('$5.00');
-  await expect(page.getByText('Your bundle time starts when you first connect.', { exact: true })).toHaveCount(1);
-  expect(await code.evaluate(button => button.nextElementSibling?.textContent)).toBe('Your bundle time starts when you first connect.');
-  // The steps are written once.
-  await page.getByText('How paying with cash works', { exact: true }).click();
-  await expect(page.locator('.customer-how .customer-steps li')).toHaveCount(3);
-  await expect(page.locator('.customer-how > p')).toHaveCount(0);
+  await expect(page.getByText('Your bundle’s time starts when you first connect.', { exact: true })).toHaveCount(1);
+  expect(await code.evaluate(button => button.nextElementSibling?.textContent)).toBe('Your bundle’s time starts when you first connect.');
+  // The button says the one step there is.
+  await expect(page.getByText('How paying with cash works', { exact: true })).toHaveCount(0);
 });
 
 for (const path of ['/api/capabilities', '/api/bundles', '/api/sites', '/api/payments/methods']) test(`one dropped ${path} request does not show the buyer an error`, async ({ page }) => {

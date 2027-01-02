@@ -145,12 +145,6 @@
 .customer-workspace .customer-checkout-layout{display:grid;grid-template-columns:1.4fr 1fr;gap:22px;align-items:start}
 .customer-workspace .customer-agent-checkout>h3{margin-top:9px;font-size:23px}
 .customer-workspace .customer-agent-checkout>p{font-size:12px}
-.customer-workspace .customer-steps{padding:0;margin:24px 0;list-style:none;display:grid;gap:20px}
-.customer-workspace .customer-steps li{display:flex;align-items:flex-start;gap:13px}
-.customer-workspace .customer-steps li>span{border:1px solid #d6e5db;border-radius:50%;background:#eef7f1;color:#2f7353;width:29px;height:29px;display:grid;place-items:center;flex-shrink:0;font-size:11px;font-weight:700}
-.customer-workspace .customer-steps li>div{display:grid;gap:3px}
-.customer-workspace .customer-steps strong{font-size:13px}
-.customer-workspace .customer-steps small{color:#657c6c;font-size:11px;line-height:1.6}
 .customer-workspace .customer-order-summary{background:#eaf5ee;border-color:#dcebe1;padding:28px}
 .customer-workspace .customer-order-summary .customer-record-icon{background:#fff;margin-bottom:20px}
 .customer-workspace .customer-order-summary h3{margin:8px 0 16px;font-size:17px}
@@ -282,7 +276,6 @@
 .customer-workspace .customer-agent-checkout > p,
 .customer-workspace .customer-order-summary p,
 .customer-workspace .customer-order-summary > small,
-.customer-workspace .customer-steps small,
 .customer-workspace .cash-path p,
 .customer-workspace .customer-payment-status .quote-expiry p,
 .customer-workspace .customer-profile-card p,

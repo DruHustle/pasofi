@@ -478,7 +478,7 @@ async function startAsGuest(page: Page) {
   expect(created.ok(), await created.text()).toBe(true);
   const guest = (await session(page)).customerId!;
   await page.reload();
-  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('button', { name: 'Sign up or sign in', exact: true })).toBeEnabled();
   return guest;
 }
 const unusedBundle = () => ({ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800,
@@ -632,7 +632,7 @@ for (const existing of [false, true]) test(`a visitor who becomes a guest in ano
   expect([await signIns(), await accounts()]).toEqual(before);
   expect(await session(page)).toEqual({ status: 200, customerId: guest });
   await page.getByRole('link', { name: 'Return to PasoFi', exact: true }).click();
-  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toBeVisible();
 
   // The second sign-in knows about the guest.
   await openLogin(page);

@@ -246,7 +246,7 @@ export default function MobileApp() {
       {tab === 'locations' && <MobileLocations />}
 
       {tab === 'history' && <section aria-labelledby="mobile-history">
-        <div className="mobile-page-heading"><h1 tabIndex={-1} id="mobile-history">Your activity</h1></div>
+        <div className="mobile-page-heading"><h1 tabIndex={-1} id="mobile-history">History</h1></div>
         <div className="mobile-empty-state"><span className="mobile-empty-icon"><Icon name="history" /></span><h2>No bundle activity yet.</h2><button className="mobile-primary" onClick={() => choose('bundles')}>Explore bundles <Icon name="arrow" /></button></div>
       </section>}
 

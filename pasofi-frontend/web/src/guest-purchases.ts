@@ -7,6 +7,21 @@ type Attempt = { state: string; createdAt?: string };
 // On a dead line, ask the customer rather than keep them waiting.
 const patienceMs = 8_000;
 
+/** What this guest has paid for and can still use: a bundle that works, or a voucher that is not redeemed yet. */
+async function held(signal: AbortSignal): Promise<{ holds: boolean; asOf: string }> {
+  const [balance, paid] = await Promise.all([
+    apiRead<UsageSnapshot>('/api/usage', signal), apiRead<{ invoices: { pairingId?: string }[] }>('/api/customer/invoices?limit=100', signal),
+  ]);
+  // The server decides what still works, so a wrong clock on the phone changes nothing.
+  return { asOf: balance.asOf, holds: balance.totals.remainingBytes !== '0' || !!balance.timeOnly?.active.length || !!balance.timeOnly?.queued.length || paid.invoices.some(invoice => invoice.pairingId) };
+}
+
+/** Whether to tell this guest that an account keeps what they bought. Any doubt counts as no: nobody reads about a purchase they never made. */
+export async function guestBought(): Promise<boolean> {
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), patienceMs);
+  try { return (await held(controller.signal)).holds; } catch { return false; } finally { clearTimeout(timer); }
+}
+
 /**
  * Whether signing in to an account that already exists would cost this guest
  * something: a bundle that still works, a paid voucher that is not redeemed yet,
@@ -18,14 +33,9 @@ export async function guestHoldsPurchases(): Promise<boolean> {
   const timer = setTimeout(() => controller.abort(), patienceMs);
   try {
     if (cashCodeOpen() || purchaseUnderWay()) return true;
-    const [balance, placed, paid] = await Promise.all([
-      apiRead<UsageSnapshot>('/api/usage', signal), apiRead<{ orders: Placed[] }>('/api/orders', signal),
-      apiRead<{ invoices: { pairingId?: string }[] }>('/api/customer/invoices?limit=100', signal),
-    ]);
-    // The server decides what still works, so a wrong clock on the phone changes nothing.
-    if (balance.totals.remainingBytes !== '0' || balance.timeOnly?.active.length || balance.timeOnly?.queued.length) return true;
-    if (paid.invoices.some(invoice => invoice.pairingId)) return true;
-    const hourAgo = Date.parse(balance.asOf) - 3_600_000;
+    const [{ holds, asOf }, placed] = await Promise.all([held(signal), apiRead<{ orders: Placed[] }>('/api/orders', signal)]);
+    if (holds) return true;
+    const hourAgo = Date.parse(asOf) - 3_600_000;
     const waiting = await Promise.all(placed.orders.filter(order => order.status === 'awaiting_payment').map(async order => {
       // Staff may still be checking a payment sent by phone days ago.
       if (['awaiting_code', 'to_check', 'not_found'].includes(order.ecocash_manual_state ?? '')) return true;

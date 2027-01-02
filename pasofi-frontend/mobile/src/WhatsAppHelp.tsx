@@ -24,6 +24,6 @@ export default function WhatsAppHelp() {
 
   return <div className="mobile-whatsapp-help">
     <WhatsAppLink label="Chat on WhatsApp" className="mobile-secondary" onClick={openChat}/>
-    {failed && <p role="status">WhatsApp could not be opened. Please try again.</p>}
+    {failed && <p role="status">WhatsApp could not be opened. Try again.</p>}
   </div>;
 }

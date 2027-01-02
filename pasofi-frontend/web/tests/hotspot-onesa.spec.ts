@@ -14,7 +14,7 @@ const canonical = 'https://pasofi.example.invalid';
 const state = 'h'.repeat(43);
 const authorize = 'https://auth.onesa.eu/authorize?state=' + state;
 const signInCheck = 'https://auth.onesa.eu/test';
-const guestNeedsInternet = 'Sign-in needs internet, and this phone isn’t online yet. Connect first, then sign in here to keep what you bought.';
+const guestNeedsInternet = 'Sign-in needs internet. Connect first, then sign in here.';
 const customerId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const capabilities = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true,
   receiptPairing: false, staffSales: false, deliverySms: false, networkAccess: false, mobileCookies: false };
@@ -564,7 +564,7 @@ test('a guest who redeems on the Wi-Fi portal can keep the bundle by signing up,
   online = false;
   await page.goto(captive + '/#account');
   const account = page.getByRole('main');
-  await expect(account.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
+  await expect(account.getByText('Sign up to keep what you bought here.', { exact: true })).toBeVisible();
   await expect(page.locator('.customer-recovery-reminder')).toHaveCount(0);
   for (const name of ['Sign up or sign in', 'Forgot password?']) {
     await account.getByRole('button', { name, exact: true }).click();
@@ -648,7 +648,7 @@ async function signedOutPortal(page: Page, headers: Record<string, string> = {},
   return calls;
 }
 // For somebody who bought nothing here. A guest reads the other message: the purchase is in this window.
-const needsInternet = 'Sign-in needs internet, and this phone isn’t online yet. Turn off Wi-Fi, open hotspot.pasofi.example.invalid in your browser with mobile data and sign in, then join PasoFi again. Vouchers work here without signing in.';
+const needsInternet = 'Sign-in needs internet. Turn off Wi-Fi, open hotspot.pasofi.example.invalid with mobile data and sign in. Then join PasoFi again.';
 
 test('the account button stays on PasoFi with a way forward while the router blocks the sign-in page', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -721,7 +721,7 @@ test('Account on the Wi-Fi portal shows a signed-out visitor only how customers 
   await expect(account.getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?', 'Staff sign-in']);
   await expect(account.getByRole('link')).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'More from your account' })).toHaveCount(0);
-  await expect(account.getByText('If you bought something here, sign up to keep it.', { exact: true })).toHaveCount(0);
+  await expect(account.getByText('Sign up to keep what you bought here.', { exact: true })).toHaveCount(0);
   expect(await fits(page)).toBe(true);
   // The rest is one tap away in the menu and at the foot of every page.
   await page.locator('.pf-footer').getByRole('link', { name: 'Privacy', exact: true }).click();

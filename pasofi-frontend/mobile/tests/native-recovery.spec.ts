@@ -38,7 +38,7 @@ test('a guest session is extended once a day and confirmed before anything else 
   expect(requests[at + 1]).toMatchObject({ method: 'GET', path: '/api/session' });
   expect(requests.slice(0, at).some(request => /^\/api\/(usage|access|orders)/.test(request.path))).toBe(false);
   await page.reload(); await openAccount(page);
-  await expect(page.getByText('If you bought something in this app, sign up to keep it.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toBeVisible();
   expect(sent(requests, 'POST', '/api/session')).toHaveLength(1);
 });
 test('a signed-in customer is never sent the guest renewal', async ({ page, appURL }) => {
@@ -50,7 +50,7 @@ test('a signed-in customer is never sent the guest renewal', async ({ page, appU
 test('a failed guest renewal leaves the account open', async ({ page, appURL }) => {
   const requests = await nativeApp(page, ({ path, method }) => path !== '/api/session' ? null : method === 'POST' ? reply({ error: 'unavailable' }, 503) : reply({ customerId, guest: true }));
   await page.goto(appURL); await openAccount(page);
-  await expect(page.getByText('If you bought something in this app, sign up to keep it.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toBeVisible();
   expect(sent(requests, 'POST', '/api/session')).toHaveLength(1);
 });
 test('a renewal that returns another customer never shows the earlier account', async ({ page, appURL }) => {
@@ -62,11 +62,11 @@ test('a renewal that returns another customer never shows the earlier account', 
   });
   await page.goto(appURL); await openAccount(page);
   await expect(page.getByText('You are not signed in.', { exact: true })).toBeVisible();
-  await expect(page.getByText('If you bought something in this app, sign up to keep it.', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toHaveCount(0);
 });
 
 const signInReturn = 'com.onesa.pasofi.identity://login/callback?code=used&state=fixture-state';
-const signInFailed = (page: Page) => page.getByText('Sign-in could not finish. Please try again.', { exact: false });
+const signInFailed = (page: Page) => page.getByText('Sign-in could not finish. Try again.', { exact: false });
 const signInAvailability = (path: string) => path === '/api/onesa/availability' ? reply({ native: { issuer: 'https://id.pasofi.test/', audience: apiOrigin, ios: 'pasofi_apple_test_client', android: 'pasofi_android_test_client' } }) : null;
 test('the address that opened the app is handled once', async ({ page, appURL }) => {
   const requests = await nativeApp(page, ({ path }) => signInAvailability(path), { launchUrl: signInReturn });
@@ -138,7 +138,7 @@ test('a new checkout waits until earlier payments could be checked', async ({ pa
     return null;
   });
   await openCheckout(page, appURL); await pay(page).click();
-  await expect(page.getByText('PasoFi could not check for an earlier payment, so this checkout was not started. Nothing was charged. Try again.', { exact: true })).toBeVisible();
+  await expect(page.getByText('PasoFi did not answer. Nothing was charged. Try again.', { exact: true })).toBeVisible();
   expect(sent(requests, 'POST', '/api/orders')).toHaveLength(0);
   expect(await saved(page, ':purchase-details')).toBe(0);
   unavailable = false; await pay(page).click();
@@ -232,7 +232,7 @@ test('signing out forgets a waiting cash code, and another customer never receiv
   expect(asked()).toBe(before);
   await page.evaluate(() => localStorage.setItem('pasofi.cashReference.v1', '{}'));
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await expect(page.getByText('You have signed out of PasoFi on this device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('You are signed out.', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('pasofi.cashReference.v1'))).toBeNull();
 });
 test('a cash code stays on screen when this phone’s clock is ten minutes fast', async ({ page, appURL }) => {
@@ -308,7 +308,7 @@ test('a dropped connection says the cash code still works, and only until it doe
   check = () => reply({ status: 'pending', quote: null }); await page.clock.runFor(10_000);
   await expect(lost).toHaveCount(0); await expect(shown).toBeVisible();
   // Any other answer keeps its own words, and also goes once a check works again.
-  const slow = page.getByText('Too many attempts. Wait a minute before trying again.', { exact: true });
+  const slow = page.getByText('Too many tries. Wait a minute, then try again.', { exact: true });
   check = () => reply({ error: 'rate_limited' }, 429); await page.clock.runFor(5_000);
   await expect(slow).toBeVisible(); await expect(lost).toHaveCount(0);
   check = () => reply({ status: 'pending', quote: null }); await page.clock.runFor(10_000); await expect(slow).toHaveCount(0);
@@ -803,7 +803,7 @@ test('a late payment status cannot replace a successful cancel', async ({ page, 
   await expect(cancelled).toBeVisible();
   release(); await page.waitForTimeout(500);
   await expect(cancelled).toBeVisible();
-  await expect(page.getByText('The order does not match the saved agent checkout.', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('This order does not match your agent’s offer.', { exact: false })).toHaveCount(0);
 });
 
 test('a card payment that never reached the provider can be tried again for the same order', async ({ page, appURL }) => {
@@ -992,7 +992,7 @@ test('without an account the app offers one account button and a new password, a
   const signIn = page.getByRole('region', { name: 'Sign up or sign in', exact: true });
   // The profile, like everything else on Account, is for a signed-in customer.
   await expect(page.locator('.customer-profile-card')).toHaveCount(0);
-  await expect(signIn.getByText('If you bought something in this app, sign up to keep it.', { exact: true })).toBeVisible();
+  await expect(signIn.getByText('Sign up to keep what you bought here.', { exact: true })).toBeVisible();
   await expect(signIn.getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?']);
   await expect(signIn.getByRole('link')).toHaveCount(0);
   for (const name of ['Sign up or sign in', 'Forgot password?']) await expect(signIn.getByRole('button', { name, exact: true })).toBeEnabled();
@@ -1057,7 +1057,7 @@ for (const [who, session] of [['a confirmed customer', { guest: false, email: 'c
   await expect(await voucherField(page)).toBeVisible();
   await expect(page.locator('#customer-voucher-help')).toHaveText('Your bundle’s time starts when you first connect.');
   const offer = page.locator('.customer-voucher-account'); await expect(offer).toHaveCount(session.guest ? 1 : 0);
-  if (session.guest) { await expect(offer).toContainText('Have an account? Sign in before you redeem.'); await expect(offer.getByRole('button')).toHaveText(['Sign up or sign in']); }
+  if (session.guest) { await expect(offer).toContainText('Have an account? Sign in first.'); await expect(offer.getByRole('button')).toHaveText(['Sign up or sign in']); }
 });
 
 test('a signed-in customer creates a recovery key in Account, sees it once and can replace it', async ({ page, appURL }, testInfo) => {
@@ -1167,7 +1167,7 @@ test('a sign-out that could not finish stays on Account and can be repeated', as
   offline = false; await signOut.click();
   await expect.poll(signOuts).toBe(2);
   // Signed out for good: the app says so where the customer is, and offers the way back in.
-  const signedOutText = page.getByText('You have signed out of PasoFi on this device.', { exact: true });
+  const signedOutText = page.getByText('You are signed out.', { exact: true });
   await expect(signedOutText).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible(); await expect(navigation(page)).toHaveCount(0);
   await expect(page.locator('.feedback-problem')).toHaveCount(0); await expect(signOut).toHaveCount(0);
@@ -1194,7 +1194,7 @@ test('Sign out finishes even while a session check is under way', async ({ page,
   await page.getByRole('button', { name: 'PasoFi home', exact: true }).click(); await openAccount(page);
   await expect(signOut).toBeEnabled(); await expect.poll(() => reading).toBeGreaterThan(0);
   await signOut.click();
-  await expect(page.getByText('You have signed out of PasoFi on this device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('You are signed out.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sign up or sign in', exact: true })).toBeEnabled(); await expect(signOut).toHaveCount(0);
 });
 
@@ -1259,7 +1259,7 @@ for (const [who, guest] of [['a member is never', false], ['a guest is still', t
   await expect(reminder).toHaveCount(guest ? 1 : 0);
   // It belongs to the bundle just added, so History does not repeat it.
   await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'History', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
   await expect(reminder).toHaveCount(0);
 });
 for (const known of [false, true]) test(`after redeeming without an account, the way to connect comes first and the sentence directly under it (${known ? 'a phone that knows an account' : 'a new customer'})`, async ({ page, appURL }, testInfo) => {
@@ -1390,8 +1390,8 @@ for (const [who, owner] of [['nobody signed in', false], ['a purchase made here 
   await nativeApp(page, ({ path }) => path === '/api/capabilities' ? reply({ error: 'unavailable' }, 503) : null);
   if (owner) await page.addInitScript(() => localStorage.setItem('pamofi.guestSessionRenewedAt', String(Date.now())));
   await page.goto(appURL); await openAccount(page);
-  const hint = owner ? 'Turn on mobile data, sign up here, then turn it off and sign in in the PasoFi Wi-Fi window.' : 'If this phone is on PasoFi Wi-Fi, open Wi-Fi in your phone’s settings and choose PasoFi. The sign-in window opens there.';
-  await expect(page.getByText(`PasoFi could not be reached. ${hint} You can still browse bundles and help.`, { exact: true })).toBeVisible();
+  const hint = owner ? 'Turn on mobile data and sign up here. Then sign in in the PasoFi Wi-Fi window.' : 'On PasoFi Wi-Fi? Open Wi-Fi in your phone’s settings and choose PasoFi.';
+  await expect(page.getByText(`PasoFi could not be reached. ${hint}`, { exact: true })).toBeVisible();
   // The website needs the same connection, so it is not offered as a way round.
   await expect(page.getByRole('link', { name: /on the web/ })).toHaveCount(0); await expect(page.getByRole('main').getByRole('button', { name: 'Try again', exact: true })).toHaveCount(1);
   await page.getByRole('button', { name: 'PasoFi home', exact: true }).click(); await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
@@ -1412,8 +1412,8 @@ test('a new session without an account is remembered for when the service cannot
 });
 
 // A guest pays or adds a voucher somewhere else, and the service ends the session in this app. A guest has no login to use again.
-const elsewhere = 'This app no longer shows your bundle. Open the window or phone where you last paid, or sign in.';
-const signedOut = 'You are signed out. Sign in to see your bundles.', expired = 'Your session or verification has expired. Sign in again to continue.';
+const elsewhere = 'This app no longer shows your bundle. Use the phone or browser where you last paid, or sign in.';
+const signedOut = 'You are signed out. Sign in to see your bundles.', expired = 'Your sign-in has ended. Sign in again.';
 async function endingSession(page: Page, { member = false } = {}) {
   const next = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   // `ends` is the request during which the session turns out to be over.
@@ -1508,8 +1508,8 @@ test('a step without its own sentence says that the signal is gone', async ({ pa
   // An answer that did come back may have done its work, so it keeps the careful words.
   expect(texts[1]).toContain('A request may still have completed'); expect(texts[2]).toContain('A request may still have completed');
   expect(texts[3]).toBe('This sign-in code did not work. Create a new one on your other device.');
-  expect(texts[4]).toBe('Your session or verification has expired. Sign in again to continue.');
-  expect(texts[5]).toBe('Your account is not allowed to do this. If it should be, ask PasoFi or your administrator.');
+  expect(texts[4]).toBe('Your sign-in has ended. Sign in again.');
+  expect(texts[5]).toBe('This account is not allowed to do this. Ask PasoFi.');
   expect(texts[6]).toContain('Show the card or receipt to a PasoFi agent.');
 });
 
@@ -1549,7 +1549,7 @@ test('a voucher code typed before signing up is still there afterwards, and gone
   await expect(field).toHaveValue('ABCDEFGH23456789'); await expect(page.locator('.customer-voucher-account')).toHaveCount(0);
   expect(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))).not.toContain('ABCDEFGH23456789');
   await anyNavigation(page).getByRole('button', { name: 'Account', exact: true }).click(); await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await expect(page.getByText('You have signed out of PasoFi on this device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('You are signed out.', { exact: true })).toBeVisible();
   await openVoucher(); await expect(await voucherField(page)).toHaveValue('');
 });
 
@@ -1557,22 +1557,20 @@ test('the cash screen shows the code button first and says when the time starts 
   await page.setViewportSize({ width: 360, height: 740 });
   await nativeApp(page, ({ path }) => path === '/api/capabilities' ? reply({ ...capabilities, paperCashReceipts: true }) : null);
   await openCash(page, appURL);
-  const get = getCode(page), starts = page.getByText('Your bundle time starts when you first connect.', { exact: true });
+  const get = getCode(page), starts = page.getByText('Your bundle’s time starts when you first connect.', { exact: true });
   await expect(get).toBeEnabled(); await expect(page.locator('.customer-order-summary')).toBeHidden(); await expect(starts.filter({ visible: true })).toHaveCount(1);
   await page.screenshot({ path: testInfo.outputPath('cash.png') });
   const button = (await get.boundingBox())!, sentence = (await starts.boundingBox())!;
   expect(sentence.y).toBeGreaterThanOrEqual(button.y + button.height); expect(sentence.y + sentence.height).toBeLessThan((await page.locator('.mobile-nav').boundingBox())!.y);
-  await page.getByText('How paying with cash works', { exact: true }).click();
-  await expect(page.locator('.customer-steps li')).toHaveText(['1Get a code', '2The agent scans it, and you pay', '3Your bundle appears here']);
+  await expect(page.getByText('How paying with cash works', { exact: true })).toHaveCount(0);
   await expect(page.getByText(/For a private receipt/)).toHaveCount(0);
 });
 
-for (const guest of [true, false]) test(`before paying, ${guest ? 'someone without an account' : 'a signed-in customer'} reads where the bundle will work`, async ({ page, appURL }) => {
+for (const guest of [true, false]) test(`before paying, ${guest ? 'someone without an account is promised nothing that needs one' : 'a signed-in customer reads where the bundle will work'}`, async ({ page, appURL }) => {
   await nativeApp(page, ({ path }) => path === '/api/session' ? reply(guest ? { customerId, guest } : { customerId, guest, email: 'customer@example.test' }) : path === '/api/capabilities' ? reply({ ...capabilities, invoices: true, invoiceEmail: false, invoiceSms: false }) : null);
   await openCheckout(page, appURL);
-  await expect(page.locator('.summary-tile span')).toHaveText(`5 GB · 7 days · ${guest ? 'Works on this phone. Sign up to use it on all your devices.' : 'Works on all your devices, one at a time'}`);
-  await expect(page.getByText('Download your invoice after paying.', { exact: true })).toHaveCount(guest ? 1 : 0);
-  await expect(page.locator('.customer-payment-card').getByText(/History/)).toHaveCount(guest ? 0 : 1);
+  await expect(page.locator('.summary-tile span')).toHaveText(`5 GB · 7 days${guest ? '' : ' · Works on all your devices, one at a time'}`);
+  await expect(page.locator('.customer-payment-card').getByText(/History/)).toHaveCount(0);
 });
 
 test('a bundle added on another device appears in the list by itself', async ({ page, appURL }) => {
@@ -2129,9 +2127,9 @@ const offer = (page: Page) => page.locator('.customer-voucher-back');
 for (const platform of ['android', 'ios'] as const) test(`${platform}: an app without its guest says how the bundle comes back, and the code brings it back`, async ({ page, appURL }) => {
   const { state, respond } = returning(), requests = await nativeApp(page, respond, { platform, nearby: false });
   await page.goto(appURL); await page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).first().click();
-  await expect(offer(page).getByText('Had a bundle on this phone? Your voucher code brings it back.')).toBeVisible();
+  await expect(offer(page).getByText('Had a bundle on this phone?')).toBeVisible();
   await offer(page).getByRole('button', { name: 'Enter voucher code' }).click();
-  await expect(page.getByText('Keep your code private. It brings a lost bundle back.')).toBeVisible();
+  await expect(page.getByText('Keep your code private. It opens your bundle on any phone.')).toBeVisible();
   // Something private the empty guest left in this app.
   await page.evaluate(id => sessionStorage.setItem(`pamofi.operation:customer:${id}:receipt-pairing`, '{}'), customerId);
   requests.length = 0; await enterCode(page); await backAgain(page);
@@ -2199,8 +2197,7 @@ test('a code whose bundle runs on another phone says so, with one button in sigh
   }, { nearby: false });
   await openVoucherScreen(page, appURL); await enterCode(page);
   await expect(shown(page)).toHaveText('Your bundle is in use on another phone'); await notConnectedHere(page); await expect(page.getByText('Your bundle is back.')).toHaveCount(0);
-  await expect(page.getByText('It may also be this phone’s old connection. That one ends by itself in about two minutes.')).toBeVisible();
-  await expect(page.getByText('Is this phone online already? Then there is nothing to do.')).toBeVisible();
+  await expect(page.getByText('If this phone is online, there is nothing to do.', { exact: true })).toBeVisible();
   for (const [width, height] of [[390, 760], [320, 760], [320, 568]]) {
     await page.setViewportSize({ width, height }); await page.evaluate(() => scrollTo(0, 0)); await page.screenshot({ path: info.outputPath(`code-elsewhere-${width}x${height}.png`) });
     expect(await noOverflow(page)).toBe(true); if (height === 760) expect(await inSight(move(page)), `${width} x ${height}`).toBe(true);
@@ -2232,7 +2229,7 @@ for (const guest of [true, false]) test(`when nobody can tell whose connection i
   await nativeApp(page, ({ path }) => path === '/api/session' ? reply({ customerId, guest }) : path === '/api/usage' ? reply(online(attemptId, 60, customerId)) : wifiReady(path), { nearby: true });
   await page.goto(appURL); await openAccount(page); await openWifi(page);
   await expect(shown(page)).toHaveText('Your bundle is in use'); await notConnectedHere(page); await expect(page.getByText('another phone', { exact: false })).toHaveCount(0);
-  await expect(page.getByText('If this phone is online, there is nothing to do. If not, move your Wi-Fi here.')).toBeVisible(); expect(await inSight(move(page))).toBe(true);
+  await expect(page.getByText('If this phone is online, there is nothing to do.')).toBeVisible(); expect(await inSight(move(page))).toBe(true);
   for (const width of [390, 320]) { await page.setViewportSize({ width, height: 760 }); expect(await noOverflow(page)).toBe(true); await page.screenshot({ path: info.outputPath(`nobody-knows-${width}.png`) }); }
 });
 for (const platform of ['android', 'ios'] as const) test(`${platform}: a connection made in the app stays this phone’s, and the next one it did not make is not`, async ({ page, appURL }, info) => {
@@ -2260,7 +2257,7 @@ const openUsage = async (page: Page, appURL: string) => { await page.goto(appURL
 test('Usage shows the code of a bundle in one line, to copy or to scan', async ({ page, appURL }, info) => {
   await page.setViewportSize({ width: 390, height: 760 }); await nativeApp(page, holding([held(usageEntitlementId, keepCode)]));
   await openUsage(page, appURL);
-  await expect(codeLine(page).locator('p').first()).toHaveText(`Your code ${keepCode}`); await expect(codeLine(page)).toContainText('Keep it. It brings your bundle back on this or another phone.');
+  await expect(codeLine(page).locator('p').first()).toHaveText(`Your code ${keepCode}`); await expect(codeLine(page)).toContainText('Keep it. It opens your bundle on any phone.');
   await codeLine(page).getByRole('button', { name: 'Copy code' }).click(); await expect(codeLine(page).getByRole('status')).toHaveText('Code copied.');
   expect(await page.evaluate(() => (window as any).copied)).toBe(keepCode); await expect(codeLine(page).getByRole('img')).toHaveCount(0);
   for (const width of [390, 320]) {
@@ -2284,7 +2281,7 @@ test('Usage shows the code of a bundle in one line, to copy or to scan', async (
 });
 test('next to a bundle without a code, the app does not promise that the code is enough', async ({ page, appURL }) => {
   await nativeApp(page, holding([held(usageEntitlementId, keepCode), held(orderId, undefined, { activated_at: null })])); await openUsage(page, appURL);
-  await expect(codeLine(page)).toContainText('If this phone loses your bundle, PasoFi can find it with this code.'); await expect(codeLine(page)).not.toContainText('It brings your bundle back');
+  await expect(codeLine(page)).toContainText('Lost your bundle? Call PasoFi with this code.'); await expect(codeLine(page)).not.toContainText('It opens your bundle');
 });
 for (const [what, respond] of Object.entries({
   'an older service, or a bundle paid by card': holding([held(usageEntitlementId)]),
@@ -2471,7 +2468,7 @@ test('closing the staff page keeps the way back to it on every screen, for staff
   await open.click();
   await expect.poll(() => page.evaluate(() => (window as any).browserPages)).toEqual([`${apiOrigin}/admin`]);
   await page.evaluate(() => { (window as any).browserFails = true; }); await open.click();
-  await expect(bar.getByRole('alert')).toHaveText('The staff workspace could not be opened. Please try again.');
+  await expect(bar.getByRole('alert')).toHaveText('The staff workspace could not be opened. Try again.');
 });
 
 for (const session of ['nobody', 'guest'] as const) test(`staff find their sign-in under Account on a phone that never saw staff (${session})`, async ({ page, appURL }) => {
@@ -2695,7 +2692,7 @@ test('a guest session is not extended by a late opening, because that would stop
   // Nobody takes the staff entry away while the account of a guest opens.
   await page.evaluate(() => { const gone = new MutationObserver(() => { if (!document.querySelector('.staff-entry')) (window as any).entryGone = true; }); gone.observe(document.body, { childList: true, subtree: true }); });
   state.lost.clear(); await page.clock.runFor(20_000);
-  await expect(page.getByText('If you bought something in this app, sign up to keep it.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toBeVisible();
   await expect.poll(() => requests.some(request => request.path.startsWith('/api/access'))).toBe(true);
   expect(await page.evaluate(() => (window as any).entryGone)).toBeUndefined(); await expect(entry).toBeVisible();
   expect(sent(requests, 'POST', '/api/session')).toHaveLength(0);
@@ -2730,7 +2727,7 @@ test('a signed-in customer on a slow connection gets the staff entry once at mos
   await expect(page.locator('.staff-entry')).toHaveCount(0);
   state.held = null; release(); await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   // After signing out nobody is known here any more.
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click(); await expect(page.getByText('You have signed out of PasoFi on this device.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click(); await expect(page.getByText('You are signed out.', { exact: true })).toBeVisible();
   await page.getByRole('navigation').getByRole('button', { name: 'Home', exact: true }).click();
   state.signedOut = true; state.held = new Promise(resolve => { release = resolve; });
   await openAccount(page); await page.clock.runFor(3_000);
@@ -2745,7 +2742,7 @@ test('staff find their sign-in when the service does not answer, and hear when t
   const entry = page.getByRole('button', { name: 'Staff sign-in', exact: true });
   await expect(entry).toBeVisible({ timeout: 15_000 });
   await page.evaluate(() => { (window as any).browserFails = true; }); await entry.click();
-  await expect(page.getByRole('alert').filter({ hasText: 'Staff sign-in could not be opened. Please try again.' })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: 'Staff sign-in could not be opened. Try again.' })).toBeVisible();
 });
 
 test('a signed-in customer has no staff entry among the account things', async ({ page, appURL }) => {

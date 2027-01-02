@@ -169,11 +169,11 @@ for (const kind of ['create', 'lookup', 'status']) test(`a mismatching ${kind} s
   if (kind === 'lookup') { f.state.loseOrderReply = true; f.state.lookupSource = wrong; }
   await openOffer(page, checkoutBaseURL); await prepare(page);
   if (kind === 'create') {
-    await expect(page.getByText('The order does not match the saved agent checkout.', { exact: false })).toBeVisible();
+    await expect(page.getByText('This order does not match your agent’s offer.', { exact: false })).toBeVisible();
     expect(f.calls.checkouts).toHaveLength(0);
   } else if (kind === 'lookup') {
     await expect(page.getByText('PasoFi did not answer. Continue the saved checkout; you will not be charged twice.', { exact: false })).toBeVisible(); await page.reload();
-    await expect(page.getByText('The order does not match the saved agent checkout.', { exact: false })).toBeVisible();
+    await expect(page.getByText('This order does not match your agent’s offer.', { exact: false })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Check saved checkout status', exact: true })).toBeEnabled();
     await expect(page.getByRole('button', { name: 'Check payment now', exact: true })).toHaveCount(0);
     await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toBeDisabled();
@@ -182,7 +182,7 @@ for (const kind of ['create', 'lookup', 'status']) test(`a mismatching ${kind} s
     await expect(page.getByRole('button', { name: 'Check payment now' })).toBeVisible();
     f.state.statusSource = wrong; f.state.verified = true;
     await confirmPayment(page);
-    await expect(page.getByText('The order does not match the saved agent checkout.', { exact: false })).toBeVisible();
+    await expect(page.getByText('This order does not match your agent’s offer.', { exact: false })).toBeVisible();
     await expect(page.getByText('Ready to connect', { exact: true })).toHaveCount(0);
   }
   const saved = await page.evaluate(id => sessionStorage.getItem(`pamofi.operation:customer:${id}:purchase-details`), customerId);
@@ -208,9 +208,9 @@ for (const minutes of [5, -5]) test(`an agent offer can be paid on a phone whose
   await page.clock.install({ time: Date.now() + minutes * 60_000 });
   await openOffer(page, checkoutBaseURL);
   const pay = page.getByRole('button', { name: /^Continue to pay/ });
-  await expect(pay).toBeEnabled(); await expect(page.getByText('This agent checkout has expired.', { exact: false })).toHaveCount(0);
+  await expect(pay).toBeEnabled(); await expect(page.getByText('This offer has expired.', { exact: false })).toHaveCount(0);
   await page.clock.runFor(16 * 60_000);
-  await expect(page.getByText('This agent checkout has expired. Ask your agent for a new link.', { exact: true })).toBeVisible();
+  await expect(page.getByText('This offer has expired. Ask your agent for a new link.', { exact: true })).toBeVisible();
   await expect(pay).toBeDisabled(); expect(f.calls.orders).toHaveLength(0);
 });
 
@@ -224,7 +224,7 @@ for (const status of ['claimed', 'expired', 'disabled']) test(`${status} agent o
 test('malformed checkout links fail closed without exposing their token in a request', async ({ page, checkoutBaseURL }) => {
   const f = await fixture(page, checkoutBaseURL);
   await page.goto(checkoutBaseURL + '/' + link() + '&agentCheckout=' + otherOffer + '.' + otherCode);
-  await expect(page.getByText('This agent checkout link is invalid.', { exact: false })).toBeVisible();
+  await expect(page.getByText('This link is not complete.', { exact: false })).toBeVisible();
   expect(page.url()).not.toContain(code); expect(f.calls.previews).toHaveLength(0);
 
   await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
@@ -262,7 +262,7 @@ test('a retry cannot accept another order even with the same agent attribution',
   await expect(page.getByRole('button', { name: 'Check payment now' })).toBeVisible();
   f.state.replayOrderId = otherOffer;
   await page.getByRole('button', { name: 'Continue saved checkout' }).click();
-  await expect(page.getByText('The order does not match the saved agent checkout.', { exact: false })).toBeVisible();
+  await expect(page.getByText('This order does not match your agent’s offer.', { exact: false })).toBeVisible();
   expect(f.calls.orders).toHaveLength(2); expect(f.calls.orders[1].key).toBe(f.calls.orders[0].key);
   expect(f.calls.checkouts).toHaveLength(1);
 });

@@ -300,7 +300,7 @@ test('support sees scoped delivery evidence but cannot expose vouchers or resend
     if (path.endsWith('/delivery')) { await json(route, { state: 'unknown', simulation: true, attempts: [{ id: saleId, state: 'unknown', createdAt: new Date().toISOString(), deliveredAt: null, chargeAmount: null, chargeScale: null, chargeCurrency: null }] }); return true; }
     return false;
   });
-  await openStaff(page); await page.getByRole('button', { name: 'SMS status', exact: true }).click(); await expect(page.getByText('Simulated SMS: Delivery outcome unknown')).toBeVisible();
+  await openStaff(page); await page.getByRole('button', { name: 'SMS status', exact: true }).click(); await expect(page.getByText('Simulated SMS: Result not known')).toBeVisible();
   // It opens under the sale that was tapped, and the focus goes there.
   await expect(page.locator('tr.sale-detail').getByRole('heading', { name: 'Voucher by SMS', exact: true })).toBeFocused();
   await expect(page.getByRole('columnheader', { name: 'Commission' })).toHaveCount(0);
@@ -1086,7 +1086,7 @@ test('a rejected shift close releases the old count before the agent settles a r
     await page.getByRole('checkbox',{name:'I have counted the cash and confirm this amount.'}).check();
     await page.getByRole('button',{name:'Confirm counted cash and close'}).click();
     if (count === '1.00') {
-      await expect(page.getByText('A cash refund is reserved', {exact:false})).toBeVisible();
+      await expect(page.getByText('A refund is still waiting in this shift', {exact:false})).toBeVisible();
       await expect(page.getByRole('button',{name:'Send it again'})).toHaveCount(0);
     }
   }
@@ -1222,7 +1222,7 @@ test('a customer’s sign-out also ends the staff sign-in in this browser', asyn
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   await accountButton(page).click();
   await page.getByRole('menu', { name: 'Your account' }).getByRole('menuitem', { name: 'Sign out' }).click();
-  await expect(page.getByText('You have signed out of PasoFi on this device.')).toBeVisible();
+  await expect(page.getByText('You are signed out.')).toBeVisible();
   expect(state).toMatchObject({ staffDeletes: 1, customerDeletes: 1 });
   await page.getByRole('button', { name: 'Staff sign-in', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);

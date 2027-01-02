@@ -419,11 +419,11 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     {arrived && connected && thisPhone === 'yes' && <SuccessNote>You’re online. Your bundle is now active.</SuccessNote>}
     <p className={`connection-state ${inUse || offlineStill ? 'not-yet' : connected && !reconnecting && !moving ? 'connected' : ''}`} role="status">{offlineStill || fresh && reconnecting ? 'Not connected yet' : !fresh ? 'Checking your connection' : usage?.hold.active ? 'Connection needs review' : phonesNow ? phonesNow.title : !session ? 'Not connected' : session.disconnectRequested || connected && moving ? 'Disconnecting…' : connected ? elsewhere ? 'Your bundle is in use on another phone' : inUse ? 'Your bundle is in use' : 'Connected' : session.state === 'uncertain' ? 'Checking an interrupted connection' : usage?.connectivity === 'stale' ? 'Connection not confirmed' : 'Finish connecting'}</p>
     {shared && fresh && connected && !session.disconnectRequested && <p className="network-phones" data-testid="phones">{phonesHere(shared)}</p>}
-    {phonesNow && fresh && !active && !credentials && <p className="network-phones" data-testid="phones">{offlineStill ? `${phonesNow.title}.${phonesNow.full ? ` ${phonesNow.text}` : ''}` : phonesNow.text}</p>}
+    {phonesNow && fresh && !active && !credentials && (offlineStill || phonesNow.text) && <p className="network-phones" data-testid="phones">{offlineStill ? phonesNow.title : phonesNow.text}</p>}
     {inUse && canMove && <div className="network-in-use">
-      <p>{elsewhere ? 'It may also be this phone’s old connection. That one ends by itself in about two minutes.' : 'If this phone is online, there is nothing to do. If not, move your Wi-Fi here.'}</p>
+      <p>If this phone is online, there is nothing to do.</p>
       {moveButton}
-      {elsewhere && <><p>Is this phone online already? Then there is nothing to do.</p>{checkButton}</>}
+      {elsewhere && checkButton}
     </div>}
     {elsewhere && !canMove && checkButton}
     {/* An ordinary disconnect clears by itself within a minute; only these two need a person. */}

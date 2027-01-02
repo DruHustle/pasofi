@@ -43,7 +43,7 @@ export default function EcoCashPay({ payment, busy, submit, copy, support }: {
     <small id="ecocash-code-help">You can paste the whole message. PasoFi never asks for your PIN.</small>
   </form>;
   if (payment.state === 'to_check') return <div className="ecocash-pay" role="status">
-    <p><strong>We are checking your payment.</strong> You can leave this page and come back.</p>
+    <p><strong>We are checking your payment.</strong></p>
     <p className="ecocash-sent"><span>Approval code</span><strong>{payment.code}</strong>{payment.submittedAt && <small>Sent {localDate(payment.submittedAt)}</small>}</p>
     <small>{checked} Keep your EcoCash message until your bundle is added.</small>
   </div>;

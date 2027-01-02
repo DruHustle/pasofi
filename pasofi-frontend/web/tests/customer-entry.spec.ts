@@ -149,13 +149,15 @@ test('the account button and Forgot password? on Account keep what a guest bough
     }
     if (path === '/api/onesa/availability') return route.fulfill({ json: { origin: new URL(route.request().url()).origin, signup: true } });
     if (path === '/api/session') return route.fulfill({ json: { customerId: guestId, guest: true } });
+    if (path === '/api/usage') return route.fulfill({ json: metered('0') });
+    if (path === '/api/customer/invoices') return route.fulfill({ json: { invoices: [], hasMore: false, nextOffset: null } });
     if (path === '/api/capabilities') return route.fulfill({ json: paused });
     if (path === '/api/help') return route.fulfill({ json: { articles: [] } });
     return route.fulfill({ json: { products: [], candidate: false } });
   });
   await page.goto('/#account');
   const main = page.getByRole('main'), kept = { returnTo: '/#account', claimGuest: true };
-  await expect(main.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
+  await expect(main.getByText('Sign up to keep what you bought here.', { exact: true })).toBeVisible();
   // Nobody has to choose between a plain sign-in and one that keeps purchases.
   await expect(page.getByRole('button', { name: /keep|recover/i })).toHaveCount(0);
   for (const [name, body] of [['Sign up or sign in', { ...kept, signup: true }], ['Forgot password?', kept]] as const) {
@@ -163,7 +165,7 @@ test('the account button and Forgot password? on Account keep what a guest bough
     const entry = main.getByRole('button', { name, exact: true });
     await entry.click();
     await expect.poll(() => starts).toEqual([body]);
-    await expect(main.getByRole('alert')).toHaveText(`${body.signup ? 'Sign-up' : 'Sign-in'} is temporarily unavailable. Please try again.`);
+    await expect(main.getByRole('alert')).toHaveText(`${body.signup ? 'Sign-up' : 'Sign-in'} is temporarily unavailable. Try again.`);
     await expect(entry).toBeEnabled();
   }
 });
@@ -184,7 +186,7 @@ test('Forgot password? on Account opens the sign-in page for a signed-out custom
   await page.goto('/#account');
   // The line about earlier purchases is only for a browser that holds some.
   await expect(page.getByRole('button', { name: 'Forgot password?', exact: true })).toBeEnabled();
-  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Forgot password?', exact: true }).click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
   expect(starts).toEqual([{ returnTo: '/#account', leaveGuest: false }]);
@@ -349,9 +351,9 @@ for (const [silent, reads] of [['nothing', ['/api/usage', '/api/orders', '/api/c
 
 test('a guest whose session could not be checked is still looked for by the service', async ({ page }) => {
   let down = false;
-  const calls = await guestService(page, {}, (route, path) => down && path === '/api/session' ? route.fulfill({ status: 503, json: { error: 'unavailable' } }) : undefined);
+  const calls = await guestService(page, { invoices: [receipt({ pairingId })] }, (route, path) => down && path === '/api/session' ? route.fulfill({ status: 503, json: { error: 'unavailable' } }) : undefined);
   await page.goto('/#account');
-  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toBeVisible();
   await page.evaluate(key => localStorage.setItem(key, 'o'.repeat(43)), existingNote);
   down = true;
   await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -691,7 +693,7 @@ test('customer entry and staff access remain fail-closed when Identity is unavai
     else await expect(scope.locator('a[href*="account.onesa.eu/register"]')).toHaveCount(0);
     if (hash.startsWith('#staff')) {
       await scope.getByRole('button',{name:'Sign in',exact:true}).click();
-      await expect(scope.getByText('Staff sign-in is unavailable right now. Please try again in a moment.')).toBeVisible();
+      await expect(scope.getByText('Staff sign-in is unavailable right now. Try again in a moment.')).toBeVisible();
       await expect(scope.getByRole('link',{name:'Sign in to Company Portal'})).toHaveCount(0);
     } else {
       await expect(scope.getByRole('button',{name:'Retry sign-in'})).toBeVisible();

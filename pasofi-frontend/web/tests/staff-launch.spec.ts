@@ -189,7 +189,7 @@ test('a refund starts from its sale and a refused request never blocks the next 
 
 test('what the service said about a refund is gone when the shift page is shown or read again', async ({ page }) => {
   await agentPage(page, (route, path) => path === `/api/staff/cash-shifts/${shiftId}/close` ? answer(route, { error: 'refund_payout_pending' }, 409) : false, { shifts: [shift(goromonzi.id)] });
-  const old = page.getByText('A cash refund is reserved against this shift. Complete its cash return before closing the shift.', { exact: true });
+  const old = page.getByText('A refund is still waiting in this shift. Return the cash before you close the shift.', { exact: true });
   const tryToClose = async () => {
     await page.getByRole('button', { name: 'Count and close' }).click(); await page.getByRole('textbox', { name: 'Counted cash', exact: true }).fill('15.00');
     await page.getByRole('checkbox', { name: 'I have counted the cash and confirm this amount.' }).check(); await page.getByRole('button', { name: 'Confirm counted cash and close' }).click(); await expect(old).toBeVisible();

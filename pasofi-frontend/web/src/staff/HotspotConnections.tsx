@@ -28,8 +28,8 @@ export default function HotspotConnections() {
       if (controller.signal.aborted) return;
       setSnapshot(null);
       setError(failure instanceof ApiError && failure.status === 404
-        ? 'Connection monitoring requires the latest PasoFi service.'
-        : messageFor(failure, 'Could not verify current hotspot connections.'));
+        ? 'Not available until the service is updated.'
+        : messageFor(failure, 'The connections could not be loaded.'));
     }).finally(() => { if (!controller.signal.aborted) setChecking(false); });
     return () => controller.abort();
   }, [attempt]);

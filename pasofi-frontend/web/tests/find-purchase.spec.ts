@@ -116,7 +116,7 @@ test('an SMS sale found by a search shows its message status, and more pages can
     return false;
   });
   await openSales(page); await find(page, buyer); await expectAnswer(page, '1+ purchases found.');
-  await found(page).getByRole('button', { name: 'SMS status' }).click(); await expect(found(page).getByRole('region', { name: 'SMS status' })).toContainText('Submitted; delivery not yet confirmed');
+  await found(page).getByRole('button', { name: 'SMS status' }).click(); await expect(found(page).getByRole('region', { name: 'SMS status' })).toContainText('Sent, not confirmed yet');
   await page.getByRole('button', { name: 'Show more purchases' }).click();
   await expect(found(page).locator(':scope > li')).toHaveCount(2); await expect(page.getByRole('button', { name: 'Show more purchases' })).toHaveCount(0); expect(offsets).toEqual([0, 50]);
 });
@@ -148,7 +148,7 @@ for (const { name, status, error, text } of [
   { name: 'too many searches', status: 429, error: 'rate_limited', text: 'Too many searches. Wait a minute, then search again.' },
   { name: 'a service that cannot answer', status: 503, error: 'service_unavailable', text: 'PasoFi can’t answer right now. Wait a minute, then search again.' },
   { name: 'an old sign-in check', status: 428, error: 'staff_mfa_required', text: 'Verify your staff sign-in, then search again.' },
-  { name: 'a conflict', status: 409, error: 'version_conflict', text: 'This record changed while you were reviewing it. Refresh and review the current details.' },
+  { name: 'a conflict', status: 409, error: 'version_conflict', text: 'This has changed meanwhile. Refresh, then check it again.' },
   { name: 'no connection', status: 0, error: '', text: 'No answer. Check your connection, then search again.' },
 ]) test(`${name} is told apart from nothing found`, async ({ page }) => {
   // One of the two lists answers: half an answer must never read as "nothing found".
@@ -213,7 +213,7 @@ test('purchases found leave the screen when the sign-in has ended before a recei
   await open(page, admin, (route, path) => ended && path === '/api/staff/session' ? respond(route, { error: 'unauthorized' }, 401) : false);
   await openSales(page); await find(page, serial); await expect(found(page).locator(':scope > li')).toHaveCount(2);
   ended = true; await found(page).getByRole('button', { name: 'View receipt' }).click();
-  await expect(page.getByRole('button', { name: 'Sign in again' })).toBeFocused(); await expect(page.getByText('Your session or verification has expired. Sign in again to continue.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign in again' })).toBeFocused(); await expect(page.getByText('Your sign-in has ended. Sign in again.')).toBeVisible();
   await expect(found(page)).toHaveCount(0); await expect(page.getByText('Cash with Tendai at Kuwadzana')).toHaveCount(0);
 });
 
@@ -277,8 +277,8 @@ test('a card sold by an agent who has left still names them', async ({ page }) =
 
 for (const { name, status, error, text } of [
   { name: 'unknown', status: 404, error: 'card_not_found', text: 'This card wasn’t recognised. Scan it again or enter the voucher code printed on it.' },
-  { name: 'closed to this sign-in', status: 401, error: 'unauthorized', text: 'Your session or verification has expired. Sign in again to continue.' },
-  { name: 'not allowed', status: 403, error: 'forbidden', text: 'Your account is not allowed to do this. If it should be, ask PasoFi or your administrator.' },
+  { name: 'closed to this sign-in', status: 401, error: 'unauthorized', text: 'Your sign-in has ended. Sign in again.' },
+  { name: 'not allowed', status: 403, error: 'forbidden', text: 'This account is not allowed to do this. Ask PasoFi.' },
   { name: 'waiting for the sign-in check', status: 428, error: 'staff_mfa_required', text: 'Verify your staff sign-in, then check the card again.' },
   { name: 'unreadable for now', status: 503, error: 'service_unavailable', text: 'PasoFi can’t answer right now. Wait a minute, then check the card again.' },
   { name: 'asked for offline', status: 0, error: '', text: 'No answer. Check your connection, then check the card again.' },

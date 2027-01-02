@@ -231,10 +231,6 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 /* Help in the header shows when it is the current screen. */
 .pf-app .pf-icon-button[aria-current=page]{background:#0070f2;color:#fff;border-radius:999px}
 
-/* "How paying with cash works": details tucked under the action. */
-.pf-app .customer-how{margin:14px 0 4px;border-top:1px solid #e1e7ef;padding-top:10px}
-.pf-app .customer-how>summary{display:flex;align-items:center;min-height:44px;color:#0057d9;font-weight:700;cursor:pointer}
-.pf-app .customer-how[open]>summary{margin-bottom:6px}
 
 /* Keep the purchase action centered beside the stacked validity and allowance. */
 @media(max-width:699px){

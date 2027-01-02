@@ -33,7 +33,7 @@ export default function PhonesOnBundle({ usage, connect, endGuest }: { usage: Us
       <button type="button" className="secondary" disabled={busy || !fresh} aria-describedby="usage-phones-note" onClick={() => void endOthers()}>Take my other phones offline</button>
       <p className="usage-note" id="usage-phones-note">They stay offline until someone taps Connect on them.</p>
     </>)}
-    {elsewhere && <><p>{elsewhere.title}. {elsewhere.text}</p>{connect && <button type="button" className="secondary" onClick={connect}>Connect this phone</button>}</>}
+    {elsewhere && <><p>{elsewhere.text ? `${elsewhere.title}. ${elsewhere.text}` : elsewhere.title}</p>{connect && <button type="button" className="secondary" onClick={connect}>Connect this phone</button>}</>}
     {problem && <p className="notice" role="alert">{problem}</p>}
     {next && <p>{nextPhones(next)}</p>}
   </div>;

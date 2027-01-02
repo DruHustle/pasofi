@@ -6,8 +6,8 @@ import { usageSnapshot } from './usage-fixture';
 // in this one. A guest has no login, so this window says where the bundle is instead of asking to sign in again.
 const guest = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', next = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', orderId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const site = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', name: 'Synthetic location' }, nasId = '11111111-1111-4111-8111-111111111111', entitlementId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
-const elsewhere = 'This window no longer shows your bundle. Open the window or phone where you last paid, or sign in.';
-const signedOut = 'You are signed out. Sign in to see your bundles.', expired = 'Your session or verification has expired. Sign in again to continue.';
+const elsewhere = 'This window no longer shows your bundle. Use the phone or browser where you last paid, or sign in.';
+const signedOut = 'You are signed out. Sign in to see your bundles.', expired = 'Your sign-in has ended. Sign in again.';
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const later = () => new Date(Date.now() + 86400_000).toISOString();
 
@@ -49,7 +49,7 @@ async function service(page: Page, { who = guest, member = false }: { who?: stri
 async function saysWhere(page: Page) {
   await expect(page.getByText(elsewhere, { exact: true })).toHaveCount(1);
   await expect(page.getByText(elsewhere, { exact: true })).toBeVisible();
-  for (const other of [signedOut, expired, 'If you bought something here, sign up to keep it.']) await expect(page.getByText(other, { exact: true })).toHaveCount(0);
+  for (const other of [signedOut, expired, 'Sign up to keep what you bought here.']) await expect(page.getByText(other, { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 }
 const payment = async (page: Page) => { await page.getByRole('radio', { name: 'EcoCash', exact: true }).check(); await page.getByLabel('EcoCash number').fill('077 000 0653'); await page.getByRole('button', { name: /^Continue to pay/ }).click(); };

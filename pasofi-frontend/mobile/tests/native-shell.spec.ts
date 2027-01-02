@@ -94,7 +94,7 @@ test('Android Back closes account screens, returns to the tab beneath, then Home
   await nav(page, 'Main navigation').getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
   await nav(page, 'Account navigation').getByRole('button', { name: 'History', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
   await back();
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
   await back();
@@ -183,7 +183,7 @@ test('an unreachable service explains how to reconnect on PasoFi Wi-Fi', async (
   await nativeApp(page, 'android', () => reply({ error: 'unavailable' }, 503));
   await page.goto(appURL);
   await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
-  await expect(page.getByText('PasoFi could not be reached. If this phone is on PasoFi Wi-Fi, open Wi-Fi in your phone’s settings and choose PasoFi. The sign-in window opens there.', { exact: false })).toBeVisible();
+  await expect(page.getByText('PasoFi could not be reached. On PasoFi Wi-Fi? Open Wi-Fi in your phone’s settings and choose PasoFi.', { exact: false })).toBeVisible();
 });
 
 test('a balance that was never loaded is not described as the last confirmed one', async ({ page, appURL }) => {

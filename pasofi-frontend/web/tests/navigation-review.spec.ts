@@ -35,7 +35,7 @@ for (const [route, title] of [['checkout', 'Checkout'], ['receipt', 'Private rec
     if (route === 'receipt') {
       await expect(page.getByText('Cash purchases are currently paused.', { exact: true })).toBeVisible();
       await expect(page.getByRole('button', { name: 'View purchase history' })).toBeEnabled();
-      await expect(page.getByText(/pay the exact cash amount|ask the agent for this published bundle/i)).toHaveCount(0);
+      await expect(page.getByText(/pay the exact cash amount|ask the agent for this published bundle|How paying with cash works/i)).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Get a code for the agent' })).toHaveCount(0);
     }
     await page.getByRole('button', { name: 'Back to bundles', exact: true }).click();
@@ -116,7 +116,7 @@ for (const [failure, reloads] of [
       await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true, level: 1 })).toBeVisible();
     } else {
       await expect(page.getByRole('button', { name: 'Reload this page', exact: true })).toBeVisible();
-      await expect(page.getByText('This screen could not be loaded. Check your connection, then reload.', { exact: true })).toBeVisible();
+      await expect(page.getByText('Check your connection, then reload.', { exact: true })).toBeVisible();
       await expect(page).toHaveURL(/#receipt\?bundle=weekly$/);
       expect(assetRequests).toBe(reloads ? 2 : 1);
     }
@@ -221,7 +221,7 @@ test('a failed deferred workspace keeps navigation and offers safe recovery', as
   await page.route('**/src/CustomerAccess.tsx*', route => route.abort('failed'));
   await page.goto('/');
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Let’s get you back on track.', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'This screen could not be loaded', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Reload this page', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Return to bundles', exact: true }).click();
   await expect(page).toHaveURL(/#bundles$/);
@@ -258,7 +258,7 @@ test('a catalogue render failure can recover on the same route', async ({ page }
     await route.fulfill({ response, body: source.replace('const selected =', 'if (bundles?.[0]?.id === "render-failure") throw new Error("isolated render failure");\nconst selected =') });
   });
   await page.goto('/#bundles');
-  await expect(page.getByRole('heading', { name: 'Let’s get you back on track.', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'This screen could not be loaded', exact: true })).toBeVisible();
   catalogue.splice(0, catalogue.length, ...products);
   await page.getByRole('button', { name: 'Return to bundles', exact: true }).click();
   await expect(page).toHaveURL(/#bundles$/);

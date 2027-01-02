@@ -143,7 +143,7 @@ test('a new check does not take the entry away from a page that has failed', asy
   await expect(entry).toBeInViewport({ ratio: 1, timeout: 15_000 });
   await stopClock(page); failing = false;
   const service = await hold(page, '/api/capabilities');
-  await page.getByRole('button', { name: 'Retry account connection' }).click();
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(page.getByText('Loading…', { exact: true })).toBeVisible();
   // At once, not after another wait.
   expect(await entry.isVisible()).toBe(true);
@@ -156,7 +156,7 @@ test('staff find their sign-in under Account when its screen cannot be loaded', 
   await open(page, 'nobody');
   await page.route('**/src/CustomerAccess.tsx*', route => route.abort('failed'));
   await page.goto('/#account');
-  await expect(page.getByRole('heading', { name: 'Let’s get you back on track.', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'This screen could not be loaded', exact: true })).toBeVisible();
   await accountEntry(page).click();
   await expect(page).toHaveURL(/\/admin$/);
   await expect(page.getByRole('region', { name: 'Staff workspace' }).getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
@@ -327,7 +327,7 @@ test('a press on the Wi-Fi page opens the sign-in page, and a cancelled sign-in 
 test('a sign-in that cannot start says so once and leaves the button', async ({ page, baseURL }) => {
   const state = await staffPage(page, baseURL!, () => false, true);
   await page.goto(state.site + '/admin#sign-in');
-  await expect(page.getByText('Staff sign-in is unavailable right now. Please try again in a moment.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Staff sign-in is unavailable right now. Try again in a moment.', { exact: true })).toBeVisible();
   await expect(staffSignIn(page)).toBeEnabled(); await page.waitForTimeout(1_500);
   expect(state.started).toBe(1); expect(state.visits).toBe(0); expect(page.url()).toBe(state.site + '/admin');
 });

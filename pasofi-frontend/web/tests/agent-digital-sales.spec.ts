@@ -196,7 +196,7 @@ test('an ambiguous create response keeps its original owner-scoped key across re
 test('changed staff ownership is rejected before creating or saving a sale request', async ({ page }) => {
   const f = await fixture(page); f.state.staff = { ...staff, staffId: otherStaff, version: 2 };
   await page.getByRole('button', { name: 'Create payment link', exact: true }).click();
-  await expect(page.locator('.agent-digital-sales').getByText('Your session or verification has expired.', { exact: false })).toBeVisible();
+  await expect(page.locator('.agent-digital-sales').getByText('Your sign-in has ended.', { exact: false })).toBeVisible();
   expect(f.calls.creates).toHaveLength(0); expect(f.calls.mutations).toHaveLength(0);
   expect(await page.evaluate(id => sessionStorage.getItem(`pamofi.operation:staff:${id}:agent-checkout`), staffId)).toBeNull();
   await expect(page.locator('.agent-checkout-qr')).toHaveCount(0);

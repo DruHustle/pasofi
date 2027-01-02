@@ -88,7 +88,7 @@ test('offline and hidden views pause polls; reconnect refreshes immediately and 
   await open(page); await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
   await context.setOffline(true); await expect(page.getByText('Offline · last known balance')).toBeVisible(); const beforeOffline = reads; used = '2000000000'; await page.clock.runFor(20_000); expect(reads).toBe(beforeOffline); await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
   await context.setOffline(false); await expect(page.getByTestId('usage-remaining')).toHaveText('3.000 GB');
-  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); }); const beforeHidden = reads; await page.clock.runFor(15_000); expect(reads).toBe(beforeHidden); await expect(page.getByText('Updates paused while this view is inactive')).toBeVisible();
+  await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); }); const beforeHidden = reads; await page.clock.runFor(15_000); expect(reads).toBe(beforeHidden); await expect(page.getByText('Updates paused')).toBeVisible();
   await page.evaluate(() => { delete (document as unknown as { hidden?: boolean }).hidden; document.dispatchEvent(new Event('visibilitychange')); }); await expect(page.locator('.usage-freshness')).toHaveCount(0);
   limited = true; await page.clock.runFor(5_000); await expect(page.getByText('Update delayed · last known balance')).toBeVisible(); const atLimit = reads; await page.clock.runFor(20_000); expect(reads).toBe(atLimit);
   limited = false; used = '3000000000'; await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await expect(page.getByTestId('usage-remaining')).toHaveText('2.000 GB');
@@ -168,7 +168,7 @@ for (const initial of ['hidden details', 'lost response'] as const) {
     if (initial === 'hidden details') {
       await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('private-hotspot-password');
       await page.getByRole('button', { name: 'Hide connection details' }).click();
-    } else await expect(page.getByText('The service is temporarily unavailable.', { exact: false })).toBeVisible();
+    } else await expect(page.getByText('PasoFi did not answer.', { exact: false })).toBeVisible();
     await expect(connect).toBeEnabled();
     await connect.click();
     await expect(page.getByText('Your sign-in details expired. Connect again.', { exact: true })).toBeVisible();
@@ -220,7 +220,7 @@ for (const pendingNas of [nasId, null] as const) {
     const connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
     await expect(choice).toHaveValue(''); await expect(connect).toBeDisabled();
     await choice.selectOption(secondNasId); await connect.click();
-    await expect(page.getByText('The service is temporarily unavailable.', { exact: false })).toBeVisible();
+    await expect(page.getByText('PasoFi did not answer.', { exact: false })).toBeVisible();
     await expect(choice).toHaveValue(secondNasId); await connect.click();
     await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('router-b-password');
     expect(requests).toHaveLength(2); expect(requests[0]).toEqual(requests[1]); expect(requests[0]).toEqual({ siteId, nasId: secondNasId, requestKey: expect.any(String) });

@@ -190,7 +190,7 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     const nav = page.getByRole('navigation', { name: 'Main navigation' });
     await nav.getByRole('button', { name: 'History', exact: true }).click();
     await expect(nav.getByRole('button', { name: 'History', exact: true })).toHaveAttribute('aria-current', 'page');
-    await expect(page.getByRole('heading', { name: 'Your activity' })).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'History' })).toBeFocused();
     await expect(page.getByRole('heading', { name: 'No bundle activity yet.' })).toBeVisible();
     await nav.getByRole('button', { name: 'Account', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeFocused();

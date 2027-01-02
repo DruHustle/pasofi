@@ -235,7 +235,7 @@ test('cross-tab sign-out returns private History to usable Home without silently
     const channel = new BroadcastChannel('pamofi.session');
     channel.postMessage('signed_out'); channel.close();
   });
-  await expect(page.getByText('Signed out in another tab. Account details have been cleared from this view.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Signed out in another tab.', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/#home$/);
   await expect(navigation(page).getByRole('button', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true })).toBeVisible();

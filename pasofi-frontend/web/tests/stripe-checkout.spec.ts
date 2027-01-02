@@ -94,7 +94,7 @@ test('Stripe completion cannot grant access until the server verifies the saved 
 
 test('a confirmed minimum-charge rejection explains that no payment started and allows another bundle',async({page})=>{
  const f=await fixture(page,'failed');
- await expect(page.getByText('This bundle is below the card payment minimum. No payment was created. Choose a larger bundle or pay cash with an agent.',{exact:true})).toBeVisible();
+ await expect(page.getByText('This bundle costs too little to pay by card. Nothing was charged. Choose a larger one or pay cash with an agent.',{exact:true})).toBeVisible();
  await expect(page.getByText('Payment not started',{exact:true})).toBeVisible();
  await expect(page.getByRole('form',{name:'Secure payment'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'Continue saved checkout'})).toHaveCount(0);

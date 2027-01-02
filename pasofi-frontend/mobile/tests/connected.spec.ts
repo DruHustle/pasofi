@@ -152,7 +152,7 @@ for (const outcome of ['definite', 'unknown', 'mixed', 'declined'] as const) {
 
     await page.getByRole('button', { name: /^Continue to pay/ }).click();
     if (outcome === 'unknown' || outcome === 'declined') await page.getByRole('button', { name: 'Check payment now' }).click();
-    const assurance = page.getByText('This bundle is below the card payment minimum. No payment was created. Choose a larger bundle or pay cash with an agent.', { exact: true });
+    const assurance = page.getByText('This bundle costs too little to pay by card. Nothing was charged. Choose a larger one or pay cash with an agent.', { exact: true });
     const retry = page.getByRole('button', { name: 'Continue saved checkout' });
     if (outcome === 'definite' || outcome === 'declined') {
       await expect(page.getByText(outcome === 'definite' ? 'Payment not started' : 'Payment failed', { exact: true })).toBeVisible();
@@ -357,7 +357,7 @@ test('mobile private receipts lead to history when cash purchases are paused', a
   await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Bundles', exact: true }).click();
   await expect(page.getByRole('button', { name: /^Buy / })).toHaveCount(0);
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Your activity' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'History' })).toBeVisible();
   expect(writes).toEqual([]);
 });
 
@@ -439,7 +439,7 @@ for (const initial of ['hidden details', 'lost response'] as const) {
     if (initial === 'hidden details') {
       await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('private-hotspot-password');
       await page.getByRole('button', { name: 'Hide connection details' }).click();
-    } else await expect(page.getByText('The service is temporarily unavailable.', { exact: false })).toBeVisible();
+    } else await expect(page.getByText('PasoFi did not answer.', { exact: false })).toBeVisible();
     await expect(connect).toBeEnabled();
     await connect.click();
     await expect(page.getByText('Your sign-in details expired. Connect again.', { exact: false })).toBeVisible();
@@ -505,11 +505,11 @@ test('native bottom navigation preserves an unresolved checkout and its safe ret
   const nav = page.getByRole('navigation', { name: 'Account navigation' });
   await expect(nav.getByRole('button', { name: 'Bundles', exact: true })).toHaveAttribute('aria-current', 'page');
   await nav.getByRole('button', { name: 'History', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Your activity', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
   await nav.getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
   await expect(page.locator('.customer-profile-card')).toHaveCount(0);
-  await expect(page.getByText(/^If you bought something in this (app|browser), sign up to keep it\.$/)).toBeVisible();
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toBeVisible();
   await expect(page.getByText('guest-must-not-display@example.test', { exact: true })).toHaveCount(0);
   await nav.getByRole('button', { name: 'Home', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
@@ -632,7 +632,7 @@ test('native invoice export uses a cache file and system share only on click, th
   await expect.poll(() => page.evaluate(() => ['/api/bundles', '/api/capabilities'].every(path => (window as any).invoiceApiCalls.some((call: any) => call.path === path)))).toBe(true);
   await page.evaluate(() => { (window as any).invoiceApiCalls = []; });
   await link.getByRole('button', { name: 'Save or share PDF', exact: true }).click();
-  await expect(link).toContainText('PDF opened in your device’s share controls.');
+  await expect(link).toContainText('PDF opened.');
   expect(await page.evaluate(() => (window as any).invoiceApiCalls)).toEqual([{ method: 'POST', path: '/api/invoice-downloads', responseType: 'pdf' }]);
   const calls = await page.evaluate(() => (window as any).invoiceNativeCalls);
   const write = calls.find((call: any) => call.method === 'writeFile');
@@ -670,7 +670,7 @@ for (const pendingContext of ['different', 'unknown'] as const) {
     const choice = page.getByRole('combobox', { name: 'Where are you?' });
     const connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
     await expect(choice).toHaveValue(''); await expect(connect).toBeDisabled();
-    await choice.selectOption(secondNas); await connect.click(); await expect(page.getByText('The service is temporarily unavailable.', { exact: false })).toBeVisible();
+    await choice.selectOption(secondNas); await connect.click(); await expect(page.getByText('PasoFi did not answer.', { exact: false })).toBeVisible();
     await expect(choice).toHaveValue(secondNas); await connect.click(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('mobile-router-b-password');
     expect(requests).toHaveLength(2); expect(requests[0]).toEqual(requests[1]); expect(requests[0]).toEqual({ siteId, nasId: secondNas, requestKey: expect.any(String) });
     pendingElsewhere = true;
