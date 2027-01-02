@@ -97,9 +97,8 @@ already have a bundle**, which names this hotspot, before they ask or start anyt
 phone that is online with a bundle just sees its status page.
 
 `login.html` names no number of free minutes as a promise, because RouterOS offers none
-there and the [free time can follow the line](../free-time/README.md): "Free time depends on
-how busy the network is: 2 to 10 minutes per device every 24 hours." The status page
-counts down exactly.
+there and the [free time can follow the line](../free-time/README.md): "2 to 10 minutes every
+24 hours." The status page counts down exactly.
 
 When no trial is offered, this device has used its free time, so `login.html`
 says "You have used up your free minutes for today. Wait for tomorrow or buy

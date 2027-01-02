@@ -15,9 +15,9 @@ root.className='';
 var main=q('main'),title=q('h1'),text=q('.hero p'),free=q('#welcome'),was=[title.innerHTML,text.innerHTML],link=q('#bundle').href,nas=/nas=[\w-]+/.exec(link);
 function app(page){return link.split('#')[0]+'#'+page+(nas?'?'+nas[0]:'')}
 function say(a,b,look){title.textContent=a;text.textContent=b;main.className=look}
-function check(){say('Checking for your bundle…','This takes a moment.','busy')}
+function check(){say('Checking for your bundle…','','busy')}
 function plain(){title.innerHTML=was[0];text.innerHTML=was[1];main.className=''}
-function begin(){plain();text.textContent='We’re getting you online. No password to enter.';free.submit()}
+function begin(){plain();text.textContent='Connecting…';free.submit()}
 function add(to,id,html){var box=q('#'+id)||to.appendChild(d.createElement('div'));box.id=id;box.innerHTML=html;return box}
 // One answer with one button, which asks with the word or opens the link. The rest of the page is one
 // tap away, under the words of that tap: "wait for tomorrow or buy" would be wrong for somebody with
@@ -49,11 +49,11 @@ if(hold&&tries++<8){if(known)say('Reconnecting your bundle.','This can take a mi
 tries=0;
 try{paid=told&&localStorage.paid;if(told)delete localStorage.paid}catch(e){}
 if(said==='PF:used-up'){plain();window.usedUp&&usedUp(add,app,free,begin)}
-else if(said==='PF:next')offer('Your next bundle is ready.','Start it when you want to go online.','Start my next bundle','start');
-else if(said==='PF:paused')offer('Your bundle is waiting.','Tap Connect to go online.','Connect','start');
-else if(said==='PF:review')offer('Please call PasoFi.','We will look at your bundle with you.','Call PasoFi');
+else if(said==='PF:next')offer('Your next bundle is ready.','','Start my next bundle','start');
+else if(said==='PF:paused')offer('Your bundle is waiting.','','Connect','start');
+else if(said==='PF:review')offer('Please call PasoFi.','Your data is safe. Do not buy again.','Call PasoFi');
 else if(window.place&&place(said,offer,link));
-else if(hold||word!=='again'||!told&&!free){offer('Not connected yet.','Try again or ask a PasoFi agent for help.','Try again',word);if(hold||!told)rest()}
+else if(hold||word!=='again'||!told&&!free){offer('Not connected yet.','Try again or ask a PasoFi agent.','Try again',word);if(hold||!told)rest()}
 // No bundle known here. status.js leaves a note on a phone with a bundle. PasoFi's website is as
 // far away as PasoFi itself, so the note leads there only after an answer.
 else if(paid){plain();location=link}

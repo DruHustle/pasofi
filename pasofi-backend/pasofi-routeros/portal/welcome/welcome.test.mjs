@@ -100,7 +100,7 @@ test('the first page asks once whether the phone has a bundle, and free time wai
   for (const said of ['PF:none', 'invalid username or password', 'PF:something-new']) {
     const none = await firstVisit('yes', { answers: [said] });
     assert.deepEqual([none.sent.length, none.submitted, none.left, none.waits.length], [1, 1, [], 0], said);
-    assert.equal(none.title(), 'Your firstminutes are on us.'); assert.match(none.text(), /getting you online/);
+    assert.equal(none.title(), 'Your firstminutes are on us.'); assert.match(none.text(), /^Connecting…$/);
     const used = await firstVisit('no', { answers: [said] });
     assert.deepEqual([used.sent.length, used.submitted, used.left, used.waits.length], [1, 0, [], 0], said);
     assert.equal(used.title(), 'You have used up your free minutes for today.'); assert.equal(used.main.className, '');
@@ -122,7 +122,7 @@ test('without an answer from PasoFi free time starts at once, and the note is no
     // The website is as far away as PasoFi itself, so following the note would end on a page that cannot load.
     const free = await firstVisit('yes', { answers: [said], paid });
     assert.deepEqual([free.sent.length, free.submitted, typeof free.goes(), free.left, free.waits.length], [1, 1, 'object', [], 0], `${said} ${paid}`);
-    assert.match(free.text(), /getting you online/);
+    assert.match(free.text(), /^Connecting…$/);
     // Without free minutes nobody may say "wait for tomorrow or buy": this phone may have a bundle.
     const used = await firstVisit('no', { answers: [said], paid });
     assert.deepEqual([used.submitted, typeof used.goes(), used.left, used.title()], [0, 'object', [], 'Not connected yet.'], `${said} ${paid}`);
@@ -140,7 +140,7 @@ test('a used-up bundle gets the pop-up first, and free time does not start by it
   const nasId = '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c';
   for (const trial of ['yes', 'no']) {
     const page = await firstVisit(trial, { answers: ['PF:used-up'], paid: '1' }, { nasId }), pop = page.pop();
-    assert.match(pop.innerHTML, /role="dialog" aria-modal="true" aria-labelledby="up"><h2 id="up" tabindex="-1">Your bundle is used up<\/h2><p>Buy another bundle or redeem a voucher to get back online\.<\/p>/);
+    assert.match(pop.innerHTML, /role="dialog" aria-modal="true" aria-labelledby="up"><h2 id="up" tabindex="-1">Your bundle is used up<\/h2><a class="button"/);
     assert.deepEqual(pop.parts.map(part => part.text), ['Buy another bundle', 'Redeem voucher', ...(trial === 'yes' ? ['Start my free time'] : []), 'Close']);
     assert.deepEqual(pop.parts.slice(0, 2).map(part => part.href), ['bundles', 'voucher'].map(name => `https://hotspot.pasofi.mobile.onesa.eu/connect#${name}?nas=${nasId}`));
     assert.ok(page.focused);
@@ -437,9 +437,8 @@ test('the first page works without its script, and names no number of free minut
   const source = await read('login.html');
   const eligible = render(source, { trial: 'yes', mac: phoneAddress });
   assert.match(eligible, /name="username" value="T-AA:BB:CC:DD:EE:FF"/);
-  assert.match(eligible, /<h1>Your first<br>minutes are on us\.<\/h1><p>One tap and you are online\. No password to enter\.<\/p>/);
+  assert.match(eligible, /<h1>Your first<br>minutes are on us\.<\/h1><p>2 to 10 minutes every 24 hours\.<\/p>/);
   assert.match(eligible, /<button>Start my free time →<\/button>/);
-  assert.match(eligible, /Free time depends on how busy the network is: 2 to 10 minutes per device every 24 hours\. No payment or account needed\./);
   assert.match(eligible, /id="welcome" action="https:\/\/login\.pasofi\.mobile\.onesa\.eu\/login" method="post"/);
   assert.match(eligible, /<main data-mac="AA:BB:CC:DD:EE:FF" data-error="">/);
   assert.match(eligible, /<script src="\/place\.js"><\/script><script src="\/login\.js" onerror="[^"]+"><\/script><header>/); assert.equal(source.match(/<script/g).length, 2);
@@ -461,7 +460,6 @@ test('a device that has used its free time is told so, and the policy script gra
   }
   // With free minutes left nobody has to buy, so nothing is said.
   assert.doesNotMatch(render(await read('login.html'), { trial: 'yes' }), /already redeemed/);
-  assert.match(page, /Free minutes return after 24 hours\./);
   assert.doesNotMatch(render(await read('login.html'), { trial: 'yes' }), /used up your free/);
   // The start value, and the upper limit in the trial user profile. portal/free-time changes only the first.
   const policy = await read('trial-policy.rsc');
@@ -482,14 +480,12 @@ test('one first button signs in, signs up or reconnects, and carries no device a
     assert.match(link[0], /^<a id="bundle" class="button" /, 'only the first action is the main one');
     assert.equal(link[1], 'https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&amp;via=login.pasofi.mobile.onesa.eu');
     assert.doesNotMatch(link[1], /AA:BB|10\.5\.50|\$\(|username|password/);
-    // Under the button: one bundle works on every device. Below: the same button reconnects,
-    // also for a customer who bought without an account and so has nothing to sign in with.
-    assert.match(page, /Sign in or sign up<\/a><p class="fine">Buy once, use it on all your devices\. Sign in on each one\. Each bundle says how many at once\.<\/p>/);
-    assert.match(page, /Had a bundle\? Tap Sign in or sign up to see what is left\. A bundle bought on this phone needs no account\. To buy a voucher, ask a PasoFi agent\./);
+    // The same button reconnects a customer who bought without an account and so has nothing to sign in with.
+    assert.match(page, /Sign in or sign up<\/a><p class="fine">Had a bundle on this phone\? Tap Sign in or sign up\.<\/p>/);
     assert.doesNotMatch(page, /Reconnect my bundle/);
     assert.doesNotMatch(page, /http-equiv="refresh"/);
   }
-  assert.doesNotMatch(render(source, { trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' }), /Sign in or sign up|Buy once/);
+  assert.doesNotMatch(render(source, { trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' }), /Sign in or sign up|Had a bundle/);
 });
 // Runs the static status.js against the rendered page, as the router serves both.
 function statusPage(template, vars, supportsModal = true, notes = new Map(), hash = '') {
@@ -533,7 +529,7 @@ test('a free-time page that returns to the foreground after the end asks at once
   const dialog = /<dialog[^>]*>([\s\S]*?)<\/dialog>/.exec(source)[1];
   assert.match(dialog, /#bundles" autofocus>View bundles/);
   assert.match(dialog, /#voucher">Redeem a voucher/);
-  assert.match(dialog, /method="dialog"><button>Dismiss/);
+  assert.match(dialog, /method="dialog"><button>Close/);
   assert.equal(elements.remaining.textContent, '5:00');
   state.now = 65_000;
   state.tick();
@@ -599,7 +595,7 @@ test('timed sessions prompt while open and untimed sessions stay online', async 
   assert.equal(timed.opened, 1);
   assert.equal(timed.elements['connection-title'].textContent, 'This session has ended.');
   // A paid session ends daily or at bundle expiry: lead with Reconnect, never imply the bundle is gone.
-  assert.match(timed.elements['connection-message'].textContent, /Reconnect to continue/);
+  assert.equal(timed.elements['connection-message'].textContent, '');
   const paidDialog = /<dialog[^>]*>([\s\S]*?)<\/dialog>/.exec(timed.source)[1];
   assert.match(paidDialog, /<a class="button" href="https:\/\/hotspot\.pasofi\.mobile\.onesa\.eu\/connect#wifi\?reconnect=1&amp;via=login\.pasofi\.mobile\.onesa\.eu" autofocus>Reconnect my bundle/);
   assert.doesNotMatch(paidDialog, /welcome time/);
@@ -900,9 +896,9 @@ test('the status page shows a bundle’s data left and end, in PasoFi’s own un
   assert.deepEqual(shown({ 'remain-bytes-total': '1899998120', radius18: 'PF:ends=2027-01-07T16:40:00Z;phones=1' }), ['1.899 GB', 'Thu 7 Jan, 18:40']);
   assert.deepEqual(shown({ 'remain-bytes-total': '1899998120', radius18: 'PF:ends=2027-01-07T16:40:00Z;later=5' }), ['1.899 GB', 'Thu 7 Jan, 18:40']);
   const paid = render(template, { 'login-by': 'mac' }), free = render(template, { 'login-by': 'trial' });
-  assert.match(paid, /Your bundle is active\. To see this page again, open login\.pasofi\.mobile\.onesa\.eu on PasoFi Wi-Fi\./);
-  assert.doesNotMatch(paid, /You can close this page/);
-  assert.match(free, /You can close this page/); assert.doesNotMatch(free, /Data left|id="ends"/);
+  assert.match(paid, /Your bundle is active\.<\/p>/);
+  assert.doesNotMatch(paid, /your free time/i);
+  assert.match(free, /Buy or reconnect before your free time ends\./); assert.doesNotMatch(free, /Data left|id="ends"/);
 });
 test('the apps still read the hotspot from the router’s pages, signed in or not', async () => {
   const nasId = '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c', pages = await buildPages({ nasId });
@@ -936,7 +932,7 @@ test('a bundle sign-in during welcome time ends the welcome and signs in once mo
     assert.deepEqual([waits.length, waits[0].after, submitted], [1, wait, 0], how); waits[0].run(); assert.equal(submitted, 1);
   }
   // The second sign-in carries no copies, so a router that ignores it again cannot loop.
-  assert.doesNotMatch(ended, /name="(?:var|session-id)"|A little pause/);
+  assert.doesNotMatch(ended, /name="(?:var|session-id)"|You’re disconnected/);
   // Every ordinary visit is unchanged: a first sign-in, a bundle sign-in, a second look, a plain logout.
   for (const vars of [{ 'login-by': 'trial' }, { ...bundle, 'login-by': 'https' }, {}]) {
     const page = render(pages['alogin.html'], vars);
@@ -1002,7 +998,7 @@ test('iPhone customers see how to turn off Private Relay and how to rejoin after
     assert.match(page, /Buy, redeem or reconnect before your free time ends\./);
   }
   const trial = render(pages['status.html'], { 'login-by': 'trial', 'session-time-left-secs': '200' });
-  assert.match(trial, /Your free time is active\. You can close this page and start browsing\. Buy, redeem or reconnect before it ends\./);
+  assert.match(trial, /Buy or reconnect before your free time ends\./);
   assert.match(trial, /turn off Limit IP Address Tracking\. If your free time runs out and pages stop loading, tap Forget This Network there, then join PasoFi again\./);
   assert.match(trial, tracking);
   assert.match(trial, relay);

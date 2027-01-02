@@ -3,7 +3,7 @@
 .hero .button{background:var(--accent);color:var(--ink)}
 .hero .fine{color:#dbe8ff}
 
-[hidden],#one,#expiry:not([open]),.busy .card,.one .card>*{display:none}
+[hidden],p:empty,#one,#expiry:not([open]),.busy .card,.one .card>*{display:none}
 .one #one{display:block}
 .js main{visibility:hidden}
 
