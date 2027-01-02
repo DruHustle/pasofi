@@ -140,7 +140,7 @@ test('a bundle still signed in under the old address moves to this phone with on
   await page.getByRole('button', { name: 'Move my Wi-Fi to this phone' }).click();
   // The mark says that this is no wish to stay offline.
   await expect.poll(() => state.disconnects).toEqual([{ grantId, move: true }]);
-  await expect(page.getByText('Waiting for your earlier connection to end', { exact: false })).toBeVisible();
+  await expect(page.getByText('Moving your Wi-Fi to this phone. This can take a minute.', { exact: true })).toHaveCount(1);
   await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 20_000 });
   expect(state.credentials).toHaveLength(1);
   expect(state.routerPosts).toEqual([expected]);

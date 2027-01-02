@@ -126,7 +126,7 @@ test('a slow history response cannot roll back newer verified usage counters', a
   let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
   await mock(page, async (route, path) => {
     if (path === '/api/usage') { await json(route, usageSnapshot('2000000000')); return true; }
-    if (path === '/api/access') { await gate; await json(route, { customerId, entitlements: [entitlement()], hasMore: false, nextOffset: null }); return true; }
+    if (path === '/api/access') { await gate; await json(route, { customerId, entitlements: [entitlement(), { ...entitlement(), id: 'ffffffff-ffff-4fff-8fff-ffffffffffff', consumed_bytes: '5000000000' }], hasMore: false, nextOffset: null }); return true; }
     return false;
   });
   await open(page); await expect(page.getByTestId('usage-used')).toHaveText('2.000 GB'); release(); await expect(page.locator(`[data-entitlement-id="${entitlementId}"]`)).toContainText('2.000 GB used');
@@ -462,8 +462,7 @@ test('queued data keeps the full percentage inside the ring and Usage offers not
   await page.goto('/');
   await page.getByRole('button', { name: 'Check usage', exact: true }).click();
   await expect(page.getByTestId('usage-bundle-time')).toHaveText('Not started');
-  await expect(page.locator('.customer-bundles-panel')).toBeVisible();
-  // One bundle that has not started is told once, not again as "In use now 0" and "Not started yet".
+  // One bundle that has not started is told once, not again in a list, and not as "In use now 0" and "Not started yet".
   await expect(page.locator('.usage-allowances')).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Usage history', exact: true })).toBeVisible();
   // Usage is only about usage. The balance and the bundles update by themselves, so they have no buttons.

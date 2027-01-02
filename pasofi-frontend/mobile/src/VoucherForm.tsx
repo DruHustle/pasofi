@@ -34,11 +34,10 @@ export default function VoucherForm({ code, onCode, invalid, busy, camera = true
     {open ? <form className="customer-voucher-form" onSubmit={onSubmit}>
       <label htmlFor="customer-voucher-code">Voucher code</label>
       <div className="customer-voucher-row">
-        <input ref={field} id="customer-voucher-code" className="customer-voucher-input" required maxLength={40} autoComplete="off" autoCapitalize="characters" spellCheck={false} inputMode="text" enterKeyHint="go" placeholder="XXXX-XXXX-XXXX-XXXX" aria-describedby="customer-voucher-help" value={code} aria-invalid={invalid} onChange={event => { setTyping(true); onCode(event.target.value.toUpperCase()); }} />
+        <input ref={field} id="customer-voucher-code" className="customer-voucher-input" required maxLength={40} autoComplete="off" autoCapitalize="characters" spellCheck={false} inputMode="text" enterKeyHint="go" placeholder="XXXX-XXXX-XXXX-XXXX" value={code} aria-invalid={invalid} onChange={event => { setTyping(true); onCode(event.target.value.toUpperCase()); }} />
         <button className={code || !canScan ? 'primary' : 'secondary'} disabled={busy}>{busy ? 'Redeeming…' : 'Redeem voucher'}</button>
       </div>
     </form> : <button type="button" className="text-button" onClick={type}>Enter the code instead</button>}
-    <p id="customer-voucher-help" className="customer-voucher-help">Your bundle’s time starts when you first connect.</p>
     {scanning && <CodeScanner label="Scan voucher" aim="Point the camera at the QR code on your voucher." wrong="That isn’t a PasoFi voucher." blocked={blocked ?? refused} read={voucherCodeFromScan}
       onCode={scanned => { setScanning(false); setTyping(true); onScanned(scanned); }} onClose={closed} />}
   </div>;

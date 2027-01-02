@@ -13,7 +13,8 @@ const later = () => new Date(Date.now() + 86400_000).toISOString();
 
 async function service(page: Page, { who = guest, member = false }: { who?: string | null; member?: boolean } = {}) {
   // `ends` is the request during which the session turns out to be over; `silent` keeps the balance from saying it first.
-  const state = { who, ends: '', silent: false, created: 0, tried: [] as string[] };
+  // `moved`: the session of a member who signs in again, as the sign-in service names it.
+  const state = { who, moved: false, ends: '', silent: false, created: 0, tried: [] as string[] };
   await page.setViewportSize({ width: 375, height: 812 });
   await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' || new URL(route.request().url()).hostname === 'localhost' ? route.fallback() : route.abort());
   await page.route('**/api/**', route => {
@@ -28,6 +29,7 @@ async function service(page: Page, { who = guest, member = false }: { who?: stri
     if (asked === 'POST /api/session' && !state.who) { state.created++; state.who = next; return json(route, { customerId: next, guest: true }); }
     if (asked === state.ends) { state.ends = ''; state.who = null; }
     if (!state.who && state.silent && path === '/api/usage') return;
+    if (!state.who && state.moved && path === '/api/session') return json(route, { error: 'onesa_sign_in_required' }, 401);
     if (!state.who) return path === '/api/session' && url.searchParams.has('restore') ? route.fulfill({ status: 204 }) : json(route, { error: 'not_authenticated' }, 401);
     if (['POST /api/receipt-pairings', 'POST /api/orders', `POST /api/orders/${orderId}/checkout`].includes(asked)) state.tried.push(`${asked} ${state.who}`);
     const holds = state.who === guest, order = { id: orderId, bundle_id: 'flex', price_minor: 200, currency: 'USD', status: 'awaiting_payment', quote_expires_at: later() };
@@ -114,6 +116,13 @@ test('a signed-in customer is still told to sign in again when the session has e
   state.who = null; await expect(page.getByText(signedOut, { exact: true })).toBeVisible({ timeout: 15_000 });
   await page.reload(); await expect(page.getByRole('main').getByRole('button', { name: 'Sign up or sign in', exact: true })).toBeVisible();
   await expect(page.locator('.feedback')).toHaveCount(0);
+});
+
+test('a signed-in customer whose session has ended reads nothing about an account that took a bundle', async ({ page }) => {
+  const state = await service(page, { member: true });
+  await page.goto('/#usage'); await expect(page.getByTestId('usage-remaining')).toBeVisible();
+  state.who = null; state.moved = true; await page.reload();
+  await expect(page.getByText('You are signed out.', { exact: false })).toBeVisible(); await expect(page.getByText('in an account', { exact: false })).toHaveCount(0);
 });
 
 test('a signed-in customer keeps the saved checkout when the session ends with it', async ({ page }) => {

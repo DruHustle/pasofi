@@ -459,7 +459,7 @@
 @media(max-width:760px){
 .customer-workspace .customer-order-summary,.customer-workspace .customer-agent-checkout,.customer-workspace .customer-payment-card{padding-top:18px;padding-bottom:18px}
 .customer-workspace .customer-order-summary h3{margin:0 0 8px}
-/* The chosen entry above the button already names the data, the days and the price. */
+/* The chosen entry above the button already names the data, the days and the price; the line below it names the phones. */
 .customer-workspace .customer-order-summary.has-bundle{display:none}
 .customer-workspace .customer-order-summary .customer-private-note{margin-top:8px}
 .customer-workspace .customer-agent-checkout>p:first-child,.customer-workspace .customer-payment-card>.form-grid:first-child{margin-top:0}
@@ -489,3 +489,5 @@
 .customer-workspace .customer-recovery-secret>p:last-child{margin:12px 0 0}
 .customer-workspace .customer-opened-with-key{max-width:720px}
 .customer-workspace :is(.customer-recovery-key,.customer-use-recovery-key) p[role="alert"]{color:#a3321f}
+/* Beside the summary, which names the phones itself. */
+@media(min-width:761px){.customer-workspace .customer-cash-phones{display:none}}

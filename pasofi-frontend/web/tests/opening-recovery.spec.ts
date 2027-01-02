@@ -87,7 +87,7 @@ for (const screen of ['wifi', 'usage', 'history', 'account', 'voucher']) test(`$
   await expect(notice).toHaveCount(0);
   await expect(signIn(page)).toHaveCount(0);
   if (screen === 'wifi') await expect(main.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
-  if (screen === 'usage') { await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB'); await expect(page.locator(`[data-entitlement-id="${entitlementId}"]`)).toBeVisible(); }
+  if (screen === 'usage') { await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB'); await expect(page.locator('.usage-note')).toContainText(/Expires|Start by/); }
   if (screen === 'history') await expect(sections(page).getByRole('button', { name: 'Purchases', exact: true })).toBeVisible();
   if (screen === 'account') await expect(main.getByText('customer@example.invalid')).toBeVisible();
   if (screen === 'voucher') await expect(main.getByText('Keep your code private.', { exact: true })).toBeVisible();

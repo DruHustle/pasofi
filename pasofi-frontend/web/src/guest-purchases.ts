@@ -1,6 +1,7 @@
 import { api, apiRead } from './api';
 import { cashCodeOpen, purchaseUnderWay } from './purchase-notes';
 import type { UsageSnapshot } from './usage-contract';
+import { returnCodeOf } from './return-code';
 
 type Placed = { id: string; status: string; ecocash_manual_state?: string | null };
 type Attempt = { state: string; createdAt?: string };
@@ -16,6 +17,11 @@ export async function guestHasBundle(signal: AbortSignal): Promise<boolean> {
     return usable(await api<UsageSnapshot>('/api/usage', { signal }))
       || (await api<{ invoices: { pairingId?: string }[] }>('/api/customer/invoices?limit=100', { signal })).invoices.some(invoice => invoice.pairingId);
   } catch { return false; }
+}
+
+/** Whether this guest's code is for several phones. It stops working once the guest signs up, so that is said before. Without an answer the page says nothing about it. */
+export async function guestSharesCode(signal: AbortSignal): Promise<boolean> {
+  try { return returnCodeOf((await api<{ entitlements: Parameters<typeof returnCodeOf>[0] }>('/api/access', { signal })).entitlements, Date.now())?.shared === true; } catch { return false; }
 }
 
 /**

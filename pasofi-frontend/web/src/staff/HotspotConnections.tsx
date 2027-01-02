@@ -45,10 +45,9 @@ export default function HotspotConnections() {
     {snapshot && (snapshot.connections.length ? <ul className="inventory-list" aria-label="Open hotspot connections">
       {snapshot.connections.map(connection => <li key={connection.id}><div>
         <strong>{connection.siteName ?? 'Unregistered site'}</strong>
-        <span>{connection.recent ? 'Recent accounting' : 'No recent accounting'}</span>
+        {!connection.recent && <span>No recent report</span>}
         {(connection.phonesAllowed ?? 1) > 1 && <span>{connection.phonesOnline ?? 0} of {connection.phonesAllowed} phones online</span>}
         <small>Connected {staffDate(connection.startedAt)} · Last report {staffDate(connection.lastAccountingAt ?? connection.startedAt)}</small>
-        <small>{new Intl.NumberFormat().format(BigInt(connection.chargedBytes))} bytes recorded</small>
       </div></li>)}
     </ul> : <p>Nobody is connected right now.</p>)}
     {snapshot?.truncated && <p>Only the newest 100 are shown.</p>}

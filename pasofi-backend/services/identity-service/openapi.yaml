@@ -55,7 +55,10 @@ paths:
         '204':
           description: No valid session during an optional restore check
         '401':
-          description: No valid session during a strict session read
+          description: >-
+            No valid session during a strict session read. onesa_sign_in_required when the account behind this cookie is
+            opened by its sign-in, with guest=true when this was a guest's session until an account was made for that guest.
+            The optional restore check gives the same answer.
         '503':
           description: Identity unavailable
     post:

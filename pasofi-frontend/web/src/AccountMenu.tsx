@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ApiError, hotspotPortal } from './api';
 import type { CustomerTab } from './CustomerAccess';
 import Icon, { type IconName } from './Icon';
+import { guestSharesCode } from './guest-purchases';
 import { followOnesaLogout } from './onesa-browser-logout';
 import { signOutStaffIfSignedIn, StaffRequestOpenError } from './staff-sign-out';
 import { roleNames, useStaffHere } from './staff-here';
@@ -122,14 +123,21 @@ export default function AccountMenu({ session, onSession, current, open, help, s
   async function enter() {
     if (busy) return;
     setBusy('enter'); setError('');
-    const left = screenChanged();
+    const left = screenChanged(), shares = session === 'guest' && !accountKnown() && sharesCode();
     try {
       const entry = await accountEntryAvailability(false);
       if (!entry.signIn) throw Error('sign_in_unavailable');
       // Without its own sign-up, the service registers new customers elsewhere; the Account screen links there.
       if (!entry.signup && !accountKnown() && !hotspotPortal) { setBusy(''); close(false); open('recovery', trigger.current!); return; }
+      // A code that other phones use ends with the sign-up. The Account screen says so beside its button.
+      if (entry.signup && !accountKnown() && await shares && !left()) { setBusy(''); close(false); open('recovery', trigger.current!); return; }
       if (!await startProductSignIn(false, currentCustomerScreen, false, session === 'guest', entry.signup && !accountKnown(), left)) setBusy('');
     } catch (problem) { setError(signInProblem(problem, 'Sign-up and sign-in are unavailable right now. Try again.', session === 'guest')); setBusy(''); }
+  }
+  /** On a slow line nobody waits long for a word that only some need. */
+  async function sharesCode() {
+    const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 4_000);
+    try { return await guestSharesCode(controller.signal); } finally { clearTimeout(timer); }
   }
   async function signOut() {
     if (busy) return;

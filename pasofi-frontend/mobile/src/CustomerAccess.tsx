@@ -7,7 +7,7 @@ import { cashCodeUrl } from './cash-code';
 import { api, ApiError, apiRead, readPatiently, usesNativeCustomerApi } from './api';
 import { useKeepAsking } from './keep-asking';
 import { guestHasBundle } from './guest-purchases';
-import { accountKnown, readCustomerSession, ensureCustomerSession, announceSessionChange, clearSessionSecrets, forgetAccount, guestOpened, guestRenewalDue, guestWasHere, memberHere, noteGuest, renewGuestSession, type CustomerSession } from './session';
+import { accountKnown, noteOnlyHere, readCustomerSession, ensureCustomerSession, announceSessionChange, clearSessionSecrets, forgetAccount, guestOpened, guestRenewalDue, guestWasHere, memberHere, noteGuest, renewGuestSession, type CustomerSession } from './session';
 import { type Capabilities, type Product, type Site, type CashEvidence, bundleTerms, cashDescription, finishMutation, isSavedMutation, localDate, messageFor, money, mutationIntent, phoneCount, phonesAfter, phonesAtOnce, refused, bundleDuration, storageFault } from './business';
 import { endsIn, hasEnded } from './page-clock';
 import { forgetCashReference, keepCashReference, restoreCashReference } from './cash-reference';
@@ -15,7 +15,8 @@ import { AccountSafety } from './AccountClosure';
 import ConfirmEmail from './ConfirmEmail';
 import NetworkAccess, { automaticReconnectWaitMs, useConfirmedHotspot, type ConnectRequest } from './NetworkAccess';
 import { useThisPhone } from './this-phone';
-import ReturnCode, { returnCodeOf, unfinished } from './ReturnCode';
+import ReturnCode from './ReturnCode';
+import { codeEnds, returnCodeOf, unfinished } from './return-code';
 import { PolicyNotice } from './Policies';
 import { InvoiceDeliveryFields, InvoiceDownload, InvoiceHistory } from './InvoiceActions';
 import { type InvoiceDelivery, invoiceIdPattern, invoiceDeliveryError, invoiceDeliveryPayload } from './invoice-delivery';
@@ -131,6 +132,8 @@ function withUsage(item: Entitlement, snapshot: UsageSnapshot | null): Entitleme
   // must not roll back a newer usage snapshot (or vice versa).
   return update ? { ...item, consumed_bytes: BigInt(update.consumed_bytes) > BigInt(item.consumed_bytes) ? update.consumed_bytes : item.consumed_bytes, activated_at: item.activated_at ?? update.activated_at, revoked_at: item.revoked_at ?? update.revoked_at } : item;
 }
+/** Bundles that still count: the running one and those after it. */
+const bundlesIn = ({ totals, timeOnly }: UsageSnapshot) => totals.bundleCount + (timeOnly?.active.length ?? 0) + (timeOnly?.queued.length ?? 0);
 /** The bundles that the balance counts and this list does not show, as "1 of 3". Empty when it shows them all. */
 function unlisted(list: Entitlement[], { asOf, totals, timeOnly }: UsageSnapshot) {
   const at = Date.parse(asOf), timed = [...timeOnly?.active ?? [], ...timeOnly?.queued ?? []];
@@ -159,6 +162,8 @@ const cashClosed = (error: unknown) => error instanceof ApiError && ['cash_sales
 const openingUnanswered = 'PasoFi could not be reached. Trying again…';
 /** For a guest whose session has ended: they have no login, and their bundle is where they paid last. */
 const guestEndedText = 'This app no longer shows your bundle. Use the phone or browser where you last paid, or sign in.';
+/** The guest who was here has an account now, made on another phone with the same code. It says no more than this app knows. */
+const inAccount = (bundle: boolean, online: boolean) => `${bundle ? 'This bundle' : 'What you had here'} is now in an account.${online ? ' This phone stays online.' : ''} Sign in to see it here.`;
 
 export default function CustomerAccess({ close, capabilities, selectedBundle = null, requestedBundleId = null, initialTab = 'access', onNavigate, onBuyData, onKeepBundle, onSignIn, onUnconfirmedEmail, authEntry, staffEntryDue, startConnect = false, onStartConnect, paidWaiting: readyBundle = null, severalPhones = false }: { /** Bundles for several phones at once are on sale. */ severalPhones?: boolean; close: () => void; capabilities: Capabilities; selectedBundle?: Product | null; requestedBundleId?: string | null; initialTab?: CustomerTab; onNavigate?: (tab: CustomerTab, bundleId?: string) => void; onBuyData?: () => void; onKeepBundle?: () => void; onSignIn?: () => void; onUnconfirmedEmail?: (email: string) => void; authEntry?: ReactNode; staffEntryDue?: boolean; startConnect?: boolean; onStartConnect?: () => void; paidWaiting?: PaidWaiting | null }) {
   const [upgradeRequired, setUpgradeRequired] = useState(false);
@@ -168,6 +173,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     invalidateAccount(); return true;
   }
   function customerMessage(error: unknown, fallback?: string, options?: { readOnly?: boolean }) {
+    // The screen says where that bundle is. "Sign in again" is for somebody who has signed in before.
+    if (movedText.current && error instanceof ApiError && error.code === 'onesa_sign_in_required') return '';
     if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) setUpgradeRequired(true);
     return endGuest(error) ? guestEndedText : messageFor(error, fallback, options);
   }
@@ -180,6 +187,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   // purchase creates the customer, because the payment methods are then read again.
   const checkoutWallet = useRef<Wallet | null>(null);
   const [memberSignInRequired, setMemberSignInRequired] = useState(false);
+  // What this app had of a guest when their session ended, and what it says once it knows that an account holds it now.
+  const atHand = useRef({ bundle: false, online: false }), movedText = useRef(''), [askingWhere, setAskingWhere] = useState(false);
   // Extending a guest session stops every other request, so purchase options wait for it.
   const [renewing, setRenewing] = useState(false), renewingNow = useRef(false);
   // Why nobody knows yet who is here. The screen says so and keeps asking; until then it claims neither that somebody is signed in nor that nobody is.
@@ -195,6 +204,10 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [openedAt, setOpenedAt] = useState<number | null>(null);
   // A bundle that was paid with a cash code just now: the code that brings it back is shown with it, once.
   const [paidCode, setPaidCode] = useState('');
+  // The bundle added last, so that it is not taken for the one that runs before it.
+  const [added, setAdded] = useState('');
+  // "Your bundle is back" waits while a connection of another phone is open or ending.
+  const backWaits = useRef(false);
   useEffect(() => tab === 'wifi' ? () => setPaidCode('') : undefined, [tab]);
   // The voucher was certainly not redeemed. Counted, so that the same answer to a second try is shown again.
   const [failure, setFailure] = useState({ text: '', times: 0 });
@@ -356,17 +369,33 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   /** Drops everything that belongs to the customer who was here. */
   function clearCustomer() {
     orderRecord.current = null; clearAgentPurchase();
-    ++generation.current; ++profileRevision.current; ownerRef.current = null; lastUsage.current = null; missing.current = '';
+    ++generation.current; ++profileRevision.current; ownerRef.current = null; lastUsage.current = null; missing.current = ''; movedText.current = '';
     if (live.current) { setSessionProfile(null); setMemberSignInRequired(false); setReopened(null); setOpenedAt(null); setFirstUsed(''); setPaidCode('');
       setUpgradeRequired(false); setOwner(null); setAccess([]); setBundleListUnavailable(false); setNextOffset(null); setReceipt(null); setPaidNow(false); setPaidFound(null); setPaidWaiting(false); askForPaid(); setAdding(false); connectLater(null); setVoucherCode(''); setPairing(null); setPairingState(''); setReferencePending(false); setCodeBundleId(''); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); setPayerMsisdn(''); setEcocashPayment(null); setEcocashManual(null); setPendingEcoCash(null); setCheckoutPending(false); setInvoiceDelivery({ channel: 'download' }); setRecoveryReminder(false); setBusy(false); setLoading(false); setUnanswered(''); }
   }
-  function invalidateAccount(expectedOwner?: string) {
+  /** That guest has an account now. What was here opens with its sign-in. */
+  function wentIntoAccount({ bundle, online } = { bundle: false, online: false }) {
+    movedText.current = inAccount(bundle, online); setMemberSignInRequired(true); setMessage(shown => shown === guestEndedText ? '' : shown);
+  }
+  /** Only the sign-in service knows whether the guest ended because an account was made. */
+  async function askWhere(held: typeof atHand.current) {
+    const revision = generation.current; setAskingWhere(true);
+    const error: unknown = await readCustomerSession().then(() => null, reason => reason);
+    if (!live.current) return;
+    if (isCurrent(revision) && !ownerRef.current && error instanceof ApiError && error.code === 'onesa_sign_in_required') wentIntoAccount(held);
+    setAskingWhere(false);
+  }
+  function invalidateAccount(expectedOwner?: string, reason?: unknown) {
     // Signing out ends every check still under way. Only the confirmed sign-out clears this screen and leaves it.
     if (signingOut.current) return;
     if (expectedOwner && ownerRef.current !== expectedOwner) return;
-    const guest = guestHere();
+    const guest = guestHere(), held = atHand.current;
     clearCustomer(); clearSessionSecrets();
-    if (guest) { noteGuest(true); if (live.current) showProblem(guestEndedText); }
+    if (guest) {
+      noteGuest(true); if (!live.current) return;
+      if (reason instanceof ApiError && reason.code === 'onesa_sign_in_required') return wentIntoAccount(held);
+      showProblem(guestEndedText); void askWhere(held);
+    }
     else if (live.current) setMessage('You are signed out. Sign in to see your bundles.');
   }
   /** A good answer is here, so what went wrong while the page opened is over. */
@@ -388,11 +417,12 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const usage = useLiveUsage(owner, ['access', 'wifi'].includes(tab) && !leaving && !upgradeRequired, visibleIds.length ? visibleIds : access.slice(0, 100).map(item => item.id), mergeUsage, invalidateAccount, upgradeRequired);
   useConfirmedHotspot(usage.snapshot, usage.fresh);
   const [thisPhone, notThisPhone] = useThisPhone(usage.snapshot, openedAt);
+  atHand.current = { bundle: access.some(item => unfinished(item, now)), online: usage.fresh && usage.snapshot?.session?.connected === true && thisPhone === 'yes' };
   // Changes when a session starts, is confirmed, counts its first data or ends, not when one router report is late.
   const connectionKey = usage.snapshot ? `${usage.snapshot.session?.grantId ?? 'none'}:${usage.snapshot.session?.state ?? ''}:${(usage.snapshot.session?.chargedBytes ?? '0') !== '0'}` : null;
   function remember(session: CustomerSession, profileRequest: number) {
     ownerRef.current = session.customerId; confirmedAt.current = performance.now();
-    if (live.current) { setMemberSignInRequired(false); setOwner(session.customerId); if (profileRevision.current === profileRequest) { knownGuest.current = session.guest === true ? session.customerId : null; setSessionProfile(session); } }
+    if (live.current) { setMemberSignInRequired(false); movedText.current = ''; setOwner(session.customerId); if (profileRevision.current === profileRequest) { knownGuest.current = session.guest === true ? session.customerId : null; setSessionProfile(session); } }
   }
   useEffect(() => { if (usage.upgradeRequired) setUpgradeRequired(true); }, [usage.upgradeRequired]);
   async function identity(create = false, opening?: { quick: boolean; renew: boolean }) {
@@ -415,8 +445,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     } catch (error) {
       if (isCurrent(revision)) { ++profileRevision.current; setSessionProfile(null); }
       // While the screen opens, an account may have been started on it. An answer from before that says nothing about it.
-      if (error instanceof ApiError && error.status === 401 && isCurrent(revision) && (opening ? known : !creating || ownerRef.current)) invalidateAccount();
-      if (error instanceof ApiError && error.code === 'onesa_sign_in_required' && live.current) { setMemberSignInRequired(true); setMessage(''); }
+      if (error instanceof ApiError && error.status === 401 && isCurrent(revision) && (opening ? known : !creating || ownerRef.current)) invalidateAccount(undefined, error);
+      if (error instanceof ApiError && error.code === 'onesa_sign_in_required' && live.current) { if (!movedText.current && opening && !known && (error.guest || guestWasHere())) wentIntoAccount(); else setMemberSignInRequired(true); setMessage(''); }
       if (creating && error instanceof ApiError && error.status === 401 && error.code !== 'onesa_sign_in_required') throw new ApiError(400, 'cookie_not_kept');
       throw error;
     }
@@ -512,7 +542,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       await loadAccess(id, revision);
     } catch (error) {
       if (!isCurrent(revision)) return;
-      if (error instanceof ApiError && error.status === 401) { invalidateAccount(id); return; }
+      if (error instanceof ApiError && error.status === 401) { invalidateAccount(id, error); return; }
       setBundleListUnavailable(true);
       if (!codeProblem) showProblem(missedOpening.current = customerMessage(error, openingUnanswered, { readOnly: true }));
     } finally { if (isCurrent(revision)) setLoading(false); }
@@ -718,6 +748,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         throw error;
       });
       if (!result.entitlementId) throw Error('invalid_redemption');
+      if (isCurrent(revision)) setAdded(result.entitlementId);
       // The answer names the guest this phone acts as now. Only an older service leaves that out, and then the session tells.
       const session: CustomerSession | null = !entered || !unowned ? null : result.customerId ? { customerId: result.customerId, guest: true }
         : isCurrent(revision) ? await readPatiently(readCustomerSession, () => !isCurrent(revision)).catch(error => { if (result.replayed) throw error; return null; }) : null;
@@ -1214,6 +1245,9 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   // While a code is waiting for the agent, or its receipt is open, that is the whole screen.
   const pairingOpen = !replacingCode && !!pairing && pairingState === 'pending' && !hasEnded(pairingOpenUntil.current);
   const running = access.some(item => item.activated_at && unfinished(item, now));
+  // A bundle that was added while another one runs starts after that one, whatever the phone does.
+  const startsLater = access.some(item => item.id !== added && item.id !== payment?.entitlementId && item.activated_at && unfinished(item, now));
+  const whenItStarts = (text: string) => startsLater ? text.replace('Its time starts when you first connect.', 'It starts when your present bundle ends.').replace('Your bundle’s time starts when you first connect.', 'Your new bundle starts when your present bundle ends.') : text;
   const bundleStart = phoneCount(product) && running ? 'Starts when your present bundle ends.' : !phoneCount(product) && product && isTimeOnly(product) ? 'Starts after the bundles before it. Its time then runs without a break.' : 'Your bundle’s time starts when you first connect.';
   const titles: Record<CustomerTab, string> = { access: 'Your usage', wifi: 'Connect to Wi-Fi', history: 'History', voucher: capabilities.vouchers ? 'Redeem a voucher' : 'Vouchers paused', receipt: agentPurchaseAvailable ? 'Buy with an agent' : 'Private receipts', purchase: 'Checkout', recovery: 'Your account' };
   const subtitle = tab === 'voucher' && !capabilities.vouchers ? 'Keep your code to redeem when service resumes.' : '';
@@ -1309,9 +1343,17 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const returnCode = owner && guest && capabilities.vouchers ? returnCodeOf(access, serverNow) : null, openedPhones = sharedPhones(balance);
   // A bundle paid by card or EcoCash has no code, so a guest brings it to the other phones with an account.
   const onlyByAccount = !!owner && guest && !returnCode && access.some(item => unfinished(item, serverNow) && (phoneCount(item) ?? 1) > 1);
+  // Noted for when PasoFi cannot be reached: what was paid here without a code, or is being paid, needs an account before the hotspot's own window knows it.
+  const withoutCodeUntil = guest && !returnCode?.alone ? Math.max(0, ...access.filter(item => unfinished(item, serverNow)).map(item => item.activated_at ? Date.parse(item.activated_at) + item.validity_seconds * 1000 : Date.parse(item.start_by))) : 0;
+  const beingPaid = guest && (paymentUndecided || paymentVerified && !access.some(item => item.id === payment?.entitlementId)), listed = !loading && !bundleListUnavailable;
+  useEffect(() => {
+    if (withoutCodeUntil || beingPaid) noteOnlyHere(Math.max(withoutCodeUntil, beingPaid ? Date.now() + unfinishedOrderMs : 0));
+    else if (guest && listed) noteOnlyHere(0);
+  }, [guest, listed, withoutCodeUntil, beingPaid]);
   // Only this app holds the bundle, and the hotspot's own window is another place. A new account takes it along; one that exists cannot.
   const known = accountKnown() && !onlyByAccount;
-  const keepReminder = (recoveryReminder || onlyByAccount) && guest && !ended && <aside className="notice customer-recovery-reminder">
+  // Somebody with a code keeps the bundle with it. Only a code that is not enough by itself leaves the reminder, and never beside it.
+  const keepReminder = (recoveryReminder || onlyByAccount) && guest && !ended && !returnCode?.alone && <aside className="notice customer-recovery-reminder">
     <p>{onlyByAccount ? 'For your other phones, sign up here, then sign in there.' : 'Without an account, this bundle stays on this phone.'}</p>
     <button type="button" className={known ? 'text-button' : 'secondary'} onClick={onKeepBundle ?? (() => selectTab('recovery'))}>Sign up</button>
   </aside>;
@@ -1321,7 +1363,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     <small>Order {order.id.slice(0, 8)}{order.agentCheckout ? ` · Agent checkout · ${order.agentCheckout.siteName}` : ''}</small>
     {paymentVerified ? <>
       <SuccessMark />
-      <p role="status">{payment.simulation ? 'Simulated payment' : 'Payment'} received. Your bundle’s time starts when you first connect.</p>
+      <p role="status">{whenItStarts(`${payment.simulation ? 'Simulated payment' : 'Payment'} received. Your bundle’s time starts when you first connect.`)}</p>
       <button className="primary" onClick={() => connectNow(false)}>{capabilities.networkAccess ? 'Connect to Wi-Fi' : 'View my bundle'}<CustomerGlyph name="arrow" /></button>
       {keepReminder}
     </> : ecocashStep ? <><EcoCashPay payment={ecocashStep} busy={busy} submit={submitApprovalCode} copy={text => Clipboard.write({ string: text })} support={<WhatsAppHelp />} />{keepReminder}</>
@@ -1336,23 +1378,31 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       : !paymentUndecided && <div className="quote-expiry"><p>This price is held until {localDate(order.quote_expires_at)}.</p><button className="secondary" disabled={busy} onClick={expireUnusedQuote}>Cancel this unpaid checkout</button></div>)}
     {paymentSettled && <button className="secondary" disabled={busy} onClick={() => { orderRecord.current = null; clearAgentPurchase(); setOrder(null); setPayment(null); setPaymentWatch(null); setRedirectUrl(''); setStripePayment(null); setEcocashManual(null); restoredMethod.current = ''; setInvoiceDelivery({ channel: 'download' }); setMessage(''); }}>Buy another bundle</button>}
   </div>;
+  // The balance above tells everything about one bundle that is not over. A list repeats it only under History.
+  const onlyBundle = balance && access.length === 1 && nextOffset === null && !bundleListUnavailable && unfinished(access[0], serverNow) && bundlesIn(balance) === 1 ? access[0] : undefined;
   const bundleList = (history = false) => upgradeRequired || (!history && access.length === 0 && !bundleListUnavailable) ? null : <section className="workspace-card customer-bundles-panel">
     <div className="workspace-section-head"><div><h3>{history ? 'Bundle history' : 'Your bundles'}</h3></div>{owner && (history || bundleListUnavailable) && <button className="text-button" disabled={busy} onClick={() => reloadBundles()}>Refresh bundles</button>}</div>
     {bundleListUnavailable && <p className="notice" role="status">Your bundle list could not be refreshed.</p>}
     {access.length === 0 ? !bundleListUnavailable && !loading && <div className="customer-empty-state"><span className="customer-empty-icon"><CustomerGlyph name="history" /></span><h4>No bundle activity yet.</h4></div> : <ul className="access-list customer-bundle-list" ref={accessList}>{access.map(item => <li key={item.id} data-entitlement-id={item.id}>
       <div className="customer-bundle-row"><span className="customer-record-icon"><CustomerGlyph name="wifi" /></span><div><strong>{bundleTerms(item, item.validity_seconds)}</strong><span>{accessState(item, history)}</span></div></div>
       <small>{dataAmount(item.consumed_bytes)} used · {item.activated_at ? `Activated ${localDate(item.activated_at)}` : `Start by ${localDate(item.start_by)}`}</small>
-      {history && <small>Bundle reference: {item.id}</small>}
     </li>)}</ul>}
     {nextOffset !== null && <button className="secondary" disabled={busy} onClick={() => reloadBundles(true)}>Show more bundles</button>}
   </section>;
   // A payment made on this very screen is followed here and connects by itself, so the card stays out of its way.
   const showReady = !!readyBundle && !!owner && !upgradeRequired && (tab === 'receipt' ? readyBundle.redeemed || !pairing && !receipt : tab === 'purchase' && !paymentSent && !paymentVerified);
+  const codeOnConnect = returnCode && (returnCode.shared || !!paidCode && access.some(item => item.id === paidCode && item.returnCode));
   const returnCodeLine = returnCode && <ReturnCode key={returnCode.code} code={returnCode.code} alone={returnCode.alone} copy={text => Clipboard.write({ string: text })} />;
-  // The bundle may be online on another phone. Then "Your bundle is back" is not the first thing to know, and not a success yet.
-  const notOnlineHere = tab === 'wifi' && balance?.session?.connected === true && thisPhone !== 'yes';
+  // The bundle may be online on another phone. Then "Your bundle is back" is not the first thing to know. It waits until this phone has it, also while the Wi-Fi moves.
+  // Only then is it a success with a tick.
+  const onlineHere = balance?.session?.connected === true && thisPhone === 'yes', endsElsewhere = !!balance?.session && !onlineHere && (balance.session.connected || balance.session.disconnectRequested);
+  if (message !== bundleBack || onlineHere) backWaits.current = false; else if (endsElsewhere) backWaits.current = true;
+  const notOnlineHere = tab === 'wifi' && backWaits.current, good = message === success && (message !== bundleBack || onlineHere);
   const firstUsedLine = firstUsed && message === bundleBack && <p className="customer-first-used">{openedPhones && `This bundle works on ${phonesAtOnce(openedPhones.allowed)}. `}First used on {firstUsed}. Not you? Please <a href="tel:+263715092221">call PasoFi</a>.</p>;
-  const connectionPanel = owner && !upgradeRequired && <NetworkAccess connect={connect} onConnectHandled={() => setConnect(null)} onConnectLater={connectLater} resuming={!!lineWait?.shown && now < lineWait.until} bundleComing={busy || adding || paidUnknown} endGuest={endGuest} thisPhone={thisPhone} onNotThisPhone={notThisPhone} onOnline={() => setMessage(shown => shown === success ? '' : shown)} customerId={owner} capabilities={capabilities} usage={usage.snapshot} fresh={usage.fresh} unverified={usage.unconfirmed || usage.status === 'offline'} refreshing={usage.refreshing} refresh={usage.refresh} onUpgradeRequired={() => setUpgradeRequired(true)} onBuyData={buyData} reminder={keepReminder} />;
+  const connectionPanel = owner && !upgradeRequired && <NetworkAccess connect={connect} onConnectHandled={() => setConnect(null)} onConnectLater={connectLater} resuming={!!lineWait?.shown && now < lineWait.until} bundleComing={busy || adding || paidUnknown} endGuest={endGuest} thisPhone={thisPhone} onNotThisPhone={notThisPhone} onOnline={() => setMessage(shown => shown === success && shown !== bundleBack && !startsLater ? '' : shown)} back={message === bundleBack || !!message && startsLater && good} customerId={owner} capabilities={capabilities} usage={usage.snapshot} fresh={usage.fresh} unverified={usage.unconfirmed || usage.status === 'offline'} refreshing={usage.refreshing} refresh={usage.refresh} onUpgradeRequired={() => setUpgradeRequired(true)} onBuyData={buyData} reminder={!codeOnConnect && keepReminder} />;
+  const goOnWithout = <button className="text-button" disabled={busy} onClick={() => void logout(close)}>Continue without signing in</button>;
+  // What a family with one code has to know before one of them signs up. With an account known here the button signs in instead.
+  const codeStops = guest && !!returnCode?.shared && !accountKnown();
   return <section className="workspace customer-workspace" aria-labelledby="customer-heading" aria-busy={busy} data-screen={tab}>
     {upgradeRequired && <AllowanceUpgrade owner={owner} verify={identity} invalid={invalidateAccount} recover={() => selectTab('recovery')} invoices={owner && capabilities.invoices ? <section className="workspace-card"><h3>Your paid invoices</h3><InvoiceHistory key={owner} scope="customer" ownerKey={owner} verify={identity} /></section> : null} />}
     {flow && <button className="pf-back" onClick={onBuyData ?? close} aria-label="Back to bundles"><span aria-hidden="true">←</span> Bundles</button>}
@@ -1360,16 +1410,16 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {showReady && <ReadyBundle bundle={readyBundle} connect={() => { askForPaid(true); connectNow(true); }} />}
     {sectionNavigation}
     {capabilities.demo && <p className="notice customer-demo-notice">Demonstration. Nothing here is really paid, sent or connected.</p>}
-    {loading && <div className="customer-loading" role="status"><span className="customer-loading-dot" />Checking your account…</div>}
+    {(loading || askingWhere) && <div className="customer-loading" role="status"><span className="customer-loading-dot" />Checking your account…</div>}
     {unknown && !loading && <p className="feedback feedback-problem" role="status">{unanswered}</p>}
-    {message && (showWaiting || message !== waitingNote.current) && !(notOnlineHere && message === bundleBack) && <p ref={feedback} key={message === failure.text ? `failed-${failure.times}` : message === success ? message : 'message'} className={message === failure.text ? 'feedback feedback-failed' : message === problem || ended ? 'feedback feedback-problem' : message === success ? 'feedback feedback-success' : 'feedback'} role="status">{message === failure.text ? <FailureMark /> : message === success && <SuccessMark />}{ended || message}</p>}
+    {message && !(askingWhere && message === guestEndedText) && (showWaiting || message !== waitingNote.current) && !(notOnlineHere && message === bundleBack) && <p ref={feedback} key={message === failure.text ? `failed-${failure.times}` : good ? message : 'message'} className={message === failure.text ? 'feedback feedback-failed' : message === problem || ended ? 'feedback feedback-problem' : good ? 'feedback feedback-success' : 'feedback'} role="status">{message === failure.text ? <FailureMark /> : good && <SuccessMark />}{ended || whenItStarts(message)}</p>}
     {!notOnlineHere && firstUsedLine}
     {paidWaiting && (tab === 'wifi' || tab === 'access') && <p className="feedback" role="status">{paidBundleWaiting}</p>}
-    {!checking && !owner && memberSignInRequired && <div className="notice customer-session-notice"><p>You are signed out. <button className="text-button" disabled={busy} onClick={() => void logout(close)}>Continue without signing in</button></p>{authEntry}</div>}
+    {!checking && !askingWhere && !owner && memberSignInRequired && <div className="notice customer-session-notice">{movedText.current ? <p role="status">{movedText.current}</p> : <p>You are signed out. {goOnWithout}</p>}{authEntry}{movedText.current && goOnWithout}</div>}
     {/* Buying and redeeming need no account, so those screens go straight to the task. */}
     {/* Account offers it also while nobody knows who is here, but says nothing about it. */}
     {unknown && !loading && tab === 'recovery' && authEntry && !memberHere() && <div className="notice customer-session-notice">{authEntry}</div>}
-    {!checking && !owner && !memberSignInRequired && tab !== 'purchase' && tab !== 'receipt' && tab !== 'voucher' && <div className="notice customer-session-notice">{tab !== 'wifi' && <p>You are not signed in.</p>}{authEntry}</div>}
+    {!checking && !askingWhere && !owner && !memberSignInRequired && tab !== 'purchase' && tab !== 'receipt' && tab !== 'voucher' && <div className="notice customer-session-notice">{tab !== 'wifi' && <p>You are not signed in.</p>}{authEntry}</div>}
     {showPurchaseOptions && <>
       {catalogueLoading && <p role="status">Loading purchase options…</p>}
       {catalogueError && <div className="notice"><p role="alert">Purchase options could not be loaded.</p><button className="secondary" disabled={busy || catalogueLoading} onClick={() => { if (message === problem) setMessage(''); setProblem(''); setCatalogueAttempt(value => value + 1); askWhoIsHere(); }}>Retry purchase options</button></div>}
@@ -1382,17 +1432,17 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {showWaiting && pendingEcoCash && !order && !checkoutPending && !upgradeRequired && <button className="customer-pending-checkout" disabled={busy} onClick={openPendingEcoCash}><CustomerGlyph name="receipt" /><span><strong>{pendingEcoCashText(pendingEcoCash.ecocash_manual_state).title}</strong><small>{pendingEcoCashText(pendingEcoCash.ecocash_manual_state).detail}</small></span><CustomerGlyph name="arrow" /></button>}
 
     {tab === 'access' && owner && <>
-      <LiveUsage usage={usage} neverStarted={neverStartedText}>
+      <LiveUsage usage={usage} only={onlyBundle && !isTimeOnly(onlyBundle) ? onlyBundle : undefined} neverStarted={neverStartedText}>
         <PhonesOnBundle usage={usage} connect={capabilities.networkAccess ? () => connectNow(false) : undefined} endGuest={endGuest} />
       </LiveUsage>
       {returnCodeLine}
-      {(readyTab === 'access' || onlyByAccount) && keepReminder}
-      {bundleList()}
+      {(readyTab === 'access' || onlyByAccount) && !returnCode && keepReminder}
+      {!onlyBundle && bundleList()}
       {!guest && <CustomerActivity connection={connectionKey} owner={owner} verify={identity} invalid={invalidateAccount} onLoaded={serviceAnswers} onUpgradeRequired={() => setUpgradeRequired(true)} />}
     </>}
 
     {tab === 'wifi' && emptyPhone && capabilities.vouchers && <section className="workspace-card customer-voucher-back">
-      <p>Had a bundle on this phone?</p>
+      <p>Have a code?</p>
       <button className="secondary" onClick={() => selectTab('voucher')}>Enter voucher code</button>
     </section>}
 
@@ -1400,8 +1450,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {/* Until the paid bundle is added, that panel would only say to buy one. */}
       {owner ? !paidWaiting && <div className="customer-detail-grid">{connectionPanel}</div> : !checking && <button className="text-button customer-browse-link" onClick={buyData}>Browse bundles<CustomerGlyph name="arrow" /></button>}
       {notOnlineHere && firstUsedLine}
-      {returnCode && (returnCode.shared || paidCode && access.some(item => item.id === paidCode && item.returnCode)) && returnCodeLine}
-      {unconfirmedEmail && <ConfirmEmail short key={unconfirmedEmail} email={unconfirmedEmail} />}
+      {codeOnConnect && returnCodeLine}
     </>}
 
     {tab === 'history' && <><CustomerActivity gate owner={owner} verify={identity} invalid={invalidateAccount} onLoaded={serviceAnswers} onUpgradeRequired={() => setUpgradeRequired(true)}>
@@ -1409,20 +1458,20 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {receipt && <section className="customer-history-record"><div><h3>{receipt.sale.simulation ? 'Latest demo receipt' : 'Latest agent receipt'}</h3><strong>{money(receipt.sale.priceMinor, receipt.sale.currency)} · {bundleTerms(receipt.sale, receipt.sale.validitySeconds)}</strong><small>{receipt.sale.siteName} · {cashDescription(receipt.sale.payment, receipt.sale.simulation)}</small></div><div className="customer-history-record-actions"><button className="secondary" onClick={() => selectTab('receipt')}>View private receipt</button>{owner && capabilities.invoices && <InvoiceDownload scope="customer" ownerKey={owner} verify={identity} saleId={receipt.sale.id} disabled={busy} />}</div></section>}
       {order && <section className="customer-history-record"><div><h3>Recent checkout <span className="customer-status-tag">{paymentLabel}</span></h3><strong>{money(order.price_minor, order.currency)} · {orderTerms(order.bundle_id)}</strong><small>Order {order.id.slice(0, 8)}</small></div><div className="customer-history-record-actions"><button className="secondary" onClick={() => selectTab('purchase')}>View checkout status</button>{owner && capabilities.invoices && paymentVerified && <InvoiceDownload scope="customer" ownerKey={owner} verify={identity} orderId={order.id} disabled={busy} />}</div></section>}
       {bundleList(true)}
-    </CustomerActivity>{guest && !loading && usesNativeCustomerApi && authEntry}</>}
+    </CustomerActivity>{guest && !loading && usesNativeCustomerApi && <>{codeStops && <p>{codeEnds()}</p>}{authEntry}</>}</>}
 
     {tab === 'voucher' && !upgradeRequired && <section className="workspace-card customer-voucher-card">
       {!capabilities.vouchers ? <div className="customer-voucher-paused"><p className="notice" role="status">Voucher redemption is currently paused.</p><button className="secondary" onClick={buyData}>Browse bundles</button></div>
         : <VoucherForm code={voucherCode} onCode={code => { setVoucherCode(code); if (message === voucherFormatMessage) setMessage(''); }} invalid={message === voucherFormatMessage} busy={busy}
           blocked="The camera is off for PasoFi. Allow it in your device settings, then scan again. Or enter the code."
           onSubmit={redeem} onScanned={code => { setVoucherCode(code); void redeem(undefined, undefined, undefined, code); }} onProblem={text => text ? showProblem(text) : setMessage('')} />}
-      {capabilities.vouchers && !checking && noAccount && onSignIn && <div className="customer-voucher-account"><span>Have an account? Sign in first.</span><button type="button" className="text-button" onClick={onSignIn}>Sign up or sign in</button></div>}
+      {capabilities.vouchers && !checking && noAccount && onSignIn && <div className="customer-voucher-account"><span>{codeStops ? codeEnds() : 'Have an account? Sign in first.'}</span><button type="button" className="text-button" onClick={onSignIn}>Sign up or sign in</button></div>}
       <div className="customer-private-note"><CustomerGlyph name="shield" /><span>Keep your code private.{owner && !guest ? '' : ' It opens your bundle on any phone.'}</span></div>
       {capabilities.vouchers && !loading && owner && <p className="customer-voucher-help"><button type="button" className="text-button" onClick={() => selectTab('access')}>View my bundles</button></p>}
     </section>}
 
     {tab === 'receipt' && !upgradeRequired && <div className={agentPurchaseAvailable ? 'customer-checkout-layout' : undefined}><section className="workspace-card customer-agent-checkout">
-      {!agentCashPairingAvailable && !codeKept ? <div className="notice"><p role="status">{agentPurchaseAvailable ? 'Codes for agents are temporarily unavailable. Ask a PasoFi agent.' : 'Cash purchases are currently paused.'}</p><button className="secondary" onClick={() => selectTab('history')}>View purchase history</button></div> : <>{!pairingOpen && <><fieldset className="form-grid customer-cash-fields" disabled={busy || codeKept || catalogueLoading || catalogueError}><label>Cash bundle<select value={bundleId} onChange={event => chooseBundle(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id}>{bundleOptionLabel(item)}</option>)}</select></label></fieldset><div className="customer-pairing-action"><button type="button" className="primary" disabled={busy || (!codeKept && (!agentCashPairingAvailable || catalogueLoading || catalogueError || !product)) || pairingOpen} onClick={pair}>{codeKept && !pairing ? 'Get my code again' : 'Get a code for the agent'}<CustomerGlyph name="arrow" /></button></div>{product && <p>{bundleStart}</p>}</>}{pairing && codeBundleId === selection && pairingState !== 'cancelled' && <div className="pairing-card">{pairingOpen && <span>SHOW THIS TO YOUR AGENT</span>}{pairingOpen && <div className="pairing-qr"><QRCodeSVG value={cashCodeUrl(pairing.code)} size={192} level="M" marginSize={2} title="QR code for your agent" /></div>}{pairingOpen && <strong>{pairing.code}</strong>}<small>{pairingOpen ? 'Waiting for the agent · works for 5 minutes' : pairingState === 'ready' ? 'Receipt ready' : 'Code expired · get a new code'}</small>{pairing.quote && <p>{money(pairing.quote.priceMinor, pairing.quote.currency)}<br />{allowanceDataLabel(pairing.quote)} · {bundleDuration(pairing.quote.validitySeconds)}{phonesAfter(pairing.quote)}</p>}{referencePending && <button className="secondary" disabled={busy} onClick={cancelReference}>Cancel this code</button>}</div>}</>}
+      {!agentCashPairingAvailable && !codeKept ? <div className="notice"><p role="status">{agentPurchaseAvailable ? 'Codes for agents are temporarily unavailable. Ask a PasoFi agent.' : 'Cash purchases are currently paused.'}</p><button className="secondary" onClick={() => selectTab('history')}>View purchase history</button></div> : <>{!pairingOpen && <><fieldset className="form-grid customer-cash-fields" disabled={busy || codeKept || catalogueLoading || catalogueError}><label>Cash bundle<select value={bundleId} onChange={event => chooseBundle(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id}>{bundleOptionLabel(item)}</option>)}</select></label></fieldset><div className="customer-pairing-action"><button type="button" className="primary" disabled={busy || (!codeKept && (!agentCashPairingAvailable || catalogueLoading || catalogueError || !product)) || pairingOpen} onClick={pair}>{codeKept && !pairing ? 'Get my code again' : 'Get a code for the agent'}<CustomerGlyph name="arrow" /></button></div>{product && <p>{phoneCount(product) && <span className="customer-cash-phones">{phonesAtOnce(phoneCount(product)!)}. </span>}{bundleStart}</p>}</>}{pairing && codeBundleId === selection && pairingState !== 'cancelled' && <div className="pairing-card">{pairingOpen && <span>SHOW THIS TO YOUR AGENT</span>}{pairingOpen && <div className="pairing-qr"><QRCodeSVG value={cashCodeUrl(pairing.code)} size={192} level="M" marginSize={2} title="QR code for your agent" /></div>}{pairingOpen && <strong>{pairing.code}</strong>}<small>{pairingOpen ? 'Waiting for the agent · works for 5 minutes' : pairingState === 'ready' ? 'Receipt ready' : 'Code expired · get a new code'}</small>{pairing.quote && <p>{money(pairing.quote.priceMinor, pairing.quote.currency)}<br />{allowanceDataLabel(pairing.quote)} · {bundleDuration(pairing.quote.validitySeconds)}{phonesAfter(pairing.quote)}</p>}{referencePending && <button className="secondary" disabled={busy} onClick={cancelReference}>Cancel this code</button>}</div>}</>}
       {receipt && <div className="private-receipt"><div className="customer-receipt-heading"><CustomerGlyph name="receipt" /><h4>{receipt.sale.simulation ? 'Demo receipt' : 'Your receipt'}</h4></div><p>{receipt.sale.siteName} · {money(receipt.sale.priceMinor, receipt.sale.currency)}</p><p>{allowanceDataLabel(receipt.sale)} · {bundleDuration(receipt.sale.validitySeconds)}{phonesAfter(receipt.sale)} · Start by {localDate(receipt.sale.startBy)}</p><p className="cash-evidence">{cashDescription(receipt.sale.payment, receipt.sale.simulation)}</p>{!receipt.voucher.code && <p className="notice">{receipt.voucher.state === 'refunded' ? 'The agent recorded a cash refund for this sale.' : 'This voucher is withdrawn. The agent still has to return your cash.'}</p>}{receipt.voucher.state === 'redeemed' && <p className="notice">You have already redeemed this voucher.</p>}{receipt.voucher.code && receipt.voucher.state !== 'redeemed' && Date.parse(receipt.sale.startBy) < now && <p className="notice">This voucher has expired.</p>}<label>Private voucher<input readOnly value={receipt.voucher.code} autoComplete="off" /></label><button className="primary" disabled={busy || !capabilities.vouchers || !receiptVoucherAvailable(receipt, now)} onClick={() => redeem(undefined, receipt.voucher.code)}>Redeem this receipt's voucher</button><small>Receipt reference: {receipt.sale.id}</small>{owner && capabilities.invoices && <InvoiceDownload scope="customer" ownerKey={owner} verify={identity} saleId={receipt.sale.id} disabled={busy} />}</div>}
     </section>{agentPurchaseAvailable && !pairingOpen && !receipt && product && <aside className="workspace-card customer-order-summary has-bundle"><span className="customer-record-icon"><CustomerGlyph name="wifi" /></span><h3>{isTimeOnly(product) ? 'Unlimited bundle' : 'Data bundle'}</h3><strong className="customer-summary-data">{isTimeOnly(product) ? 'Unlimited data' : <>{allowanceDataLabel(product).slice(0, -3)}<small>GB</small></>}</strong><p>{bundleDuration(product.validity_seconds)}{phonesAfter(product)}</p><div className="customer-summary-price"><span>Cash price</span><strong>{money(product.price_minor, product.currency)}</strong></div></aside>}</div>}
 
@@ -1464,7 +1513,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {owner && !guest && <section className="customer-profile-card"><span className="customer-profile-avatar"><CustomerGlyph name="user" /></span><div><h3>{sessionProfile?.customerId === owner && sessionProfile.email ? <span className="customer-profile-email">{sessionProfile.email}</span> : 'Your PasoFi account'}</h3><p>Signed in</p></div></section>}
       {unconfirmedEmail && <ConfirmEmail key={unconfirmedEmail} email={unconfirmedEmail} />}
       {/* A guest signs in from here without first signing out, which would leave their purchases behind. */}
-      {guest && !leaving && authEntry && <section className="workspace-card" aria-label="Sign up or sign in">{authEntry}{bought && <p>Sign up to keep what you bought here.</p>}</section>}
+      {guest && !leaving && authEntry && <section className="workspace-card" aria-label="Sign up or sign in">{codeStops && <p>{codeEnds(bought)}</p>}{authEntry}{bought && !codeStops && <p>Sign up to keep what you bought here.</p>}</section>}
       {/* Agents look for their sign-in where everyone signs in. */}
       {(!loading || staffEntryDue || openedLate.current) && (!owner ? !unknown || !memberHere() : guest) && !leaving && <StaffEntry />}
       {/* Without an account there is nothing to sign out of. */}

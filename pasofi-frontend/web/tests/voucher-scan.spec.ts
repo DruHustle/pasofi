@@ -248,8 +248,9 @@ test('success is shown: first the redeemed voucher, then the connection', async 
   state.connected = true;
   await page.goto('/#wifi');
   const arrived = page.locator('.feedback-success');
-  await expect(arrived).toHaveText('You’re online. Your bundle is now active.'); await expect(arrived.locator('.success-mark')).toBeVisible();
-  await expect(page.locator('.connection-state')).toHaveText('Connected');
+  // One word with its tick, in the place where the connection is always told.
+  await expect(arrived).toHaveText('Connected'); await expect(arrived).toHaveCount(1); await expect(arrived).toHaveClass(/connection-state/); await expect(arrived.locator('.success-mark')).toBeVisible();
+  await expect(page.getByText('is now active', { exact: false })).toHaveCount(0);
   // It belongs to this moment: someone who leaves the page and returns finds the connection alone.
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange')); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); document.dispatchEvent(new Event('visibilitychange')); });
   await expect(arrived).toHaveCount(0); await expect(page.locator('.connection-state')).toHaveText('Connected');

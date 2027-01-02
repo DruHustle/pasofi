@@ -22,8 +22,13 @@ export function noteAccount() { try { localStorage.setItem(accountKnownKey, '1')
 // A guest's session can end while their bundle goes on: they paid or added a voucher in another place, or made an account.
 // Noted with the time, so that the app can say so, also at its next opening. After 29 days the session may only have run out.
 const guestKey = 'pasofi.guestHere';
-export function noteGuest(here: boolean) { try { if (here) localStorage.setItem(guestKey, String(Date.now())); else localStorage.removeItem(guestKey); } catch { /* The app then says nothing. */ } }
+export function noteGuest(here: boolean) { if (!here) noteOnlyHere(0); try { if (here) localStorage.setItem(guestKey, String(Date.now())); else localStorage.removeItem(guestKey); } catch { /* The app then says nothing. */ } }
 export function guestWasHere(): boolean { try { return Date.now() - Number(localStorage.getItem(guestKey) ?? NaN) < 29 * 86_400_000; } catch { return false; } }
+// Until when a guest has something paid that no voucher code brings back, such as a bundle paid by card. The hotspot's own window
+// does not know it, so without a connection the app names the one way that works. It holds a time only.
+const onlyHereKey = 'pasofi.onlyHereUntil';
+export function noteOnlyHere(until: number) { try { if (until > Date.now()) localStorage.setItem(onlyHereKey, String(until)); else localStorage.removeItem(onlyHereKey); } catch { /* The app then names the usual way. */ } }
+export function onlyHere(): boolean { try { return Number(localStorage.getItem(onlyHereKey) ?? NaN) > Date.now(); } catch { return false; } }
 function validSession(value: CustomerSession): CustomerSession {
   if (!value || !customerIdPattern.test(value.customerId)) throw Error('invalid_session');
   noteGuest(value.guest === true);
@@ -77,8 +82,6 @@ export function guestRenewalDue(session: CustomerSession): boolean {
     return !(age >= 0 && age < renewalInterval);
   } catch { return false; }
 }
-/** Whether this app holds a session without an account, as far as it noted that itself. Works without the service. */
-export function guestSessionHere(): boolean { try { return localStorage.getItem(renewalKey) !== null; } catch { return false; } }
 export async function renewGuestSession(session: CustomerSession): Promise<void> {
   // Record the attempt first, so a failing service is still asked only daily.
   try { localStorage.setItem(renewalKey, String(Date.now())); } catch { return; }

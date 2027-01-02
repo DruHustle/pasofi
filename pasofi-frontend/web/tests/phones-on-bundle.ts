@@ -20,13 +20,16 @@ export const onSale = (phones: boolean) => [['mini', '2000000000', 259200, 50, 1
   .concat([['unlimited-30m-v1', null, 1800, 50, 1], ['unlimited-1h-v1', null, 3600, 75, 1], ['unlimited-5h-v1', null, 18000, 150, 1], ['unlimited-day-v1', null, 86400, 200, 1], ['unlimited-week-v1', null, 604800, 600, 3], ['unlimited-month-v1', null, 2592000, 1500, 5]].map(([id, byte_limit, validity_seconds, price_minor, count]) => ({ id, allowance_type: 'time_only', byte_limit, validity_seconds, price_minor, currency: 'USD', ...phones && { phones: count } })) as any);
 /** The same answers from a service that does not know about several phones, or has them switched off. */
 export const older = (example: Example): Example => () => JSON.parse(JSON.stringify(example(), (key, value) => key === 'phones' || key === 'returnCode' ? undefined : value));
+/** Codes as they are today: each opens a bundle for one phone. */
+export const forOnePhone = (example: Example): Example => () => JSON.parse(JSON.stringify(example(), (key, value) => key === 'phones' ? undefined : value));
 /** The same with another number of phones. */
 export const allowing = (example: Example, allowed: number): Example => () => { const answers = example(), full = answers.usage.phones.inUse === answers.usage.phones.allowed; answers.access.entitlements[0].phones = allowed; Object.assign(answers.usage.phones, { allowed, ...full && { inUse: allowed } }); return answers; };
 
 type Case = { example?: Example | null; guest?: boolean; sells?: boolean; signup?: boolean; redeem?: [object, number] | null; joins?: boolean };
 /** The service as one window sees it. Every answer is [body, status]; `state` can be changed while the page is open. */
 export function phoneService({ example = null, guest = true, sells = true, signup = true, redeem = null, joins = false }: Case = {}) {
-  const state = { example, who: joins ? empty : customerId, disconnects: [] as unknown[], credentials: [] as unknown[], redeemed: 0 };
+  // `moved`: an account was made for this guest on another phone. Then the session here is over.
+  const state = { example, moved: false, who: joins ? empty : customerId, disconnects: [] as unknown[], credentials: [] as unknown[], redeemed: 0 };
   const answer = (url: URL, sent: () => unknown): [body: unknown, status?: number] => {
     const path = url.pathname.replace('/api/v2/', '/api/'), answers = state.who === customerId ? state.example?.() : undefined, site = { id: siteId, name: 'Kuwadzana' };
     if (path === '/api/capabilities') return [{ demo: false, allowanceContractVersion: 2, paymentMode: 'sandbox', paymentCheckout: true, vouchers: true, receiptPairing: true, agentCashPairing: true, staffSales: true, deliverySms: false, networkAccess: true, mobileCookies: false }];
@@ -36,6 +39,7 @@ export function phoneService({ example = null, guest = true, sells = true, signu
     if (path === '/api/payments/methods') return [{ enabled: true, methods: [{ code: 'STRIPE_CARD', name: 'Card', currency: 'USD', minMinor: 50, maxMinor: 50000 }] }];
     if (path === '/api/onesa/availability') return [{ origin: url.origin, signup }];
     if (path === '/api/network/sites') return [{ accessPoints: [{ nasId, siteId, siteName: 'Kuwadzana', name: 'Shop hotspot', loginUrl: login + '/login' }] }];
+    if (state.moved && /^\/api\/(session|orders|usage|access|recovery|customer|vouchers|network\/(session|credentials|disconnect))/.test(path)) return [path === '/api/session' ? { error: 'onesa_sign_in_required', guest: true } : { error: 'not_authenticated' }, 401];
     if (path === '/api/session') return [{ customerId: state.who, guest, email: guest ? undefined : 'customer@example.invalid' }];
     if (path === '/api/orders') return [{ customerId: state.who, orders: [] }];
     if (path === '/api/customer/invoices') return [{ invoices: [], hasMore: false, nextOffset: null }];

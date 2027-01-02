@@ -334,6 +334,12 @@ test('PasoFi customer login keeps its own accounts and deletes them in the app',
       assert.equal(signedUp.statusCode,200,signedUp.body);
       assert.equal(signedUp.json().customerId,guest.id);
       member = cookieOf(signedUp,'demo_session');
+      // The same guest in another window, which used the same voucher code, learns that an account holds the bundle now.
+      for (const path of ['session','session?restore=1']) {
+        const other = await request('GET',path,undefined,guest.cookie);
+        assert.equal(other.statusCode,401,other.body);
+        assert.deepEqual(other.json(),{error:'onesa_sign_in_required',guest:true},path);
+      }
     } finally { delete process.env.PASOFI_ONESA_DIRECT_SIGNUP; }
     const stale = await useKey(guestMade.json());
     assert.equal(stale.statusCode,409,stale.body);
