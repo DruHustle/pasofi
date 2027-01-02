@@ -205,7 +205,9 @@ has `radius-api-site02` and `radius-site02`.
 2. Recreate the listener with the `network` image of this release and the switch on `learn`. Wait until it is healthy.
 3. Recreate FreeRADIUS with `default.conf` and `rest.conf` of this release. It reads them only when it starts.
 4. Put the new image and paths into the site's readiness check ([K0](../../docs/CASH_HOTSPOT_LAUNCH.md#3-qualify-the-separate-radius-authority-and-its-ensure-timer);
-   at G0 the image is `PASOFI_RADIUS_SITE02_NETWORK_IMAGE_ID`). Run the service once, then start the timer again.
+   at G0 the image is `PASOFI_RADIUS_SITE02_NETWORK_IMAGE_ID`). K0's check is itself pinned: put its new checksum into
+   `OWNER_SHA` of `/usr/local/lib/pamofi/retain-radius-endpoint-on-boot.py`, otherwise the service stops with
+   `SOURCE_PIN_DRIFT`. Run the service once, then start the timer again.
 5. Connect one phone at this site before you go on with the other.
 
 Later a switch is only a setting: recreate the listener, and the readiness check stays as it is.

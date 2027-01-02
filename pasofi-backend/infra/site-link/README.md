@@ -139,7 +139,7 @@ installation and rollback procedure before activation.
 | --- | --- | --- |
 | `start` | By the guard service, before the tunnel comes up | Table and both input rules. Refuses while the interface or the table exists. |
 | `stop` | By the guard service, after the tunnel is down | Removes them. Refuses while the interface exists. |
-| `reconcile` | By `zz-pasofi-site01-transport.conf` and `zz-pasofi-site02-transport.conf`, after Docker or `onesa-worker-firewall` has started | That start empties the shared chain. Puts this site's two input rules back, nothing else. |
+| `reconcile` | By `zz-pasofi-site01-speed-question.conf` and `zz-pasofi-site02-transport.conf`, after Docker or `onesa-worker-firewall` has started | That start empties the shared chain. Puts this site's two input rules back, nothing else. |
 | `update` | By hand, while the tunnel is in use | Replaces the running table by a newer reviewed batch. |
 
 ## Update a running guard
@@ -177,15 +177,15 @@ somebody changed the running table, and the update would undo that.
 sudo grep -rlF -e "$(sha256sum < "$work/guard-before.nft" | cut -c1-64)" \
   -e "$(sha256sum < "$work/firewall-before.sh" | cut -c1-64)" /etc /usr/local
 
-# 4. Put it live.
+# 4. Put it live. Site 01: first read "The keeper of site 01" below.
 sudo install -o root -g root -m 0644 "$work/guard.nft" /etc/pamofi/site$site/guard.nft
 sudo install -o root -g root -m 0755 site$site-firewall.sh /usr/local/lib/pamofi/site$site-firewall.sh
 sudo /usr/local/lib/pamofi/site$site-firewall.sh update
 
 # 5. Keep the rules after Docker restarts.
+hook=$(ls zz-pasofi-site$site-*.conf)
 for unit in docker.service onesa-worker-firewall.service; do
-  sudo install -D -o root -g root -m 0644 zz-pasofi-site$site-transport.conf \
-    /etc/systemd/system/$unit.d/zz-pasofi-site$site-transport.conf
+  sudo install -D -o root -g root -m 0644 "$hook" "/etc/systemd/system/$unit.d/$hook"
 done
 sudo systemctl daemon-reload                    # restarts nothing
 
@@ -198,6 +198,15 @@ sudo journalctl -u pasofi-site-health@site$site.service -n 2 --no-pager -o cat
 It is live when `update` ends with `PamoFi site-01 guard updated in one step.` and the health
 check says `PasoFi site01 checks passed.`
 
+**The keeper of site 01.** The server has `/etc/pamofi/site01-transport/site01-transport.py`, which puts the
+WireGuard rule of this site back after Docker has started. It owns a file `zz-pasofi-site01-transport.conf` of its own
+beside each of the two services: never overwrite it. That is why the file here has another name. The keeper also pins
+checksums: of `guard.nft`, `site01-firewall.sh` and the running table in itself, and of itself in the `state.json`
+beside it. So step 3 names these two files at site 01. Change the guard, the keeper's three values and the one in
+`state.json` together, hold its lock `/run/lock/pasofi-site01-transport.lock` meanwhile, and then run the keeper with
+`reconcile`. If one value is left out, the keeper refuses from then on, and after the next start of Docker the tunnel of
+this site stays shut. Nothing else reports that.
+
 **Back**, also in one step and without cutting anything. Do both sites separately, in the same
 terminal or with `site` and `work` set again:
 
@@ -209,8 +218,8 @@ sudo install -o root -g root -m 0644 "$work/guard-before.nft" /etc/pamofi/site$s
 sudo install -o root -g root -m 0755 "$work/firewall-before.sh" /usr/local/lib/pamofi/site$site-firewall.sh
 ```
 
-Site 01 had no `zz-pasofi-site01-transport.conf` before; with the old script it does nothing,
-and may stay or be removed. The router's side is undone at the router
+At site 01 the keeper's files go back with them. `zz-pasofi-site01-speed-question.conf` does nothing with the old
+script, and may stay or be removed. The router's side is undone at the router
 ([free time](../../pasofi-routeros/portal/free-time/README.md#undo)).
 
 ## Qualification
