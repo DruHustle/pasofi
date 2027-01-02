@@ -38,7 +38,7 @@ export const totals = () => JSON.stringify(rows('prepaid', `SELECT (SELECT count
 export function packets() {
   const text = execFileSync('sh', ['-c', `for c in ${sites.K0.container} ${sites.G0.container}; do docker exec $c cat /run/radius.log 2>/dev/null; done; true`], { encoding: 'utf8', maxBuffer: 1 << 28 });
   const m = new Map(); for (const l of text.split('\n')) { let p; try { p = JSON.parse(l); } catch { continue; } if (p.k !== 'account' || !p.class) continue; const id = p.class.split(':')[1]; if (!id) continue;
-    const x = m.get(id) ?? { in: 0, out: 0, stop: false }; const i = (p.in ?? 0) + (p.inG ?? 0) * 2 ** 32, o = (p.out ?? 0) + (p.outG ?? 0) * 2 ** 32; if (p.status !== 1) { x.in = Math.max(x.in, i); x.out = Math.max(x.out, o); } if (p.status === 2) x.stop = true; m.set(id, x); }
+    const x = m.get(id) ?? { in: 0, out: 0, stop: false, stops: [] }; const i = (p.in ?? 0) + (p.inG ?? 0) * 2 ** 32, o = (p.out ?? 0) + (p.outG ?? 0) * 2 ** 32; if (p.status !== 1) { x.in = Math.max(x.in, i); x.out = Math.max(x.out, o); } if (p.status === 2) { x.stop = true; x.stops.push(p.t * 1000); } m.set(id, x); }
   return m;
 }
 // ---- pages ----

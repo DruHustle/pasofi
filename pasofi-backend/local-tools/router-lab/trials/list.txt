@@ -10,10 +10,11 @@ duo             | 12 |  6 |                 | node trials/cases.mjs duo 11
 time            | 12 |  7 |                 | node trials/cases.mjs time 21
 ends            | 12 |  6 |                 | node trials/cases.mjs ends 31
 away            | 18 | 13 |                 | node trials/cases.mjs away 41
-money           | 18 |  9 | chromium        | node trials/cases.mjs money 51
+money           | 20 | 10 | chromium        | node trials/cases.mjs money 51
 power           | 15 |  5 |                 | node trials/cases.mjs power 61
 powerslow       | 20 |  9 |                 | node trials/cases.mjs powerslow 71
 data2           | 10 |  4 |                 | node trials/cases.mjs data2 81
+data5           | 12 |  5 |                 | node trials/cases.mjs data5 201
 silent          | 16 |  9 |                 | node trials/cases.mjs silent 91
 site2           | 18 |  8 | site2           | node trials/cases.mjs site2 101
 both            | 20 |  9 | site2           | node trials/cases.mjs both 111
@@ -21,6 +22,7 @@ pages-android   | 15 |  5 | chromium        | env W=320 HGT=568 node trials/smal
 pages-iphone    | 15 |  5 | webkit          | env W=320 HGT=568 node trials/small-screen.mjs 131 iphone
 move-page       | 12 |  5 | chromium webkit | env W=320 HGT=568 node trials/move-page.mjs 141
 parts           | 16 |  8 |                 | node trials/cases.mjs parts 151
+parts2          | 20 | 10 |                 | node trials/cases.mjs parts2 211
 part-listener   | 10 |  4 | chromium webkit | node trials/part-away.mjs 161 radius-api
 part-ledger     | 10 |  4 | chromium webkit | node trials/part-away.mjs 171 prepaid-access
 back            | 30 | 14 | chromium live   | node trials/cases.mjs back 181

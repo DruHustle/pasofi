@@ -57,14 +57,20 @@ async function pull() {
 }
 const migrate = names => { for (const n of names) { try { compose(['run', '--rm', '--no-deps', '-T', `${n}-migrate`]); } catch (e) { die(`migration of ${n} failed: ${String(e.stderr).slice(-600)}`); } } };
 const runtime = ['internal-gateway', ...services, 'radius-api', 'radius', 'web', 'gateway', 'website', 'onesa'];
-function seed() {
-  const all = Object.values(sites);
-  sql('prepaid', all.map(s => `INSERT INTO sales_locations(id,name,enabled) VALUES('${s.siteId}','${s.name}',true) ON CONFLICT DO NOTHING;`).join('\n') + `
-   UPDATE bundle_versions SET published=true WHERE id LIKE 'unlimited-%';
+// A release meets bundles that are on sale already, and its migrations change them. So a new database first gets the ledger's tables
+// of the live version and the bundles, and only then the migrations of the version under test.
+function catalogue() {
+  if (/bundle_versions/.test(sql('prepaid', "SELECT to_regclass('bundle_versions')"))) return;
+  try { compose(['run', '--rm', '--no-deps', '-T', '-v', `${join(lab, 'src/live/pasofi-backend/services/prepaid-access-service/migrations')}:/app/migrations:ro`, 'prepaid-access-migrate']); } catch (e) { die(`the ledger of the live version failed: ${String(e.stderr).slice(-600)}`); }
+  sql('prepaid', `UPDATE bundle_versions SET published=true WHERE id LIKE 'unlimited-%';
    INSERT INTO bundle_versions(id,price_minor,currency,byte_limit,validity_seconds,published,allowance_type) VALUES
     ('mini',50,'USD',2000000000,259200,true,'metered'),('flex',100,'USD',5000000000,604800,true,'metered'),('week',300,'USD',20000000000,604800,true,'metered'),('fortnight',500,'USD',35000000000,1209600,true,'metered'),('three-week-v1',800,'USD',55000000000,1814400,true,'metered'),('month-80gb-v1',1000,'USD',80000000000,2592000,true,'metered'),
     ('lab-day',50,'USD',500000000,86400,true,'metered'),('lab-3mb',50,'USD',3000000,86400,true,'metered'),('lab-2min',50,'USD',500000000,120,true,'metered'),('lab-5min',50,'USD',500000000,300,true,'metered'),
     ('lab-unlimited-day',50,'USD',NULL,86400,true,'time_only'),('lab-unlimited-2min',50,'USD',NULL,120,true,'time_only') ON CONFLICT DO NOTHING;`);
+}
+function seed() {
+  const all = Object.values(sites);
+  sql('prepaid', all.map(s => `INSERT INTO sales_locations(id,name,enabled) VALUES('${s.siteId}','${s.name}',true) ON CONFLICT DO NOTHING;`).join('\n'));
   sql('network', all.map(s => `INSERT INTO radius_nas(id,site_id,client_name,enabled,site_name,login_url) VALUES('${s.nasId}','${s.siteId}','${s.client}',true,'${s.name}','https://login.pasofi.mobile.onesa.eu/login') ON CONFLICT DO NOTHING;`).join('\n'));
   sql('prepaid', ['agent_inventory', 'agent_stock'].map(t => `INSERT INTO ${t}(agent_id,bundle_id,quantity) SELECT '${agent}',id,100 FROM bundle_versions WHERE published ON CONFLICT DO NOTHING;`).join('\n'));
   sql('identity', Object.entries(staff).map(([role, p]) => `INSERT INTO staff_users(id,email,display_name,password_hash,status,role,site_ids) VALUES('${p.id}','${role}@lab.pasofi.test','Lab ${role}','onesa-lab-managed-only','approved','${role}',ARRAY[${role === 'admin' ? '' : all.map(s => `'${s.siteId}'`)}]::uuid[]) ON CONFLICT DO NOTHING;
@@ -88,7 +94,7 @@ const commands = {
     const want = which ? { known: which === 'live' ? 'off' : 'on', phones: which === 'live' ? 'off' : 'on', versions: Object.fromEntries(Object.keys(parts).map(p => [p, which])) } : old ?? { known: 'on', phones: 'on', versions: Object.fromEntries(Object.keys(parts).map(p => [p, 'now'])) };
     save(want); render(want); await pull(); docker(['volume', 'create', '--label', 'eu.onesa.product=pasofi-router-lab', volume]);
     compose(['up', '-d', '--no-deps', 'postgres', 'router']); say('database and router are starting'); await healthy(['postgres']);
-    migrate(services); say('migrations done'); seed();
+    catalogue(); migrate(services); say('migrations done'); seed();
     compose(['up', '-d', '--no-deps', ...runtime]); await healthy(runtime); say('services, FreeRADIUS, gateways and websites are ready');
     await routerReady('K0'); say('router is up'); for (const w of ['pages', 'settings']) say(routerVersion('K0', w, want.versions[w]));
     commands.status(); say('READY');

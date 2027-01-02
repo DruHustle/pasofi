@@ -3,6 +3,9 @@
 //     (earlier.json, written by "cases.mjs prepare"). All other questions are asked about them too.
 //  2. Trials may run side by side, so a difference counts only if it is still there ten seconds later.
 //  3. A customer whom a trial has put on hold on purpose stands in holds.txt while that lasts.
+//  4. The router says three times within six seconds that a connection is over, and then never again. If the way to the ledger was cut all that time
+//     (away.txt, written by the trial), PasoFi closes the connection with the last numbers it has. That is its rule, in the customer's favour, and the
+//     line of the books says how much it was. An end that PasoFi has answered must stand in the books.
 import { existsSync, readFileSync } from 'node:fs'; import { join } from 'node:path';
 import { rows, check, sleep, notes, packets, totals } from './helpers.mjs';
 export { packets, totals };
@@ -28,13 +31,15 @@ function look(name, holds) {
     phonesLost: `SELECT left(e.id::text,8) e,e.phones,s.phones sold FROM purchase_entitlements e JOIN issued_vouchers v ON v.id=e.source_voucher_id JOIN agent_sales s ON s.id=v.sale_id WHERE e.phones<s.phones`,
   }, out = {}, old = new Set(list('earlier.json', JSON.parse));
   for (const [k, sql] of Object.entries(q)) { let x; try { x = rows('prepaid', sql); } catch (e) { x = [{ error: e.message.slice(0, 200) }]; } x = x.filter(y => !holds.includes(y.c)); if (x.length) out[k] = x; }
-  const g = rows('prepaid', `SELECT id,upload_high::bigint u,download_high::bigint d,octet_labels_reversed rev,state FROM access_grants`), p = packets(), differ = []; let same = 0, later = 0, before = 0;
+  const g = rows('prepaid', `SELECT id,upload_high::bigint u,download_high::bigint d,octet_labels_reversed rev,state,stop_received_at IS NOT NULL stopped FROM access_grants`), p = packets(), differ = [], cuts = list('away.txt', t => t.split('\n').filter(Boolean).map(l => l.split(' ').map(Number))); let same = 0, later = 0, before = 0, unheard = 0, free = 0;
   // The packets are read after the books, so the router may be ahead of an open connection, never behind it.
   for (const x of g) { const y = p.get(x.id), sum = Number(x.u) + Number(x.d); if (!y) { if (old.has(x.id)) before++; else if (sum > 0) differ.push([x.id.slice(0, 4), 'no packet', x.u, x.d]); continue; }
-    const [u, d] = x.rev ? [y.out, y.in] : [y.in, y.out]; if (Number(x.u) === u && Number(x.d) === d) same++; else if (Number(x.u) <= u && Number(x.d) <= d && (x.state !== 'closed' || old.has(x.id))) later++; else differ.push([x.id.slice(0, 4), x.state, 'books', Number(x.u), Number(x.d), 'router', u, d]); }
-  if (differ.length) out.notWhatTheRouterSent = differ; return { out, same, later, before };
+    const [u, d] = x.rev ? [y.out, y.in] : [y.in, y.out]; if (Number(x.u) === u && Number(x.d) === d) same++; else if (Number(x.u) <= u && Number(x.d) <= d && (x.state !== 'closed' || old.has(x.id))) later++;
+    else if (Number(x.u) <= u && Number(x.d) <= d && !x.stopped && y.stops.length > 1 && cuts.some(([from, to]) => y.stops.every(t => t >= from && t <= to))) { unheard++; free += u + d - sum; }
+    else differ.push([x.id.slice(0, 4), x.state, 'books', Number(x.u), Number(x.d), 'router', u, d]); }
+  if (differ.length) out.notWhatTheRouterSent = differ; return { out, same, later, before, unheard, free };
 }
 export async function fullBooks(name) {
   let r; for (let i = 0; i < 4; i++) { r = look(name, list('holds.txt', t => t.split('\n').filter(Boolean))); if (!Object.keys(r.out).length) break; await sleep(10); }
-  const ok = !Object.keys(r.out).length; check(ok, `BOOKS ${name}`, ok ? `${r.same} connections equal to the router's own packets to the byte${r.later ? `, ${r.later} a report behind` : ''}${r.before ? `, ${r.before} from an earlier start without packets` : ''}; ${totals()}` : JSON.stringify(r.out).slice(0, 1800)); return r.out;
+  const ok = !Object.keys(r.out).length; check(ok, `BOOKS ${name}`, ok ? `${r.same} connections equal to the router's own packets to the byte${r.later ? `, ${r.later} a report behind` : ''}${r.before ? `, ${r.before} from an earlier start without packets` : ''}${r.unheard ? `, ${r.unheard} ended while the ledger was cut off: ${r.free} bytes were never heard of and are not charged` : ''}; ${totals()}` : JSON.stringify(r.out).slice(0, 1800)); return r.out;
 }

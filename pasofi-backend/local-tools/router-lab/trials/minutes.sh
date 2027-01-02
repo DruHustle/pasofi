@@ -13,7 +13,9 @@ trap 'F shape free; F stop; docker exec '$R' sh -c ". /lab/router/lib.sh; ros \"
 say "$(F link | tail -1)"; say "$(F far | tail -1)"; say "$(F imp speed-server-access.rsc | tail -2 | tr '\n' ' ')"
 first=1
 for row in "2 2 3" "5 5 7" "9 8 10"; do set -- $row
-  if [ $first = 1 ]; then first=0; F stop >/dev/null 2>&1; F shape "$1" >/dev/null; sleep 6; say "$(F serve "$FAST")"; F setlim 10m; say "$(F imp free-time-on.rsc 4 | tail -2 | tr '\n' ' ')"; else F shape "$1" >/dev/null; fi
+  if [ $first = 1 ]; then first=0; F stop >/dev/null 2>&1; F shape "$1" >/dev/null; sleep 6; say "$(F serve "$FAST")"; F setlim 10m; say "$(F imp free-time-on.rsc 4 | tail -2 | tr '\n' ' ')"
+    # A router that has just started keeps the number for its first ten minutes. After that has been seen, the same script runs without the wait.
+    sleep 60; r=$(settle | tr '\n' ' '); [ "${r%% *}" = 10m ]; ok $? "in the first ten minutes after its start the router keeps the number it has, $r"; say "$(F imp free-time-on.rsc 4 1s | tail -2 | tr '\n' ' ')"; else F shape "$1" >/dev/null; fi
   sleep 75; r=$(settle | tr '\n' ' '); m=$(mins "${r%% *}"); between "$m" "$2" "$3"; ok $? "$1 Mbit/s: $2 to $3 free minutes, the router has $r"
   # a guest who takes the free minutes now gets this number
   P "$N" new >/dev/null; P "$N" trial >/dev/null; left=$(docker exec $R sh -c ". /lab/router/lib.sh; act" | grep -i "$(printf '02:00:00:00:01:%02X' "$N")" | sed -n 's/.* left \([0-9a-z]*\).*/\1/p'); g=$(mins "$left"); [ -n "$m" ] && between "${g:-x}" "$((m-1))" "$m" 2>/dev/null; ok $? "a guest at $1 Mbit/s gets $m minutes: ${left:-not online}"; N=$((N+1))

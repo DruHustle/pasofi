@@ -18,7 +18,14 @@ tls = ssl.create_default_context(cafile=f'/lab/state/router/{SITE}/ca.crt')
 me = json.load(open(FILE)) if os.path.exists(FILE) else {}
 def keep(): json.dump(me, open(FILE, 'w'))
 def call(host, method, path, body=None, headers={}):
-    c = http.client.HTTPSConnection(host, timeout=25, context=tls); c.request(method, path, body, {'user-agent': 'Mozilla/5.0 (Linux; Android 14)', **headers}); r = c.getresponse(); return r.status, r.headers, r.read().decode('utf8', 'replace')
+    # A phone that has joined a second ago may have no name service yet. Only the connection is tried again, never a question.
+    for left in (2, 1, 0):
+        c = http.client.HTTPSConnection(host, timeout=25, context=tls)
+        try: c.connect(); break
+        except OSError as e:
+            if not left: sys.exit(f'phone {n}: no connection to {host.split(".")[0]}, {type(e).__name__} {e}')
+            time.sleep(2)
+    c.request(method, path, body, {'user-agent': 'Mozilla/5.0 (Linux; Android 14)', **headers}); r = c.getresponse(); return r.status, r.headers, r.read().decode('utf8', 'replace')
 def api(method, path, body=None, extra={}):
     h = {'origin': 'https://' + PORTAL, 'accept': 'application/json', **extra}
     if me.get('cookie'): h['cookie'] = me['cookie']

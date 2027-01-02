@@ -2,7 +2,7 @@
 
 The whole of PasoFi with a virtual MikroTik router: the HotSpot with its pages and scripts, FreeRADIUS, the five
 services, the gateways, the database and both websites. Every part can run in the version under test or in the live
-one, both taken from Git. Phones join the router, lose the Wi-Fi, buy bundles and share them; 20 trials check what
+one, both taken from Git. Phones join the router, lose the Wi-Fi, buy bundles and share them; 22 trials check what
 happens, and afterwards the books: every sale, bundle and connection against the packets that the router really sent.
 
 People, sites, vouchers, keys and payments are made up by each run. Nothing can leave: all Docker networks are
