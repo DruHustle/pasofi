@@ -168,7 +168,7 @@ export default function EcoCashChecks({ staff, users = [], bundleName = planName
     {draft && !busy && <div className="notice"><p>No answer yet for {draft.code}. Send it again. It is counted once.</p><button className="primary" onClick={() => void send(draft)}>Send again</button></div>}
     {message && <p className="feedback" role="status">{shownMessage}</p>}
     {failed && page && <p className="notice" role="status">Payments could not be refreshed. This list may be old.</p>}
-    {!page && !failed && <p role="status">Loading EcoCash payments…</p>}
+    {!page && !failed && <p role="status">Loading…</p>}
     {page && view === 'checked' && !!page.days?.length && <details className="ecocash-days" open><summary>Daily totals</summary>
       <div className="table-scroll"><table className="stack-table"><thead><tr><th>Day</th><th>Payments</th><th>Received</th><th>Sent back</th></tr></thead><tbody>{page.days.map(day => <tr key={day.day}>
         <td data-label="Day">{new Date(`${day.day}T12:00:00Z`).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}</td><td data-label="Payments">{day.payments}</td><td data-label="Received">{money(Number(day.receivedMinor))}</td><td data-label="Sent back">{money(Number(day.returnedMinor))}</td></tr>)}</tbody></table></div></details>}

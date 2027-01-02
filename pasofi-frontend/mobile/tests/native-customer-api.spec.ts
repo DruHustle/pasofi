@@ -471,7 +471,7 @@ for (const platform of ['ios', 'android'] as const) {
     // server-side session exchange and protected history read, not a fixed delay.
     await expect.poll(() => established && readHistory, { timeout: 15000 }).toBe(true);
     await expect(page.getByText('Bundle reference: '+orderId)).toBeVisible({ timeout: 10000 });
-    await expect(page.getByRole('heading',{name:'History'})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'History',exact:true})).toBeVisible();
     expect(readHistory).toBe(true);expect(established).toBe(true);
     expect(authorizations).toBe(1);
     await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
@@ -2631,9 +2631,8 @@ for (const [who, choice, known, hint] of [['a new guest', 'Sign up or sign in', 
     expect(app.opened[0].get('prompt')).toBe('login');
     expect(app.opened[0].get('connection')).toBe('pasofi-customers');
     const waiting = page.getByRole('region', { name: hint ? 'Create your PasoFi account' : 'Sign in', exact: true });
-    // Nothing is said about what the page behind the button does; only what a guest would lose by signing in.
-    await expect(waiting.getByText(/reopen|Create an account with/)).toHaveCount(0);
-    await expect(waiting.getByText('Sign up to keep what you bought here.', { exact: true })).toHaveCount(hint ? 0 : 1);
+    // Nothing is said about what the page behind the button does. Account has said already what an account keeps.
+    await expect(waiting.getByText(/reopen|Create an account with|keep/)).toHaveCount(0);
     await expect(waiting.getByRole('button', { name: hint ? 'Opening sign-up…' : 'Opening sign-in…', exact: true })).toBeDisabled();
     finish();
     await expect(app.profile.getByText('Signed in', { exact: true })).toBeVisible();

@@ -240,7 +240,7 @@ async function guestPortal(page: Page, { left = '0', signIn = true } = {}) {
 }
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
-// "Sign in or sign up" on the router page after the free minutes. The router lets the
+// "Sign up or sign in" on the router page after the free minutes. The router lets the
 // phone reach the sign-in page then, but nothing else.
 const routerLogin = 'https://login.pasofi.mobile.onesa.eu/login', nasId = '11111111-1111-4111-8111-111111111111', siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const routerLink = captive + '/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu&nas=' + nasId;

@@ -6,7 +6,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { cashCodeUrl } from './cash-code';
 import { api, ApiError, apiRead, readPatiently, usesNativeCustomerApi } from './api';
 import { useKeepAsking } from './keep-asking';
-import { guestBought } from './guest-purchases';
+import { guestHasBundle } from './guest-purchases';
 import { accountKnown, readCustomerSession, ensureCustomerSession, announceSessionChange, clearSessionSecrets, forgetAccount, guestOpened, guestRenewalDue, guestWasHere, memberHere, noteGuest, renewGuestSession, type CustomerSession } from './session';
 import { type Capabilities, type Product, type Site, type CashEvidence, bundleTerms, cashDescription, finishMutation, isSavedMutation, localDate, messageFor, money, mutationIntent, phoneCount, phonesAfter, phonesAtOnce, refused, bundleDuration, storageFault } from './business';
 import { endsIn, hasEnded } from './page-clock';
@@ -1228,12 +1228,12 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     : (tab === 'receipt' || tab === 'purchase') && agentPurchaseAvailable && capabilities.paymentCheckout
       ? [{ tab: 'receipt', label: 'Cash with an agent' }, { tab: 'purchase', label: 'Online payment' }] : [];
   const guest = !!owner && (sessionProfile?.customerId === owner ? sessionProfile.guest === true : knownGuest.current === owner);
-  // Only somebody who has bought something here reads that an account keeps it.
+  // Only somebody who has a bundle here reads that an account keeps it.
   const asksWhatIsHere = tab === 'recovery' && guest, [bought, setBought] = useState(false);
   useEffect(() => {
-    let active = true; setBought(false);
-    if (asksWhatIsHere) void guestBought().then(value => { if (active) setBought(value); });
-    return () => { active = false; };
+    const controller = new AbortController(); setBought(false);
+    if (asksWhatIsHere) void guestHasBundle(controller.signal).then(value => { if (!controller.signal.aborted) setBought(value); });
+    return () => controller.abort();
   }, [asksWhatIsHere]);
   const noAccount = !owner ? !memberSignInRequired : guest;
   // Until the account check has an answer, nothing here speaks for or against a sign-in.

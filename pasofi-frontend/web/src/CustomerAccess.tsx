@@ -1212,7 +1212,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   // At the hotspot a voucher is reached from its first page, and a purchase from the bundles as everywhere else.
   const toBundles = !!onBuyData && (!hotspotPortal || tab !== 'voucher'), back = toBundles ? onBuyData : close;
   const signedOutHere = !checking && !owner && !memberSignInRequired, noAccount = !owner || guestSession;
-  // "Sign in or sign up" on the router page opens Connect to Wi-Fi. A guest with nothing left to connect must find both there.
+  // "Sign up or sign in" on the router page opens Connect to Wi-Fi. A guest with nothing left to connect must find both there.
   // The last known balance decides, so a slow check never takes the two away again;
   // while a voucher is being added it is known to be out of date.
   const balance = usage.snapshot?.customerId === owner ? usage.snapshot : null;

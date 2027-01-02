@@ -119,12 +119,12 @@ test('too many requests pause the repeated account check for as long as the serv
   const { state, sessions } = await service(page, { lost: [] }); let busy = true;
   await page.route('**/api/session', route => { if (!busy) return route.fallback(); state.asked['/api/session'] = sessions() + 1; return route.fulfill({ status: 429, headers: { 'retry-after': '90' }, json: { error: 'rate_limited' } }); });
   await page.goto('/#wifi');
-  await expect(page.getByText(/Too many attempts/)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/Too many tries/)).toBeVisible({ timeout: 15_000 });
   await page.clock.runFor(20_000); await page.waitForTimeout(300);
   const before = sessions(); await page.clock.runFor(60_000); await page.waitForTimeout(300);
   expect(sessions()).toBe(before);
   busy = false; await page.clock.runFor(60_000);
-  await expect(page.getByText(/Too many attempts/)).toHaveCount(0);
+  await expect(page.getByText(/Too many tries/)).toHaveCount(0);
   await expect(page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
 });
 

@@ -1506,7 +1506,7 @@ test('a step without its own sentence says that the signal is gone', async ({ pa
   });
   expect(texts[0]).toBe('No connection. Check your signal and try again.');
   // An answer that did come back may have done its work, so it keeps the careful words.
-  expect(texts[1]).toContain('A request may still have completed'); expect(texts[2]).toContain('A request may still have completed');
+  for (const text of [texts[1], texts[2]]) expect(text).toBe('PasoFi did not answer. Check the status before you try again.');
   expect(texts[3]).toBe('This sign-in code did not work. Create a new one on your other device.');
   expect(texts[4]).toBe('Your sign-in has ended. Sign in again.');
   expect(texts[5]).toBe('This account is not allowed to do this. Ask PasoFi.');

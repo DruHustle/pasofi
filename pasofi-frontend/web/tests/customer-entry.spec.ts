@@ -216,7 +216,7 @@ type GuestHolds = { usage?: () => object; invoices?: object[]; entitlements?: ob
 type Reply = (route: Route, path: string, method: string) => Promise<void> | undefined;
 /** The service as this guest sees it, for every tab of the browser. */
 async function guestService(page: Page, holds: GuestHolds, reply?: Reply) {
-  const calls = { starts: [] as unknown[], paths: [] as string[], writes: [] as string[] };
+  const calls = { starts: [] as unknown[], paths: [] as string[], writes: [] as string[], signingIn: false };
   await page.context().route('**/api/**', route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api/v2/', '/api/'), method = route.request().method();
     calls.paths.push(url.pathname);
@@ -245,10 +245,13 @@ async function guestService(page: Page, holds: GuestHolds, reply?: Reply) {
 }
 const sharedNote = (page: Page) => page.evaluate(key => localStorage.getItem(key), existingNote);
 /** Signs in from Account and reports what the note tells the return page. */
-async function signInAsGuest(page: Page, calls: { starts: unknown[]; paths: string[] }, v2 = false, patience = 5_000) {
+async function signInAsGuest(page: Page, calls: { starts: unknown[]; paths: string[]; signingIn: boolean }, v2 = false, patience = 5_000) {
   calls.starts.length = calls.paths.length = 0;
   await page.goto('/favicon.svg'); await page.goto('/#account');
   if (v2) await expect.poll(() => calls.paths).toContain('/api/v2/bundles');
+  // Account asks once whether there is a bundle to keep. Only what the button asks is counted.
+  await expect.poll(() => calls.paths.some(path => path.endsWith('/usage'))).toBe(true); await page.waitForLoadState('networkidle');
+  calls.paths.length = 0; calls.signingIn = true;
   await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL('https://auth.example.invalid/authorize?state=' + guestState, { timeout: patience });
   // The guest is always handed over, whatever it holds.
@@ -324,7 +327,7 @@ for (const [outcome, cases] of [['opens the existing account', nothingLeft], ['a
 for (const fault of ['is answered with an error', 'is dropped'] as const) test(`a check that ${fault} once is repeated and still opens the existing account`, async ({ page }) => {
   const reads = ['/api/usage', '/api/orders', '/api/customer/invoices', `/api/orders/${orderId}/status`], failed = new Set<string>();
   const calls = await guestService(page, { orders: [placed()], attempts: [opened(0.5, 'failed')] }, (route, path) => {
-    if (!reads.includes(path) || failed.has(path)) return undefined;
+    if (!calls.signingIn || !reads.includes(path) || failed.has(path)) return undefined;
     failed.add(path);
     return fault === 'is dropped' ? route.abort('connectionreset') : route.fulfill({ status: 503, json: { error: 'unavailable' } });
   });
@@ -338,7 +341,7 @@ for (const [silent, reads] of [['nothing', ['/api/usage', '/api/orders', '/api/c
     let asked = 0, started = 0;
     const calls = await guestService(page, { orders: [placed()], attempts: [opened(0.5, 'failed')] }, (route, path) => {
       if (path === '/api/onesa/start') started = Date.now();
-      if (!(reads as readonly string[]).includes(path)) return undefined;
+      if (!calls.signingIn || !(reads as readonly string[]).includes(path)) return undefined;
       asked ||= Date.now();
       return new Promise<void>(() => {});
     });
@@ -351,7 +354,7 @@ for (const [silent, reads] of [['nothing', ['/api/usage', '/api/orders', '/api/c
 
 test('a guest whose session could not be checked is still looked for by the service', async ({ page }) => {
   let down = false;
-  const calls = await guestService(page, { invoices: [receipt({ pairingId })] }, (route, path) => down && path === '/api/session' ? route.fulfill({ status: 503, json: { error: 'unavailable' } }) : undefined);
+  const calls = await guestService(page, { usage: () => metered('0') }, (route, path) => down && path === '/api/session' ? route.fulfill({ status: 503, json: { error: 'unavailable' } }) : undefined);
   await page.goto('/#account');
   await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toBeVisible();
   await page.evaluate(key => localStorage.setItem(key, 'o'.repeat(43)), existingNote);

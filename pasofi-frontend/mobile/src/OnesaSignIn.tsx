@@ -4,7 +4,6 @@ import { flowKey, prepareNativeSignIn, startNativeSignIn, verifiedCallback, type
 import { nativePlatform, deliverAppleCallback } from './native-oidc-ui';
 import type { CustomerTab } from './CustomerAccess';
 import { api, mobileApiOrigin } from './api';
-import { guestBought } from './guest-purchases';
 import { readCustomerSession } from './session';
 import RegistrationLink from './RegistrationLink';
 import StaffEntry from './StaffEntry';
@@ -20,12 +19,6 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
   const busy = openingPage || signingIn;
   // Purchases made in this app before signing in stay with the customer.
   const [guest, setGuest] = useState<string>();
-  const claims = !!guest && native?.claimGuest === true, [keepsPurchases, setKeepsPurchases] = useState(false);
-  useEffect(() => {
-    let active = true; setKeepsPurchases(false);
-    if (claims) void guestBought().then(value => { if (active) setKeepsPurchases(value); });
-    return () => { active = false; };
-  }, [claims]);
   const [browserRetry, setBrowserRetry] = useState(false);
   const canUseSystemBrowser = platform === 'ios' && native?.verifiedCallback === verifiedCallback;
   useEffect(() => {
@@ -114,8 +107,7 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
       : creating && ownLogin
         ? <><button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, true)}>{openingPage ? 'Opening sign-up…' : 'Sign up'}</button>
           <p className="onesa-switch">Already have an account? <button type="button" className="secondary" disabled={busy} onClick={() => switchTo(false)}>Sign in</button></p></>
-        : <>{keepsPurchases && <p>Sign up to keep what you bought here.</p>}
-          <button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, false)}>{openingPage ? 'Opening sign-in…' : 'Sign in'}</button>
+        : <><button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, false)}>{openingPage ? 'Opening sign-in…' : 'Sign in'}</button>
           {!ownLogin ? <p>New to PasoFi? <RegistrationLink tab={destination} />.</p> : <p className="onesa-switch">New to PasoFi? <button type="button" className="secondary" disabled={busy} onClick={() => switchTo(true)}>Sign up</button></p>}
           </>}
     {/* Staff sign in on PasoFi Staff on the web; this sign-in only knows customer accounts. Behind that page waits Account, with the way back to it. */}

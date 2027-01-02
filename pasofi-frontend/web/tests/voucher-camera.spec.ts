@@ -42,7 +42,7 @@ async function phone(page: Page, { router = true, asks = false, mobileData = fal
     state.opened.push(`${request.method()} ${new URL(request.url()).pathname}`); if (request.method() === 'POST') state.posted.push(new URLSearchParams(request.postData() ?? '').get('dst') ?? '');
     // Free time is running: the router's page about this phone links back with the hotspot it is.
     return route.fulfill({ contentType: 'text/html', body: request.method() === 'POST' ? '<!doctype html><h1>You are online</h1>'
-      : `<!doctype html><h1>Your free time is active</h1><a href="${origin}/connect#wifi?reconnect=1&amp;via=login.pasofi.mobile.onesa.eu&amp;nas=${lawfield.nasId}">I already have a bundle</a>` });
+      : `<!doctype html><h1>Your free time is active</h1><a href="${origin}/connect#wifi?reconnect=1&amp;via=login.pasofi.mobile.onesa.eu&amp;nas=${lawfield.nasId}">I have a bundle</a>` });
   });
   await page.route(url => url.origin === origin && url.pathname.startsWith('/portal-api/'), route => {
     const path = new URL(route.request().url()).pathname.replace(/^\/portal-api\/(?:v2\/)?/, '/api/');
@@ -96,7 +96,7 @@ for (const asks of [false, true]) test(`a voucher opened by the phone’s camera
   expect(state.opened).toEqual([]); expect(state.credentials).toEqual([]);
   await connect(page).click();
   await expect(page.getByRole('heading', { name: 'Your free time is active' })).toBeVisible(); expect(page.url()).toBe(login + '/status#connect');
-  await page.getByRole('link', { name: 'I already have a bundle' }).click();
+  await page.getByRole('link', { name: 'I have a bundle' }).click();
   await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 20_000 });
   expect(state.credentials.map(({ nasId }) => nasId)).toEqual([lawfield.nasId]); expect(state.opened).toEqual(['GET /status', 'POST /login']);
   // Once online, the router's page may show the customer's usage.

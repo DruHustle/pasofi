@@ -3,7 +3,7 @@ import { currentCustomerScreen, customerSignInAvailability, registrationUrl, rem
 import { hotspotPortal } from './api';
 import { signInProblem } from './signin-reachability';
 import { iphoneSignInWindow } from './hotspot-hint';
-import { guestBought } from './guest-purchases';
+import { guestHasBundle } from './guest-purchases';
 import { captiveBrowser } from './reconnect';
 import { usePageRestored } from './page-restored';
 import { accountKnown, inspectBrowserSession, onSessionChange } from './session';
@@ -52,12 +52,12 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     return () => controller.abort();
   }, [availabilityAttempt]);
 
-  // Only somebody who has bought something here reads that an account keeps it.
+  // Only somebody who has a bundle here reads that an account keeps it.
   const asksWhatIsHere = accountScreen && account === 'guest' && !connecting, [bought, setBought] = useState(false);
   useEffect(() => {
-    let active = true; setBought(false);
-    if (asksWhatIsHere) void guestBought().then(value => { if (active) setBought(value); });
-    return () => { active = false; };
+    const controller = new AbortController(); setBought(false);
+    if (asksWhatIsHere) void guestHasBundle(controller.signal).then(value => { if (!controller.signal.aborted) setBought(value); });
+    return () => controller.abort();
   }, [asksWhatIsHere]);
 
   async function signIn(signup = false, returnTo: string | (() => string) = currentCustomerScreen) {

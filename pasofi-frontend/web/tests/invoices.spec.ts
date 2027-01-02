@@ -300,5 +300,5 @@ test('expired invoice links and invalid PDF responses never report a successful 
   await link.getByRole('button', { name: 'Download PDF', exact: true }).click();
   await expect(link).toContainText('expired or is unavailable'); await expect(link).not.toContainText('download started');
   expired = false; await link.getByRole('button', { name: 'Download PDF', exact: true }).click();
-  await expect(link).toContainText('service is temporarily unavailable'); await expect(link).not.toContainText('download started');
+  await expect(link).toContainText('PasoFi did not answer.'); await expect(link).not.toContainText('download started');
 });

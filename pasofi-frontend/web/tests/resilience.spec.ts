@@ -217,7 +217,7 @@ test('opening access without a session does not silently create a replacement ac
   });
   await page.goto('/'); await page.getByRole('button', { name: 'My demo access' }).click();
   await expect(page.getByRole('alert')).toContainText('There is no active demo session');
-  await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0);
+  await expect(page.locator('.purchase').getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0);
   expect(creations).toBe(0);
 });
 

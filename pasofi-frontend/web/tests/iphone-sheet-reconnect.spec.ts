@@ -142,7 +142,7 @@ test('the signed-out Wi-Fi window sends a Safari buyer to Safari with a reconnec
   await expect(card).toContainText('Bought or redeemed in Safari? Reconnect there.', { timeout: 15_000 });
   await expect(card).toContainText('Tap Cancel, then Use Without Internet.');
   await expect(card).toContainText('Paste and Go');
-  // The button that opened this says "Sign in or sign up": both come first, and the Safari steps follow.
+  // The button that opened this says "Sign up or sign in": both come first, and the Safari steps follow.
   const signIn = page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }), signUp = page.getByRole('main').getByRole('link', { name: 'Sign up', exact: true });
   for (const entry of [signIn, signUp]) {
     await expect(entry).toBeInViewport({ ratio: 1 });

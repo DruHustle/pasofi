@@ -75,5 +75,5 @@ export function cardFormUnavailableMessage(savedCheckout: boolean) {
 
 /** Shown when a saved checkout's payment form cannot load. */
 export function savedCheckoutFormMessage(fallback: string) {
-  return hotspotPortal ? `${cardNeedsInternet} Your saved checkout is unchanged and nothing was charged.` : fallback;
+  return hotspotPortal ? `${cardNeedsInternet} Nothing was charged.` : fallback;
 }
