@@ -217,7 +217,7 @@ button,summary,[role=tab],[role=menuitem],a.primary,a.secondary,a.button-link,a.
 .pf-catalogue .pf-section-heading .pf-eyebrow,.pf-catalogue .pf-section-heading p{display:none}
 .pf-filter-row{margin:8px 0 12px;gap:5px}.pf-filter-row button{padding:8px 11px;font-size:12px;min-height:44px}
 .pf-catalogue-toolbar{align-items:center;gap:8px;margin-bottom:12px;flex-wrap:nowrap}.pf-catalogue-caption{gap:2px;font-size:12px}.pf-result-count{font-size:12px}
-.pf-sort{min-width:0;width:auto;flex:0 1 190px;gap:3px}.pf-sort select{font-size:13px;min-height:44px;padding:8px 24px 8px 9px}
+.pf-sort{min-width:0;width:auto;flex:0 1 190px;gap:3px}.pf-sort select{min-height:44px;padding:8px 22px 8px 9px;font-weight:500}
 .pf-bundle-terms{margin:14px 0;padding:12px}.pf-bundle-terms p{line-height:1.6}
 :is(.pf-home,.pf-captive) .pf-service-status{margin-bottom:14px;padding:8px 12px}:is(.pf-home,.pf-captive) .pf-page-intro{margin:14px 0}:is(.pf-home,.pf-captive) .pf-page-intro h1{font-size:26px;line-height:1.2;margin:5px 0}:is(.pf-home,.pf-captive) .pf-page-intro p{font-size:13px;margin:5px 0}
 :is(.pf-home,.pf-captive) .pf-quick-actions{margin:12px 0 18px;gap:7px}:is(.pf-home,.pf-captive) .pf-quick-actions>button{min-height:64px;padding:8px 3px;gap:5px;border-radius:12px}

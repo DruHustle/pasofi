@@ -1575,7 +1575,7 @@ for (const platform of ['ios', 'android'] as const) {
     const toolbar = await catalogue.locator('.pf-catalogue-toolbar').elementHandle();
     const filterRow = await filters.elementHandle();
     const labels = await filters.getByRole('button').allTextContents();
-    await expect(sort.locator('option')).toHaveText(['Default order', 'Price: low to high', 'Price: high to low', 'Duration: shortest first', 'Duration: longest first']);
+    await expect(sort.locator('option')).toHaveText(['Default order', 'Price: low to high', 'Price: high to low', 'Duration: shortest', 'Duration: longest']);
     await page.evaluate(() => document.fonts.ready);
     const sortLabelWidth = await sort.evaluate((select: HTMLSelectElement) => {
       const style = getComputedStyle(select), measure = document.createElement('canvas').getContext('2d')!;
@@ -1586,6 +1586,8 @@ for (const platform of ['ios', 'android'] as const) {
       };
     });
     expect(sortLabelWidth.available, 'all sort labels fit beside the select arrow').toBeGreaterThanOrEqual(sortLabelWidth.needed);
+    // An iPhone zooms into the app at a field with smaller letters.
+    expect(await sort.evaluate(select => parseFloat(getComputedStyle(select).fontSize))).toBeGreaterThanOrEqual(16);
     await sort.selectOption('validity-asc');
     await expect(catalogue.locator('.pf-plan-name')).toHaveText(['3 days', '7 days']);
     await filters.getByRole('button', { name: 'Weekly', exact: true }).click();
