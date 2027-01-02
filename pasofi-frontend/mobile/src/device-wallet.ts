@@ -12,7 +12,8 @@ export function useDeviceWallet(wallets: CardWallets | undefined): Wallet | null
     if (!wallet || !setup || !Capacitor.isPluginAvailable('PasoFiStripe')) return;
     let current = true;
     paymentSheet.availability(setup).then(answer => { if (current) setReady((wallet === 'apple' ? answer.applePay : answer.googlePay) ? wallet : null); }, () => { /* Card stays the way to pay. */ });
-    return () => { current = false; };
+    // A wallet is never taken away again after the customer chose it: the next answer comes before the next offer.
+    return () => { current = false; setReady(null); };
   }, [wallet, setup?.publishableKey]);
   return ready === wallet ? wallet : null;
 }

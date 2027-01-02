@@ -11,16 +11,14 @@ export const stripeScriptUrl = 'https://js.stripe.com/endive/stripe.js';
 // Long enough for a slow phone connection. A failure is never remembered, so the
 // next tap tries again instead of repeating an answer that may be out of date.
 const checkTimeoutMs = 8_000, marker = 'data-pasofi-stripe-check';
-let pending: Promise<boolean> | null = null, prepared = false;
+let prepared = false;
 
 const stripeLoaded = () => typeof (window as { Stripe?: unknown }).Stripe === 'function';
 
-/** Resolves true once Stripe.js has loaded, false if it cannot load within a few seconds. */
+/** Resolves true once Stripe.js has loaded, false if it cannot load within a few seconds.
+    Everybody who asks gets the full time, because a wallet may have been asked about seconds before the customer taps. */
 export function stripeFormReachable(): Promise<boolean> {
-  if (stripeLoaded()) return Promise.resolve(true);
-  if (pending) return pending;
-  pending = check().finally(() => { pending = null; });
-  return pending;
+  return stripeLoaded() ? Promise.resolve(true) : check();
 }
 
 /** Downloads Stripe.js early once card payment is selected. It does not run until the customer continues. */

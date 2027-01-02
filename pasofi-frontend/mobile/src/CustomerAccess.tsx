@@ -354,10 +354,11 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     setBundleId(nextBundleId);
   }, [selectedBundle?.id, requestedBundleId]);
   // A message belongs to the screen it was shown on; moving elsewhere clears it.
-  // On a phone the button that failed can sit a screen below this message, so bring it into view.
-  const feedback = useRef<HTMLParagraphElement>(null);
+  // On a phone the button that failed or cancelled can sit a screen below this message, so bring it into view.
+  const feedback = useRef<HTMLParagraphElement>(null), bringMessage = useRef(false);
   useEffect(() => {
-    if (!message || message !== problem || !feedback.current) return;
+    if (!message || !feedback.current || message !== problem && !bringMessage.current) return;
+    bringMessage.current = false;
     const { top, bottom } = feedback.current.getBoundingClientRect();
     if (top < 100 || bottom > (window.visualViewport?.height ?? window.innerHeight) - 100) feedback.current.scrollIntoView({ block: 'center' });
   }, [message, problem]);
@@ -880,7 +881,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     try {
       const id = await identity();
       await api(`/api/receipt-pairings/${pairing.id}/cancel`, { method: 'POST' });
-      if (isCurrent(revision)) { ++pairingRevision.current; finishReference(id); setReferencePending(false); setPairingState('cancelled'); setMessage('Your code was cancelled.'); }
+      if (isCurrent(revision)) { ++pairingRevision.current; finishReference(id); setReferencePending(false); setPairingState('cancelled'); bringMessage.current = true; setMessage('Your code was cancelled.'); }
     } catch (error) { if (isCurrent(revision)) { showProblem(customerMessage(error)); setNow(Date.now()); } }
     finally { if (isCurrent(revision)) setBusy(false); }
   }
@@ -1055,7 +1056,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       if (result.orderId !== order.id || result.state !== 'expired_unused' || result.safeToRequote !== true) throw Error('unverified_quote_expiry');
       if (!isCurrent(revision) || ownerRef.current !== id) return;
       finishMutation(`customer:${id}`, `order:${order.bundle_id}`); finishMutation(`customer:${id}`, `checkout:${order.id}`); finishMutation(`customer:${id}`, 'purchase-details');
-      if (isCurrent(revision)) { orderRecord.current = null; clearAgentPurchase(); setCheckoutPending(false); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); restoredMethod.current = ''; setEcocashManual(null); setMessage(ecocashManual ? 'Your order was cancelled. If you already sent the money, choose the same bundle again and enter your approval code.' : 'Your unpaid checkout was cancelled. Nothing was charged.'); }
+      if (isCurrent(revision)) { orderRecord.current = null; clearAgentPurchase(); setCheckoutPending(false); setOrder(null); setPayment(null); setRedirectUrl(''); setStripePayment(null); restoredMethod.current = ''; setEcocashManual(null); bringMessage.current = true; setMessage(ecocashManual ? 'Your order was cancelled. If you already sent the money, choose the same bundle again and enter your approval code.' : 'Your unpaid checkout was cancelled. Nothing was charged.'); }
     } catch (error) {
       if (!isCurrent(revision)) return;
       showProblem(customerMessage(error, 'PasoFi did not answer. Cancel again, or check the payment status.'));
@@ -1249,7 +1250,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   // A bundle that was added while another one runs starts after that one, whatever the phone does.
   const startsLater = access.some(item => item.id !== added && item.id !== payment?.entitlementId && item.activated_at && unfinished(item, now));
   const whenItStarts = (text: string) => startsLater ? text.replace('Its time starts when you first connect.', 'It starts when your present bundle ends.').replace('Your bundle’s time starts when you first connect.', 'Your new bundle starts when your present bundle ends.') : text;
-  const bundleStart = phoneCount(product) && running ? 'Starts when your present bundle ends.' : !phoneCount(product) && product && isTimeOnly(product) ? `Starts ${access.some(item => unfinished(item, now)) ? 'after your other bundle' : 'when you first connect'}, then runs without a break.` : 'Your bundle’s time starts when you first connect.';
+  const bundleStart = phoneCount(product) && running ? 'Starts when your present bundle ends.' : !phoneCount(product) && product && isTimeOnly(product) ? `Starts ${access.some(item => unfinished(item, now)) ? 'after your other bundle' : bundleListUnavailable ? 'after any bundle you already have' : 'when you first connect'}, then runs without a break.` : 'Your bundle’s time starts when you first connect.';
   const titles: Record<CustomerTab, string> = { access: 'Your usage', wifi: 'Connect to Wi-Fi', history: 'History', voucher: capabilities.vouchers ? 'Redeem a voucher' : 'Vouchers paused', receipt: agentPurchaseAvailable ? 'Buy with an agent' : 'Private receipts', purchase: 'Checkout', recovery: 'Your account' };
   const subtitle = tab === 'voucher' && !capabilities.vouchers ? 'Keep your code to redeem when service resumes.' : '';
   // Same as the website: the bottom bar owns destinations; only History
