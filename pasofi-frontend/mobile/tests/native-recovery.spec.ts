@@ -64,6 +64,15 @@ test('a renewal that returns another customer never shows the earlier account', 
   await expect(page.getByText('You are not signed in.', { exact: true })).toBeVisible();
   await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toHaveCount(0);
 });
+for (const [held, used, paid, told] of [['nothing', '5000000000', false, false], ['data', '4999999999', false, true], ['a paid voucher', '5000000000', true, true]] as const) test(`Account speaks of keeping a purchase only to a guest who holds one: ${held}`, async ({ page, appURL }) => {
+  const requests = await nativeApp(page, ({ path }) => path === '/api/session' ? reply({ customerId, guest: true })
+    : /^\/api\/(v2\/)?usage$/.test(path) ? reply(usageSnapshot(used, { customerId }))
+    : path.startsWith('/api/customer/invoices') ? reply({ customerId, invoices: paid ? [{ id: orderId, saleId: orderId, pairingId: attemptId }] : [], hasMore: false, nextOffset: null }) : null);
+  await page.goto(appURL); await openAccount(page);
+  await expect(page.getByRole('button', { name: 'Sign up or sign in', exact: true })).toBeVisible();
+  await expect.poll(() => requests.some(({ path }) => path.startsWith('/api/customer/invoices')) || used === '4999999999').toBe(true); await page.waitForTimeout(100);
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toHaveCount(told ? 1 : 0);
+});
 
 const signInReturn = 'com.onesa.pasofi.identity://login/callback?code=used&state=fixture-state';
 const signInFailed = (page: Page) => page.getByText('Sign-in could not finish. Try again.', { exact: false });

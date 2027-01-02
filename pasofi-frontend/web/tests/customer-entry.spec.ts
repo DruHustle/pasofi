@@ -367,6 +367,20 @@ test('a guest whose session could not be checked is still looked for by the serv
   expect(await sharedNote(page)).toBeNull();
 });
 
+for (const [guest, holds, told] of [
+  ['who bought nothing', {}, false],
+  ['whose bundle is used up', { usage: () => metered('5000000000'), invoices: [receipt()] }, false],
+  ['with data left', { usage: () => metered('4999999999') }, true],
+  ['with a paid voucher that is not redeemed', { invoices: [receipt({ pairingId })] }, true],
+  ['whose balance could not be read', { fails: '/api/usage' }, false],
+] as [string, GuestHolds, boolean][]) test(`Account tells a guest ${guest} ${told ? 'that an account keeps it' : 'nothing about keeping a purchase'}`, async ({ page }) => {
+  const calls = await guestService(page, holds);
+  await page.goto('/#account');
+  await expect(page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();
+  await expect.poll(() => calls.paths.some(path => path.endsWith('/usage'))).toBe(true); await page.waitForLoadState('networkidle');
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toHaveCount(told ? 1 : 0);
+});
+
 // A shop that sells to this guest in any tab. All replies are synthetic.
 const quoted = { bundleId: 'flex', priceMinor: 500, currency: 'USD', byteLimit: '5000000000', validitySeconds: 604800, siteId: null, siteName: null }, largePairingId = 'cccccccc-cccc-4ccc-8ccc-dddddddddddd';
 const selling: Reply = (route, path, method) => {

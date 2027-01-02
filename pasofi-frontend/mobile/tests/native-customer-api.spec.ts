@@ -480,7 +480,7 @@ for (const platform of ['ios', 'android'] as const) {
     await expect(profile.getByText(email, { exact: true })).toBeVisible();
     const signedInBox = (await profile.getByText('Signed in', { exact: true }).boundingBox())!;
     const emailBox = (await profile.getByText(email, { exact: true }).boundingBox())!;
-    expect(emailBox.y).toBeGreaterThanOrEqual(signedInBox.y + signedInBox.height);
+    expect(signedInBox.y).toBeGreaterThanOrEqual(emailBox.y + emailBox.height);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).not.toContain('fixture-customer-token');
     expect(await page.evaluate(()=>JSON.stringify(sessionStorage))).not.toContain('fixture-rotating-token');

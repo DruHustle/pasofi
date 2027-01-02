@@ -176,7 +176,7 @@
 .customer-workspace .customer-profile-card h3{font-size:22px;margin:5px 0}
 .customer-workspace .customer-profile-card p{font-size:12px;margin:0}
 .customer-workspace .customer-profile-card>div{min-width:0;max-width:100%}
-.customer-workspace .customer-profile-card .customer-profile-email{overflow-wrap:anywhere;margin-top:4px}
+.customer-workspace .customer-profile-card .customer-profile-email{overflow-wrap:anywhere}
 .customer-workspace .customer-profile-avatar{width:58px;height:58px;border-radius:19px;background:#d6ecdf;color:#316a49;display:grid;place-items:center;flex-shrink:0}
 .customer-workspace .customer-profile-language{margin-left:auto;align-self:flex-start;font-size:10px;border:1px solid #c9ddce;padding:5px 10px;border-radius:20px;color:#44674e}
 .customer-workspace .customer-account-signout{display:flex;justify-content:center;width:100%;margin:4px 0 24px}

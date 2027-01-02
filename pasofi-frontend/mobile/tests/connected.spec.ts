@@ -510,7 +510,8 @@ test('native bottom navigation preserves an unresolved checkout and its safe ret
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
   await expect(page.locator('.customer-profile-card')).toHaveCount(0);
   // The payment has not brought a bundle, so there is nothing to keep yet.
-  await expect(page.getByRole('button', { name: 'Sign up or sign in', exact: true })).toBeVisible(); await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Continue to PasoFi account on the web', exact: true })).toBeVisible();
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toHaveCount(0);
   await expect(page.getByText('guest-must-not-display@example.test', { exact: true })).toHaveCount(0);
   await nav.getByRole('button', { name: 'Home', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your internet. Your everyday.', exact: true })).toBeVisible();
