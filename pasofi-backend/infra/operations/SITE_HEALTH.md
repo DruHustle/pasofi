@@ -34,12 +34,16 @@ its own emails (`site-outage-mail.py`) in place of the general alert:
   hours. No email about the return therefore always means "not back for good".
 - **The cause** comes from the router's last start: started during the outage
   points to a power cut, kept running points to the internet connection. It is
-  one `system/resource` request per outage, sent when the site has been back for
+  one `system/resource` request per return, sent when the site has been back for
   those 15 minutes, by the network container that already holds the router's
   account. It is never repeated: the Goromonzi router has 32 MB of memory. If
-  there is no clear answer, the email names no cause.
+  there is no clear answer, the email names no cause. A router that restarts
+  for another reason during an outage looks like a power cut too.
 - **If an email cannot be sent**, the run fails, the general alert is used and
-  the next run tries again.
+  the next run tries again. If Oracle gives no answer within a minute, the email
+  may be out, so the next try waits half an hour. The memory is written before
+  each request and each email; if that fails, for example on a full disk, neither
+  is sent and the general alert is used.
 - While a site is offline the check ends with exit code 3, which the unit accepts
   (`SuccessExitStatus=3`), so `systemctl --failed` does not list it. The journal
   says `PasoFi Kuwadzana is offline since ...`.
@@ -70,7 +74,8 @@ are not affected by this alert; new guests get the last number of free minutes.
 
 Site, router-access, free-time and queue checks alert only after **two consecutive** failed runs (about
 six minutes), so a short Starlink drop does not page anyone; the first failure
-is logged as `failure 1 of 2`. The certificate check alerts on the first run.
+is logged as `failure 1 of 2`, a site without contact as `run 1 of 2 before an
+email`. Only a run that says `checks passed` has reached the site. The certificate check alerts on the first run.
 The `site01` peer is chosen by its allowed IP, because `pfi-site01` also holds
 the retired K1 staging peer `10.77.254.3`. Only public keys, allowed IPs and
 handshake times are read from WireGuard; private and preshared keys are never
@@ -114,7 +119,7 @@ the unit and does not use `site-outage-mail.py`. Remove the two memory files, so
 that an outage open at that moment is not finished by a later installation:
 
 ```sh
-sudo rm -f /var/lib/pasofi-site-health/site0?.outage.json
+sudo rm -f /var/lib/pasofi-site-health/site01.outage.json /var/lib/pasofi-site-health/site02.outage.json
 ```
 
 ## Remote access after automatic updates

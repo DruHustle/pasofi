@@ -136,7 +136,7 @@ class WhenMailsGoOut(unittest.TestCase):
         line = Line([(cat('01-05 10:00'), cat('01-08 12:00'))])
         line.run(cat('01-05 09:00'), cat('01-08 13:00'))
         self.assertEqual(line.titles(), ['offline', 'still offline', 'still offline', 'still offline', 'back online'])
-        self.assertIn('since about 10:00 on 5 January (Zimbabwe time), now 2 days', line.mails[2][2])
+        self.assertIn('Goromonzi has been offline for 2 days, since about 10:00 on 5 January (Zimbabwe time).', line.mails[2][2])
         self.assertRegex(line.mails[4][2], r'It was offline for 3 days 2 hours, from 10:00 on 5 January to 12:0[0-3] on 8 January\.')
 
     def test_a_refused_mail_fails_the_run_and_is_sent_by_the_next_one(self):
@@ -163,6 +163,32 @@ class WhenMailsGoOut(unittest.TestCase):
         self.assertEqual(line.site.run('lost', None, now), 0)
         self.assertEqual(line.site.run('lost', None, now + 190), 3)
         self.assertIn('since about 10:00', line.mails[0][2])
+
+    def test_a_power_cut_after_a_refused_all_clear_is_read_again(self):
+        line = Line([(cat('01-05 10:00'), cat('01-05 10:30')), (cat('01-05 10:53'), cat('01-05 12:00'))], boot=cat('01-01 08:00'))
+        line.run(cat('01-05 09:00'), cat('01-05 10:40'))
+        line.refuse = 99
+        line.run(cat('01-05 10:40'), cat('01-05 11:00'))
+        self.assertEqual((line.titles(), line.reads), (['offline'], 1))
+        line.refuse, line.boots = 0, cat('01-05 12:00')
+        line.run(cat('01-05 11:00'), cat('01-05 13:00'))
+        self.assertEqual((line.titles(), line.reads), (['offline', 'back online'], 2))
+        self.assertIn('The router restarted at 12:00', line.mails[1][2])
+
+    def test_an_email_without_an_answer_waits_half_an_hour(self):
+        now, sent = cat('01-05 10:00'), []
+        site = MAIL.Site('Kuwadzana', {}, publish=lambda *mail: sent.append(mail) or (None if len(sent) == 1 else True))
+        codes = [site.run('lost', now, now + n * 190) for n in range(1, 14)]
+        self.assertEqual((codes[:3], codes[-1], len(sent)), ([0, 1, 1], 3, 2))
+        self.assertEqual(codes.index(3), 1 + -(-1800 // 190))
+        self.assertIsNone(site.state['sending'])
+
+    def test_a_server_fault_says_nothing_about_the_site(self):
+        line, now = Line([]), cat('01-05 10:00')
+        line.now = now
+        for n, (contact, handshake) in enumerate([('unsure', None)] * 3 + [('lost', None), ('online', now)]):
+            self.assertEqual(line.site.run(contact, handshake, now + n * 190), 0)
+        self.assertEqual((line.mails, line.site.state), ([], MAIL.Site.EMPTY))
 
     def test_any_pattern_gives_pairs_within_the_limit_and_ends_with_the_all_clear(self):
         rng = random.Random(20270102)
@@ -192,6 +218,7 @@ class WhatTheySay(unittest.TestCase):
         self.assertIn('points to a power cut', MAIL.cause(downs, 3500))
         for boot in (2500, 4100, None):
             self.assertEqual(MAIL.cause(downs, boot), '')
+        self.assertIn('restarted at 11:00 on 6 January,', MAIL.cause([[cat('01-05 10:00'), cat('01-08 12:00')]], cat('01-06 11:00')))
 
     def test_uptime(self):
         for text, seconds in {'2d12h40m44s': 218444, '11h13s': 39613, '1w3d2m': 864120, '59s': 59}.items():
@@ -200,7 +227,7 @@ class WhatTheySay(unittest.TestCase):
             self.assertIsNone(MAIL.uptime_seconds(text))
 
     def test_length(self):
-        for seconds, text in {20: '1 minute', 3600: '1 hour', 8580: '2 hours 23 minutes', 90000: '1 day 1 hour', 86460: '1 day 1 minute'}.items():
+        for seconds, text in {20: '1 minute', 3600: '1 hour', 8580: '2 hours 23 minutes', 90000: '1 day 1 hour', 86460: '1 day', 93600 + 1500: '1 day 2 hours'}.items():
             self.assertEqual(MAIL.length(seconds), text)
 
     def test_subjects_and_bodies_are_plain(self):
@@ -267,13 +294,20 @@ class OutsideWorld(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
 
+        snippet = MAIL.READ_UPTIME
+
         def read(nas='b98ffb54-bafb-41d4-8562-0f601d780a96', ca='router'):
             (folder / 'routers.json').write_text(json.dumps([{
                 'nasId': 'b98ffb54-bafb-41d4-8562-0f601d780a96', 'url': f'https://127.0.0.1:{server.server_port}/rest/',
                 'username': 'reader', 'password': 'pass:word', 'caFile': str(folder / f'{ca}.pem')}]))
-            return subprocess.run(['node', '--input-type=module', '-'], input=MAIL.READ_UPTIME, capture_output=True, text=True, timeout=40,
+            return subprocess.run(['node', '--input-type=module', '-'], input=snippet, capture_output=True, text=True, timeout=40,
                                   env={'PATH': os.environ['PATH'], 'ROUTEROS_ROUTERS_FILE': str(folder / 'routers.json'), 'SITE_NAS_ID': nas})
 
+        # Like the network service it talks to private addresses only; here 127.0.0.1 stands in for one.
+        strict = read()
+        self.assertEqual((strict.returncode, strict.stdout, seen), (7, '', []))
+        snippet = MAIL.READ_UPTIME.replace('/^(10|', '/^(127|10|')
+        self.assertNotEqual(snippet, MAIL.READ_UPTIME)
         good = read()
         self.assertEqual((good.returncode, good.stdout, good.stderr), (0, '2d12h40m44s', ''))
         self.assertEqual(seen, [('/rest/system/resource?.proplist=uptime', 'Basic ' + base64.b64encode(b'reader:pass:word').decode())])
@@ -287,6 +321,43 @@ class OutsideWorld(unittest.TestCase):
         for refused in (read(nas='dac88db6-0c0a-41ef-a118-36211473ce21'), read(ca='other')):
             self.assertEqual((refused.stdout, refused.returncode != 0), ('', True))
         self.assertEqual(len(seen), asked)    # an unknown router or a wrong certificate gets no password
+
+    def test_a_slow_email_is_ended_and_its_answer_is_unclear(self):
+        with mock.patch.object(MAIL.subprocess, 'run') as run:
+            run.return_value = mock.Mock(returncode=0)
+            self.assertIs(MAIL.publish('title', 'body'), True)
+            run.return_value = mock.Mock(returncode=1)
+            self.assertIs(MAIL.publish('title', 'body'), False)
+            run.side_effect = OSError('no docker')
+            self.assertIs(MAIL.publish('title', 'body'), False)
+            for end in (mock.Mock(returncode=0), MAIL.subprocess.TimeoutExpired('docker', 15)):
+                run.reset_mock()
+                run.side_effect = [MAIL.subprocess.TimeoutExpired('docker', 60), end]
+                self.assertIsNone(MAIL.publish('title', 'body'))
+                started, ended = (call.args[0] for call in run.call_args_list)
+                self.assertEqual(ended, ['docker', 'rm', '-f', started[started.index('--name') + 1]])
+
+    def test_a_memory_that_cannot_be_written_sends_and_reads_nothing(self):
+        folder = Path(tempfile.mkdtemp(prefix='pasofi-outage-'))
+        self.addCleanup(shutil.rmtree, folder)
+        environment = {'PASOFI_SITE_HEALTH_STATE_DIR': str(folder), 'PASOFI_SITE_NAME': 'Goromonzi', 'PASOFI_SITE_NAS_ID': 'b98ffb54-bafb-41d4-8562-0f601d780a96'}
+        now = int(MAIL.time.time())
+        offline = {**MAIL.Site.EMPTY, 'failed': 1, 'failed_since': now - 190}
+        returned = {**MAIL.Site.EMPTY, 'downs': [[now - 2 * HOUR, now - HOUR]], 'mailed': now - 2 * HOUR}
+        for state, contact in ((offline, 'lost'), (returned, 'online')):
+            (folder / 'site02.outage.json').write_text(json.dumps(state))
+            with mock.patch.object(MAIL.subprocess, 'run') as run, mock.patch.object(MAIL.Path, 'write_text', side_effect=OSError(28, 'No space left on device')):
+                for _ in range(4):
+                    self.assertEqual(MAIL.main(['site02', contact, str(now)], environment), 1)
+                run.assert_not_called()
+            # A run that is stopped while it reads or sends has written that down first.
+            with mock.patch.object(MAIL.subprocess, 'run', side_effect=KeyboardInterrupt) as run:
+                for _ in range(4):
+                    try:
+                        MAIL.main(['site02', contact, str(now)], environment)
+                    except KeyboardInterrupt:
+                        pass
+            self.assertEqual([call.args[0][1] for call in run.call_args_list], ['run'] if contact == 'lost' else ['exec', 'run'])
 
     def test_memory_is_private_and_an_unreadable_one_starts_again(self):
         folder = Path(tempfile.mkdtemp(prefix='pasofi-outage-'))

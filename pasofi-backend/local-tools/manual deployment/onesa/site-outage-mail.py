@@ -28,19 +28,25 @@ CLIENT = 'ghcr.io/oracle/oci-cli@sha256:daad6a840e60470dabc642ef2d18968bfa773bc8
 ZIMBABWE = datetime.timezone(datetime.timedelta(hours=2), 'CAT')    # no summer time
 DAY = 86400
 REMINDER_SECONDS = DAY
+UNCLEAR_SECONDS = 1800      # an email that may have gone out is not sent again before this
 STEADY_RUNS_LIMIT = 3       # from this many outages in 24 hours on ...
 RESTLESS_MINUTES = 120      # ... the line must hold this long before the email about its return
 MONTHS = ('January February March April May June July August September October November December').split()
 NAS_ID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 
 # One small read, inside the container that already holds the router's address,
-# account and certificate. It prints the uptime and nothing else.
+# account and certificate. It prints the uptime and nothing else. Like the
+# network service (routeros.ts) it sends the account to one private address only.
 READ_UPTIME = r'''
-import fs from 'node:fs'; import https from 'node:https';
+import dns from 'node:dns/promises'; import fs from 'node:fs'; import https from 'node:https';
+const PRIVATE = /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./;
 const router = JSON.parse(fs.readFileSync(process.env.ROUTEROS_ROUTERS_FILE, 'utf8')).find(row => row.nasId === process.env.SITE_NAS_ID);
 if (!router) process.exit(4);
+const found = await dns.lookup(new URL(router.url).hostname, {all: true}).catch(() => []);
+if (found.length !== 1 || found[0].family !== 4 || !PRIVATE.test(found[0].address)) process.exit(7);
 const request = https.request(new URL('system/resource?.proplist=uptime', router.url), {
   agent: false, ca: fs.readFileSync(router.caFile), auth: router.username + ':' + router.password,
+  lookup: (_host, options, done) => options.all ? done(null, found) : done(null, found[0].address, 4),
   headers: {accept: 'application/json'}, signal: AbortSignal.timeout(30000),
 }, response => {
   const parts = []; let size = 0;
@@ -87,8 +93,8 @@ def counted(number, unit):
 def length(seconds):
     minutes = max(1, round(seconds / 60))
     days, hours, minutes = minutes // 1440, minutes // 60 % 24, minutes % 60
-    parts = [counted(n, unit) for n, unit in ((days, 'day'), (hours, 'hour'), (minutes, 'minute')) if n]
-    return ' '.join(parts[:2])
+    parts = ((days, 'day'), (hours, 'hour')) if days else ((hours, 'hour'), (minutes, 'minute'))
+    return ' '.join(counted(number, unit) for number, unit in parts if number)
 
 
 def minutes_text(minutes):
@@ -109,7 +115,7 @@ def offline_mail(name, since, steady, number):
 def reminder_mail(name, downs, now):
     since = downs[0][0]
     if len(downs) == 1:
-        body = f'{name} has been offline since about {clock(since)} on {day(since)} (Zimbabwe time), now {length(now - since)}.'
+        body = f'{name} has been offline for {length(now - since)}, since about {clock(since)} on {day(since)} (Zimbabwe time).'
     else:
         body = (f'{name} is offline again. Since {clock(since)} on {day(since)} (Zimbabwe time) its connection '
                 f'has dropped {len(downs)} times and never held for long.')
@@ -123,7 +129,8 @@ def cause(downs, boot):
     if boot < downs[0][0]:
         return 'The router kept running, which points to the internet connection, not the power.'
     if any(start <= boot <= end for start, end in downs):
-        return f'The router restarted at {clock(boot)}, which points to a power cut.'
+        at = clock(boot) if day(downs[0][0]) == day(downs[-1][1]) else f'{clock(boot)} on {day(boot)}'
+        return f'The router restarted at {at}, which points to a power cut.'
     return ''
 
 
@@ -144,15 +151,24 @@ def back_mail(name, downs, boot):
 # ---- the outside world ---------------------------------------------------
 
 def publish(title, body):
-    """Hand one email to Oracle Notifications. True when it was accepted."""
-    command = ['docker', 'run', '--label', 'eu.onesa.product=pasofi', '--rm', '--network', 'host', '--read-only',
+    """Hand one email to Oracle Notifications: True accepted, False refused, None unclear."""
+    container = f'pasofi-site-mail-{os.getpid()}'
+    command = ['docker', 'run', '--name', container, '--label', 'eu.onesa.product=pasofi', '--rm', '--network', 'host', '--read-only',
                '--tmpfs', '/tmp', '-e', 'HOME=/tmp', CLIENT, 'ons', 'message', 'publish', '--topic-id', TOPIC,
                '--title', title, '--body', body, '--auth', 'instance_principal', '--region', 'eu-frankfurt-1',
                '--query', 'data."message-id"', '--raw-output']
     try:
-        return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=90).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
+        return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=60).returncode == 0
+    except OSError:
         return False
+    except subprocess.TimeoutExpired:
+        pass
+    # Only the client was stopped. End its container too; the email may be out.
+    try:
+        subprocess.run(['docker', 'rm', '-f', container], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return None
 
 
 def uptime_seconds(text):
@@ -183,14 +199,18 @@ class Site:
     failed    consecutive runs without a good answer, and since when
     downs     the open outage as [start, end] pairs; the last end is None while offline
     mailed    when the last email about the open outage went out, or None
+    sending   when an email was handed over whose answer is not known, or None
     recent    starts of the outages of the last 24 hours
-    boot      the router's last start, read once per outage ('boot_read')
-    """
-    EMPTY = {'failed': 0, 'failed_since': None, 'downs': [], 'mailed': None, 'recent': [], 'boot': None, 'boot_read': False}
+    boot      the router's last start, read once per return ('boot_read')
 
-    def __init__(self, name, state, needed=2, steady=15, publish=publish, read_boot=lambda: None):
+    The memory is written down before each step outside, so that neither a full
+    disk nor a stopped run can repeat the router read or the email.
+    """
+    EMPTY = {'failed': 0, 'failed_since': None, 'downs': [], 'mailed': None, 'sending': None, 'recent': [], 'boot': None, 'boot_read': False}
+
+    def __init__(self, name, state, needed=2, steady=15, publish=publish, read_boot=lambda: None, save=lambda state: None):
         self.name, self.needed, self.steady = name, needed, steady
-        self.publish, self.read_boot = publish, read_boot
+        self.publish, self.read_boot, self.save = publish, read_boot, save
         self.state = {**self.EMPTY, 'downs': [], 'recent': [], **state}
 
     def steady_minutes(self):
@@ -203,8 +223,12 @@ class Site:
         if contact == 'online':
             state['failed'], state['failed_since'] = 0, None
             return self.online(min(handshake or now, now), now) if state['downs'] else 0
-        state['failed'] += 1
-        state['failed_since'] = state['failed_since'] or now
+        if contact == 'unsure' and handshake is None:
+            # The server's own tunnel is at fault: this run says nothing about the site.
+            state['failed'], state['failed_since'] = 0, None
+        else:
+            state['failed'] += 1
+            state['failed_since'] = state['failed_since'] or now
         # A fresh handshake without a ping reply counts, but proves neither.
         if contact == 'unsure':
             return 3 if state['downs'] and state['downs'][-1][1] is None else 0
@@ -220,18 +244,19 @@ class Site:
             downs.append([since, None])
             state['recent'].append(since)
         elif downs[-1][1] is not None:
+            state['boot'], state['boot_read'] = None, False
             if since - downs[-1][1] < 60:       # it came back for one handshake only
                 downs[-1][1] = None
             else:
                 downs.append([since, None])
-        log(f'PasoFi {self.name} is offline since {span(downs[-1][0], now)}')
+        log(f'PasoFi {self.name} is offline since {clock(downs[-1][0])} on {day(downs[-1][0])}')
         if state['mailed'] is None:
             mail = offline_mail(self.name, downs[0][0], self.steady_minutes(), len(state['recent']))
         elif now - state['mailed'] >= REMINDER_SECONDS:
             mail = reminder_mail(self.name, downs, now)
         else:
             return 3
-        if not self.send(mail):
+        if not self.send(mail, now):
             return 1
         state['mailed'] = now
         return 3
@@ -246,16 +271,26 @@ class Site:
             log(f'PasoFi {self.name} is back since {clock(downs[-1][1])}; the email follows when it has held for {minutes_text(steady)}')
             return 0
         if not state['boot_read']:
-            state['boot'], state['boot_read'] = self.read_boot(), True
-        if not self.send(back_mail(self.name, downs, state['boot'])):
+            state['boot_read'] = True
+            self.save(state)
+            state['boot'] = self.read_boot()
+        if not self.send(back_mail(self.name, downs, state['boot']), now):
             return 1
         state.update({key: self.EMPTY[key] for key in ('mailed', 'boot', 'boot_read')}, downs=[])
         return 0
 
-    def send(self, mail):
+    def send(self, mail, now):
+        state = self.state
+        if state['sending'] is not None and 0 <= now - state['sending'] < UNCLEAR_SECONDS:
+            log(f'PasoFi email "{mail[0]}" waits: whether the last one went out is not clear.')
+            return False
+        state['sending'] = now
+        self.save(state)
         accepted = self.publish(*mail)
-        log(f'PasoFi email "{mail[0]}" ' + ('accepted by Oracle Notifications.' if accepted else 'could not be sent.'))
-        return accepted
+        if accepted is not None:
+            state['sending'] = None
+        log(f'PasoFi email "{mail[0]}" ' + {True: 'accepted by Oracle Notifications.', False: 'could not be sent.', None: 'got no answer in time.'}[accepted])
+        return accepted is True
 
 
 def load(path):
@@ -289,12 +324,16 @@ def main(arguments, environment=os.environ):
         memory = Site(environment.get('PASOFI_SITE_NAME') or site, load(path),
                       needed=int(environment.get('PASOFI_SITE_FAILURES_BEFORE_ALERT') or 2),
                       steady=int(environment.get('PASOFI_SITE_STEADY_MINUTES') or 15),
+                      save=lambda state: save(path, state),
                       read_boot=lambda: read_boot(environment.get('PASOFI_SITE_NAS_ID'),
                                                   environment.get('PASOFI_NETWORK_CONTAINER') or 'pamofi-production-network-1'))
         try:
-            return memory.run(contact, handshake, int(time.time()))
-        finally:
+            code = memory.run(contact, handshake, int(time.time()))
             save(path, memory.state)
+        except OSError as error:
+            log(f'PasoFi {site}: its memory {path} cannot be written ({error.strerror}).')
+            return 1
+        return code
 
 
 if __name__ == '__main__':

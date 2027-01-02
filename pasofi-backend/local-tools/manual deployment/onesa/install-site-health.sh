@@ -153,7 +153,7 @@ for instance in "${instances[@]}"; do
 done
 sudo -n systemctl enable --now pasofi-radius-cert-expiry.timer </dev/null
 # One immediate run of each, so the operator sees today's state. A first site
-# failure is logged as "failure 1 of 2"; the certificate check alerts at once
+# failure is logged as "failure 1 of 2", a site without contact as "run 1 of 2"; the certificate check alerts at once
 # while any RADIUS certificate is within 45 days of expiry.
 for instance in "${instances[@]}" radius-certs; do
     sudo -n systemctl start "pasofi-site-health@$instance.service" </dev/null || true

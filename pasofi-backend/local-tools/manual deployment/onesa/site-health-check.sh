@@ -81,12 +81,13 @@ check_site() { # name nas-id interface peer ensure-timer container...
     if [[ -n "$timer" ]]; then
         systemctl is-active --quiet "$timer" || fail "$timer is not active, so stopped RADIUS containers are not recovered"
     fi
+    [[ "$contact" != lost ]] || offline=1
     PASOFI_SITE_NAME=$name PASOFI_SITE_NAS_ID=$nas_id PASOFI_SITE_HEALTH_STATE_DIR=$state_dir \
         PASOFI_SITE_FAILURES_BEFORE_ALERT=$site_failures PASOFI_SITE_STEADY_MINUTES=$steady_minutes \
         python3 "$outage_mail" "$mode" "$contact" "$handshake" || outage=$?
     # Anything but "offline, and the email is out" goes to the general alert.
     if (( outage != 0 && outage != 3 )); then
-        fail "the email about $name could not be sent"
+        fail "the emails about $name do not work"
         site_failures=1
     fi
 }
@@ -230,7 +231,8 @@ finish() { # failures needed before alerting
     file="$state_dir/$mode.failures"
     if (( ${#problems[@]} == 0 )); then
         rm -f "$file"
-        (( outage == 0 )) || exit "$outage"
+        # A site without contact never passes; its helper has said the rest.
+        (( ! offline )) || exit "$outage"
         echo "PasoFi $mode checks passed."
         exit 0
     fi
@@ -255,7 +257,7 @@ uncertain_minutes=$(positive PASOFI_UNCERTAIN_GRANT_MINUTES "${PASOFI_UNCERTAIN_
 accounting_minutes=$(positive PASOFI_STALE_ACCOUNTING_MINUTES "${PASOFI_STALE_ACCOUNTING_MINUTES:-}" 5)
 warn_days=$(positive PASOFI_RADIUS_CERT_WARN_DAYS "${PASOFI_RADIUS_CERT_WARN_DAYS:-}" 45)
 steady_minutes=$(positive PASOFI_SITE_STEADY_MINUTES "${PASOFI_SITE_STEADY_MINUTES:-}" 15)
-outage=0
+outage=0 offline=0
 measurement_minutes=$(positive PASOFI_FREE_TIME_MAX_MINUTES "${PASOFI_FREE_TIME_MAX_MINUTES:-}" 45)
 free_time_unit=pasofi-free-time.service
 owner_interface=${PASOFI_OWNER_INTERFACE:-pfi-owner-hub}

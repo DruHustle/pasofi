@@ -117,6 +117,7 @@ class SiteHealth(unittest.TestCase):
         first = self.run_check('site01')
         self.assertEqual((first.returncode, self.mails()), (0, ''))
         self.assertIn('run 1 of 2 before an email', first.stdout)
+        self.assertNotIn('checks passed', first.stdout)
         second = self.run_check('site01')
         # 3 is the exit code the unit accepts: no general alert follows.
         self.assertEqual((second.returncode, second.stderr), (3, ''))
@@ -162,11 +163,26 @@ class SiteHealth(unittest.TestCase):
         self.run_check('site01')
         failed = self.run_check('site01')
         self.assertEqual(failed.returncode, 1)
-        self.assertIn('the email about Kuwadzana could not be sent', failed.stderr)
+        self.assertIn('the emails about Kuwadzana do not work', failed.stderr)
         (self.fake / 'publish').write_text('0')
         self.assertEqual(self.run_check('site01').returncode, 3)
         missing = self.run_check('site01', PASOFI_SITE_OUTAGE_MAIL='/nowhere/site-outage-mail.py')
         self.assertEqual(missing.returncode, 1)
+
+    def test_a_fault_in_the_servers_own_tunnel_is_not_an_outage_at_the_site(self):
+        handshakes = self.fake / 'wg' / 'pfi-site01.latest-handshakes'
+        handshakes.write_text('')
+        (self.fake / 'wg' / 'pfi-site01.allowed-ips').rename(self.fake / 'gone')
+        for _ in range(3):
+            last = self.run_check('site01')
+        self.assertEqual((last.returncode, self.mails()), (1, ''))
+        # Repaired, but the router has not shaken hands again yet.
+        (self.fake / 'gone').rename(self.fake / 'wg' / 'pfi-site01.allowed-ips')
+        handshakes.write_text('KEYK0=\t0\nKEYK1=\t0\n')
+        self.assertEqual((self.run_check('site01').returncode, self.mails()), (0, ''))
+        self.handshake(20)
+        self.assertEqual((self.run_check('site01').returncode, self.mails()), (0, ''))
+        self.assertFalse((self.fake / 'exec').exists())
 
     def test_a_server_problem_uses_the_general_alert_also_while_the_site_is_offline(self):
         self.state(SITE01[1], 'running unhealthy')
