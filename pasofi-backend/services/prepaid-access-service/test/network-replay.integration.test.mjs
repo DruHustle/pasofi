@@ -44,12 +44,13 @@ async function fixture(t,{contractVersion=1,allowanceType='metered'}={}){
    for(const[key,value]of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
   }
  });
+ // A bundle for one phone. With more places a pending connection keeps nobody from joining (see phones-routes).
  for(let i=0;i<orders.length;i++){
   const bytes=allowanceType==='time_only'?null:'5000000000';
   await ledger.query(`INSERT INTO purchase_orders(id,customer_id,idempotency_key,bundle_id,price_minor,currency,byte_limit,validity_seconds,status,quote_expires_at,allowance_type)
-    VALUES($1,$2,$3,'flex',100,'USD',$4,3600,'payment_confirmed',now()+interval '15 minutes',$5)`,[orders[i],customerId,randomUUID(),bytes,allowanceType]);
+    VALUES($1,$2,$3,'mini',100,'USD',$4,3600,'payment_confirmed',now()+interval '15 minutes',$5)`,[orders[i],customerId,randomUUID(),bytes,allowanceType]);
   await ledger.query(`INSERT INTO purchase_entitlements(id,order_id,customer_id,bundle_id,byte_limit,validity_seconds,start_by,purchased_at,allowance_type)
-    VALUES($1,$2,$3,'flex',$5,3600,now()+interval '30 days',now()-make_interval(secs=>$4),$6)`,[entitlements[i],orders[i],customerId,i===0?60:0,bytes,allowanceType]);
+    VALUES($1,$2,$3,'mini',$5,3600,now()+interval '30 days',now()-make_interval(secs=>$4),$6)`,[entitlements[i],orders[i],customerId,i===0?60:0,bytes,allowanceType]);
  }
  await network.query(`INSERT INTO radius_nas(id,site_id,client_name,enabled,site_name,login_url) VALUES
    ($1,$3,$4,true,'Shared test site','https://first.example.test/login'),

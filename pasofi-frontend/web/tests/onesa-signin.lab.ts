@@ -175,7 +175,7 @@ test('a new customer signs up from the router page without confirming the email,
   await submit(page, account);
   // Signed in at once and back on Connect to Wi-Fi, with the address only named as still to confirm.
   await page.waitForURL(url => !url.href.startsWith(issuer) && url.hash === '#wifi');
-  await expect(reminder(page, 'wifi')).toContainText(`Confirm your email within 7 days of signing up, so you can keep signing in. The link is in our email to ${account.email}.`);
+  await expect(reminder(page, 'wifi')).toContainText(`Confirm your email within 7 days of signing up, or you cannot sign in any more. The link is in our email to ${account.email}.`);
   expect(await labUser(page, account.email)).toEqual({ exists: true, verified: false });
   const { customerId } = await session(page);
   expect(await profile(page)).toEqual({ customerId, guest: false, unconfirmedEmail: account.email });
@@ -194,7 +194,7 @@ test('a new customer signs up from the router page without confirming the email,
   await page.goto('/#home');
   await expect(reminder(page, 'home')).toContainText(account.email);
   await page.goto('/#account');
-  await expect(reminder(page, 'account')).toContainText(`We sent a link to ${account.email}. Open it when you have internet, within 7 days of signing up, so you can keep signing in.`);
+  await expect(reminder(page, 'account')).toContainText(`We sent a link to ${account.email}. Open it within 7 days of signing up, or you cannot sign in any more.`);
   // No recovery key yet: it would outlast the seven days.
   await expect(page.getByRole('button', { name: 'Delete account…' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create recovery key' })).toHaveCount(0);
@@ -224,7 +224,7 @@ test('confirming the email ends the reminder without a new sign-in', async ({ pa
   expect(signedIn.customerId).toMatch(/^[0-9a-f-]{36}$/);
   // The reminder's button sends a second email; the customer opens that one.
   await reminder(page, 'account').getByRole('button', { name: 'Send a new email', exact: true }).click();
-  await expect(reminder(page, 'account').getByRole('status')).toHaveText('Look for our email in a few minutes, and in your spam folder too. We send at most one every ten minutes.');
+  await expect(reminder(page, 'account').getByRole('status')).toHaveText('Sent. Look in your spam folder too.');
   await expect.poll(async () => (await labEvents(page)).filter(e => e.type === 'verification-email' && e.email === account.email).length).toBe(1);
   const signIns = (await labEvents(page)).filter(e => e.type === 'authorize').length;
   await verifyEmail(page, account.email, 2);
@@ -269,7 +269,7 @@ test('on day 8 without confirming the sign-in is refused with help, and the same
   await atLogin(page, 'Log in');
   await submit(page, account);
   await refusedForVerification(page);
-  await expect(page.getByText('Open the verification email we sent you and confirm your address. Then return to PasoFi and sign in again.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Open the link in the email we sent you, then sign in again.', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Didn’t get the email?' })).toBeVisible();
   await page.getByLabel('Email address').fill(account.email);
   await page.getByRole('button', { name: 'Send a new email' }).click();
@@ -478,7 +478,7 @@ async function startAsGuest(page: Page) {
   expect(created.ok(), await created.text()).toBe(true);
   const guest = (await session(page)).customerId!;
   await page.reload();
-  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('button', { name: 'Sign up or sign in', exact: true })).toBeEnabled();
   return guest;
 }
 const unusedBundle = () => ({ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: '0', validity_seconds: 604800,
@@ -627,12 +627,12 @@ for (const existing of [false, true]) test(`a visitor who becomes a guest in ano
   const before = [await signIns(), await accounts()];
   await submit(page, account);
   await expect(page.getByRole('heading', { name: 'Please sign in again', exact: true })).toBeVisible();
-  await expect(page.getByRole('status')).toHaveText('Something changed on this device while you were signing in. Nothing is lost. Return to PasoFi and sign in once more.');
+  await expect(page.getByRole('status')).toHaveText('Something changed on this device while you were signing in.');
   // Refused before the sign-in was used: no account was made, and the guest is still here.
   expect([await signIns(), await accounts()]).toEqual(before);
   expect(await session(page)).toEqual({ status: 200, customerId: guest });
   await page.getByRole('link', { name: 'Return to PasoFi', exact: true }).click();
-  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toBeVisible();
 
   // The second sign-in knows about the guest.
   await openLogin(page);
@@ -658,7 +658,7 @@ test('Account deletes the account and its login, and the email can sign up again
   await page.getByRole('menuitem', { name: 'Account', exact: true }).click();
   await page.getByRole('button', { name: 'Delete account…' }).click();
   await page.getByRole('button', { name: 'Delete my account' }).click();
-  await expect(page.getByText('Your PasoFi account has been deleted and you are signed out.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Your PasoFi account is deleted.', { exact: false })).toBeVisible();
   expect((await session(page)).status).toBe(401);
   expect(await labUser(page, account.email)).toEqual({ exists: false, verified: false });
   expect((await labEvents(page)).filter(e => e.type === 'management' && e.email === account.email).map(e => e.method)).toEqual(['GET', 'GET', 'DELETE']);

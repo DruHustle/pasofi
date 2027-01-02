@@ -78,7 +78,17 @@ async function phone(page: Page, { shows = printed, refuse, lateBalance = 0, con
 const fromRouterPage = `/connect#voucher?nas=${lawfield.nasId}`;
 const scan = (page: Page) => page.getByRole('button', { name: 'Scan voucher', exact: true });
 const field = (page: Page) => page.getByLabel('Voucher code', { exact: true });
+const redeemButton = (page: Page) => page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true });
+/** The large button, first in its card and as wide as the card, whatever happened before. */
+async function scanStands(page: Page, main = true) {
+  await expect(scan(page)).toBeEnabled(); await expect(scan(page)).toHaveClass(main ? 'primary' : 'secondary');
+  const box = (await scan(page).boundingBox())!, card = (await page.locator('.customer-voucher-scan').boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(52); expect(Math.abs(box.width - card.width)).toBeLessThan(1); expect(Math.abs(box.y - card.y)).toBeLessThan(1);
+}
+const noCamera = (page: Page) => page.getByText('This window can’t open the camera. Scan the voucher with your phone’s Camera app, or enter the code.', { exact: true });
 const connectButton = (page: Page) => page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
+// The large button of a phone that PasoFi could not connect by itself.
+const connectNow = (page: Page) => page.getByRole('button', { name: 'Connect now', exact: true });
 const online = (page: Page) => expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 20_000 });
 
 for (const shows of [printed, 'ABCD-EFGH-JKLM-NPQR']) test(`one tap and one scan put a phone on PasoFi Wi-Fi online (${shows === printed ? 'printed link' : 'bare code'})`, async ({ page }) => {
@@ -88,7 +98,7 @@ for (const shows of [printed, 'ABCD-EFGH-JKLM-NPQR']) test(`one tap and one scan
   await expect(field(page)).toHaveCount(0);
   await scan(page).click();
   await online(page);
-  expect(state.redeemed).toEqual([{ code }]);
+  expect(state.redeemed).toEqual([{ code, reopen: true }]);
   // The hotspot named by the router's page, once.
   expect(state.credentials.map(({ nasId }) => nasId)).toEqual([lawfield.nasId]);
   expect(state.router).toEqual(['POST']);
@@ -111,7 +121,7 @@ test('a typed voucher connects as well', async ({ page }) => {
   await field(page).fill('abcd-efgh-jklm-npqr');
   await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await online(page);
-  expect(state.redeemed).toEqual([{ code }]);
+  expect(state.redeemed).toEqual([{ code, reopen: true }]);
 });
 
 // Only the router's own page, opened in this browser a moment ago, says that this phone is there now.
@@ -127,8 +137,8 @@ for (const [seen, link, hint] of [
   }, [kuwadzana.nasId, link, hint] as const);
   await page.goto('/#voucher'); await scan(page).click();
   if (link === 14) { await online(page); expect(state.credentials[0].nasId).toBe(kuwadzana.nasId); return; }
-  await expect(page.getByText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.')).toBeVisible();
-  await expect(connectButton(page)).toBeVisible();
+  await expect(page.getByText('Voucher redeemed. Its time starts when you first connect.')).toBeVisible();
+  await expect(page.locator('.connection-state')).toHaveText('Not connected yet'); await expect(connectNow(page)).toBeVisible();
   await page.waitForTimeout(1_500);
   expect(state.credentials).toEqual([]); expect(state.router).toEqual([]);
 });
@@ -163,11 +173,11 @@ for (const [what, { cellular = false, permission = '', answers = false, connects
   await page.route('https://login.pasofi.mobile.onesa.eu/pasofi.css', route => { requests++; return answers === 'late' ? undefined : answers ? route.fulfill({ contentType: 'text/css', body: '' }) : route.abort('failed'); });
   await page.goto(fromRouterPage); await scan(page).click();
   if (connects) { await online(page); expect(requests > 0).toBe(asked); return; }
-  await expect(page.getByText('Choose Connect to Wi-Fi to finish. If that doesn’t work, join PasoFi Wi-Fi, turn off mobile data and try again.')).toBeVisible({ timeout: 12_000 });
-  await expect(page.locator('.feedback-success')).toHaveText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.');
+  await expect(page.getByText('Join PasoFi Wi-Fi on this phone and turn off mobile data, then tap Connect now.')).toBeVisible({ timeout: 12_000 });
+  await expect(page.locator('.feedback-success')).toHaveText('Voucher redeemed. Its time starts when you first connect.');
   expect(requests > 0).toBe(asked); expect(state.credentials).toEqual([]); expect(state.router).toEqual([]);
   // The customer's own tap still goes.
-  await connectButton(page).click(); await online(page);
+  await connectNow(page).click(); await online(page);
 });
 
 test('signing in to an account on the way does not lose the hotspot this phone is at', async ({ page }) => {
@@ -179,14 +189,37 @@ test('signing in to an account on the way does not lose the hotspot this phone i
   expect(state.credentials.map(({ nasId }) => nasId)).toEqual([lawfield.nasId]);
 });
 
-test('a voucher that was used up before does not pretend to connect', async ({ page }) => {
-  const state = await phone(page, { lateBalance: 1000 });
+const added = 'You already added this voucher on this phone.', usedUp = 'This bundle is used up.';
+/** The same code once more on the phone that added it before. `left`: what the phone can still use, from this bundle or another one. */
+async function sameCodeAgain(page: Page, { started = true, left = false } = {}) {
+  const day = 86400_000, at = (days: number) => new Date(Date.now() + days * day).toISOString();
+  const state = await phone(page, { lateBalance: left ? 0 : 1000 });
   await page.route('**/api/vouchers/redeem', route => { state.redeemed.push(route.request().postDataJSON()); return json(route, { entitlementId, replayed: true }); });
-  await page.goto(fromRouterPage); await scan(page).click();
-  await expect(page.getByText('This voucher was already redeemed into your account.')).toBeVisible();
-  await expect(page.getByText('You have no data left. Buy a bundle to get back online.')).toBeVisible({ timeout: 5_000 });
+  await page.route(url => url.pathname === '/api/access', route => json(route, { customerId, entitlements: [{ id: entitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: started ? '5000000000' : '0', validity_seconds: 604800, purchased_at: at(-31), activated_at: started ? at(-2) : null, revoked_at: null, start_by: at(started ? 20 : -1) }], hasMore: false, nextOffset: null }));
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.goto('/#voucher'); await scan(page).click();
+  return state;
+}
+test('a voucher that was used up before says so first and leads to the bundles', async ({ page }) => {
+  const state = await sameCodeAgain(page), says = page.getByText(usedUp, { exact: true });
+  await expect(says).toBeVisible();
+  await expect(page.getByText('You have no data left.')).toBeVisible({ timeout: 5_000 });
+  // Nothing promises a way back, and the way on is on the first screen.
+  await expect(page.getByText(added, { exact: true })).toHaveCount(0); await expect(page.getByText('Sign up if you are new', { exact: false })).toHaveCount(0);
+  const answer = (await says.boundingBox())!, heading = (await page.getByRole('heading', { name: 'Connect to Wi-Fi', exact: true }).boundingBox())!;
+  expect(answer.y - heading.y - heading.height).toBeLessThan(80); await expect(page.getByRole('main').getByRole('button', { name: 'Browse bundles', exact: true })).toBeInViewport({ ratio: 1 });
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
   expect(state.credentials).toEqual([]);
+});
+test('a voucher that was added but never started in time is called expired, not used up', async ({ page }) => {
+  await sameCodeAgain(page, { started: false });
+  await expect(page.getByText('This voucher has expired. It had to be started within 30 days.', { exact: true })).toBeVisible();
+  await expect(page.getByText(usedUp, { exact: true })).toHaveCount(0); await expect(page.getByText(added, { exact: true })).toHaveCount(0);
+});
+test('the same voucher again, with a bundle that still has data, is not called used up', async ({ page }) => {
+  await sameCodeAgain(page, { left: true });
+  await expect(page.getByText(added, { exact: true })).toBeVisible(); await expect(page.getByLabel('Where are you?')).toBeVisible({ timeout: 8_000 });
+  await page.waitForTimeout(1_500); await expect(page.getByText(usedUp, { exact: true })).toHaveCount(0);
 });
 
 test('after a visit to another tab the account is asked again before a voucher is spent', async ({ page }) => {
@@ -208,15 +241,16 @@ test('success is shown: first the redeemed voucher, then the connection', async 
   const state = await phone(page);
   await page.goto('/#voucher'); await scan(page).click();
   const redeemed = page.locator('.feedback-success');
-  await expect(redeemed).toHaveText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.');
+  await expect(redeemed).toHaveText('Voucher redeemed. Its time starts when you first connect.');
   await expect(redeemed.locator('.success-mark')).toBeVisible();
   // The router's page takes this one's place and leads back here.
-  await page.getByLabel('Where are you?').selectOption(kuwadzana.nasId); await connectButton(page).click(); await online(page);
+  await page.getByLabel('Where are you?').selectOption(kuwadzana.nasId); await connectNow(page).click(); await online(page);
   state.connected = true;
   await page.goto('/#wifi');
   const arrived = page.locator('.feedback-success');
-  await expect(arrived).toHaveText('You’re online. Your bundle is now active.'); await expect(arrived.locator('.success-mark')).toBeVisible();
-  await expect(page.locator('.connection-state')).toHaveText('Connected');
+  // One word with its tick, in the place where the connection is always told.
+  await expect(arrived).toHaveText('Connected'); await expect(arrived).toHaveCount(1); await expect(arrived).toHaveClass(/connection-state/); await expect(arrived.locator('.success-mark')).toBeVisible();
+  await expect(page.getByText('is now active', { exact: false })).toHaveCount(0);
   // It belongs to this moment: someone who leaves the page and returns finds the connection alone.
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, value: true }); document.dispatchEvent(new Event('visibilitychange')); Object.defineProperty(document, 'hidden', { configurable: true, value: false }); document.dispatchEvent(new Event('visibilitychange')); });
   await expect(arrived).toHaveCount(0); await expect(page.locator('.connection-state')).toHaveText('Connected');
@@ -240,7 +274,7 @@ test('a phone that is online already stays online', async ({ page }) => {
   const state = await phone(page, { connected: true });
   await page.goto(fromRouterPage); await scan(page).click();
   await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
-  await expect(page.locator('.connection-state')).toHaveText('Connected');
+  await expect(page.locator('.connection-state')).toHaveText('Your bundle is in use');
   await page.waitForTimeout(1_500);
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
   expect(state.credentials).toEqual([]); expect(state.router).toEqual([]);
@@ -263,7 +297,9 @@ for (const [reason, says] of [['NotAllowedError', 'The camera is blocked. Allow 
     await expect(page.getByText(says)).toBeVisible();
     await expect(page.getByRole('dialog', { name: 'Scan voucher' })).toHaveCount(0);
     await expect(field(page)).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Scan the voucher instead' })).toBeVisible();
+    // The button stays, so the camera can be tried again at once after allowing it.
+    await scanStands(page); await expect(noCamera(page)).toHaveCount(0);
+    await scan(page).click(); await expect(page.getByText(says)).toBeVisible(); await scanStands(page);
     expect(state.redeemed).toEqual([]);
   });
 }
@@ -277,9 +313,26 @@ test('closing the camera leads to the field, and scanning stays possible', async
   await expect(close).toBeFocused(); await expect(close).toBeInViewport();
   await close.click();
   await expect(view).toHaveCount(0); await expect(field(page)).toBeFocused();
-  await page.getByRole('button', { name: 'Scan the voucher instead' }).click();
+  await scanStands(page);
+  await scan(page).click();
   await expect(view).toBeVisible();
   await page.keyboard.press('Escape'); await expect(view).toHaveCount(0);
+  await scanStands(page);
+});
+
+test('the scan button stays in its place while a code is typed, and the code is then redeemed first', async ({ page }) => {
+  await phone(page); await page.goto('/#voucher'); await scanStands(page);
+  const before = (await scan(page).boundingBox())!;
+  await page.getByRole('button', { name: 'Enter the code instead' }).click(); await expect(field(page)).toBeFocused();
+  await scanStands(page); await expect(redeemButton(page)).toHaveClass('secondary');
+  await field(page).pressSequentially('ABCD'); await expect(field(page)).toBeFocused();
+  await scanStands(page, false); await expect(redeemButton(page)).toHaveClass('primary');
+  await field(page).fill(''); await scanStands(page); await expect(field(page)).toBeFocused();
+  expect((await scan(page).boundingBox())!).toEqual(before);
+  // With the keyboard it comes before the field, and neither small phones nor large text push it out of the card.
+  await page.keyboard.press('Shift+Tab'); await expect(scan(page)).toBeFocused();
+  await page.setViewportSize({ width: 320, height: 568 }); await page.addStyleTag({ content: 'html{font-size:200%}.customer-voucher-card :is(button,p,h3,label){font-size:28px!important}' });
+  await scanStands(page); expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 
 test('a refused voucher says why and keeps the scanned code for another try', async ({ page }) => {
@@ -308,7 +361,7 @@ test('a red cross says that a voucher failed, and only when that is certain', as
   await expect(failed).toBeVisible(); await expect(page.locator('#first-answer')).toHaveCount(0);
   // Without an answer the voucher may have worked, so there is neither a cross nor a tick.
   state.refuse = 'no answer'; await redeem.click();
-  await expect(page.getByText('The voucher response could not be confirmed.', { exact: false })).toBeVisible();
+  await expect(page.getByText('PasoFi did not answer. Try the same code again; it only counts once.', { exact: false })).toBeVisible();
   await expect(page.locator('.failure-mark, .success-mark')).toHaveCount(0);
   state.refuse = undefined; await redeem.click();
   await expect(page.locator('.feedback-success .success-mark')).toBeVisible(); await expect(failed).toHaveCount(0);
@@ -321,30 +374,52 @@ test('the tick and the cross stand still for people who asked for less motion', 
   expect(await mark.evaluate(element => [element, ...element.querySelectorAll('path')].map(part => getComputedStyle(part).animationName))).toEqual(['none', 'none', 'none']);
 });
 
-test('a window without a camera offers the field alone', async ({ page }) => {
+test('a window without a camera says in the button’s place how to scan, with the field below', async ({ page }) => {
   await phone(page, { shows: null });
   await page.goto('/#voucher');
   await expect(field(page)).toBeVisible();
   await expect(page.getByRole('button', { name: /^Scan/ })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Scan voucher', exact: true })).toBeVisible(); await expect(noCamera(page)).toBeVisible();
+  expect((await noCamera(page).boundingBox())!.y).toBeLessThan((await field(page).boundingBox())!.y); await expect(redeemButton(page)).toHaveClass('primary');
 });
 
 test('a voucher opened from its QR code is filled in and only needs the button', async ({ page }) => {
   const state = await phone(page);
   await page.goto(`/connect#voucher?code=${code}`);
-  await expect(field(page)).toHaveValue(code);
-  await expect(scan(page)).toHaveCount(0);
+  await expect(field(page)).toHaveValue(code); await expect(redeemButton(page)).toHaveClass('primary');
+  // Another voucher can be scanned as well, with the same large button in the same place.
+  await scanStands(page, false);
   expect(state.redeemed).toEqual([]);
 });
 
-test.describe('in a phone’s Wi-Fi sign-in window', () => {
-  test.use({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148' });
-  test('the field comes first, because that window opens no camera', async ({ page }) => {
-    const state = await phone(page);
+// Android's sign-in window and a page inside another app have the camera function and refuse it; they look the same.
+const iphoneWindow = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148';
+const androidWindow = 'Mozilla/5.0 (Linux; Android 14; SM-A155F; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0.0.0 Mobile Safari/537.36';
+for (const [what, userAgent, shows] of [['an iPhone', iphoneWindow, null], ['an Android phone', androidWindow, { fails: 'NotAllowedError' }]] as const) test.describe(`in the Wi-Fi sign-in window of ${what}`, () => {
+  test.use({ userAgent });
+  test('the page says how to scan instead of offering a button that never works', async ({ page }) => {
+    const state = await phone(page, { shows });
     await page.goto(fromRouterPage);
-    await field(page).fill(code);
+    await expect(noCamera(page)).toBeVisible(); await expect(page.getByRole('heading', { name: 'Scan voucher', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /^Scan/ })).toHaveCount(0);
-    await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+    await field(page).fill(code); await redeemButton(page).click();
     await online(page);
     expect(state.credentials.map(({ nasId }) => nasId)).toEqual([lawfield.nasId]);
+  });
+});
+test.describe('in a page opened inside another app on an iPhone', () => {
+  test.use({ userAgent: iphoneWindow });
+  test('the scan button is there when that window has a camera', async ({ page }) => {
+    const state = await phone(page);
+    await page.goto(fromRouterPage); await scanStands(page); await scan(page).click(); await online(page);
+    expect(state.redeemed).toEqual([{ code, reopen: true }]);
+  });
+  test('a refused camera leads to the phone’s own camera, because such a window has no setting for it', async ({ page }) => {
+    await phone(page, { shows: { fails: 'NotAllowedError' } });
+    await page.goto('/#voucher'); await scan(page).click();
+    await expect(noCamera(page)).toBeVisible(); await expect(field(page)).toBeVisible();
+    await expect(page.getByText('Allow the camera', { exact: false })).toHaveCount(0); await expect(scan(page)).toHaveCount(0);
+    // A screen reader goes on at the explanation, not at the top of the page.
+    await expect(page.locator('.customer-voucher-no-camera')).toBeFocused();
   });
 });

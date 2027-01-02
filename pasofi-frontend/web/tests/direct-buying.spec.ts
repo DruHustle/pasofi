@@ -60,6 +60,8 @@ for (const guest of [false, true]) test(`a ${guest ? 'returning guest' : 'new cu
 
 test('buying and redeeming in the Wi-Fi sign-in window start without account notices', async ({ browser }) => {
   const context = await browser.newContext({ userAgent: captiveSheet, viewport: { width: 390, height: 844 } }), page = await context.newPage();
+  // The sign-in window of an iPhone has no camera for a page; this browser has one.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined }));
   await shop(page);
   for (const [address, ready] of [['/#receipt?bundle=flex', 'Get a code for the agent'], ['/#checkout?bundle=flex', 'Continue to pay $5.00'], ['/#voucher', 'Redeem voucher']]) {
     await page.goto('about:blank'); await page.goto(address);
@@ -94,7 +96,6 @@ for (const account of ['sign-up', 'sign-in', 'unavailable'] as const) test(`a gu
   await page.route('https://auth.example.invalid/**', route => route.fulfill({ body: 'Synthetic sign-in page' }));
   await page.goto('/#voucher');
   await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR');
-  await expect(page.getByText('The bundle is saved on this device and starts when you first connect.', { exact: false })).toBeVisible();
   const reminder = page.locator('.customer-recovery-reminder'), asked = () => calls.filter(call => call === 'GET /api/onesa/availability').length;
   await expect(reminder).toHaveCount(0);
   const before = asked();
@@ -119,7 +120,7 @@ for (const account of ['sign-up', 'sign-in', 'unavailable'] as const) test(`a gu
   const name = account === 'sign-up' ? 'Sign up' : 'Sign in', save = reminder.getByRole('button', { name, exact: true });
   await expect(reminder.getByRole('button')).toHaveText([name]);
   await save.click();
-  await expect(reminder.getByRole('alert')).toHaveText(`${account === 'sign-up' ? 'Sign-up' : 'Sign-in'} is temporarily unavailable. Please try again.`);
+  await expect(reminder.getByRole('alert')).toHaveText(`${account === 'sign-up' ? 'Sign-up' : 'Sign-in'} is temporarily unavailable. Try again.`);
   await save.click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
   const kept = { returnTo: '/#usage', claimGuest: true, ...(account === 'sign-up' ? { signup: true } : {}) };
@@ -128,15 +129,14 @@ for (const account of ['sign-up', 'sign-in', 'unavailable'] as const) test(`a gu
 });
 
 // The hotspot's own window does not know this bundle, and only a new account can take it along.
-for (const known of [false, true]) test(`on the website the reminder is about the hotspot, and it follows the customer (${known ? 'an account is known here' : 'nobody has signed in here'})`, async ({ page }) => {
+for (const known of [false, true]) test(`on the website the reminder says where the bundle is, and it follows the customer (${known ? 'an account is known here' : 'nobody has signed in here'})`, async ({ page }) => {
   await shop(page, { guest: true, account: 'sign-up' });
   if (known) await page.addInitScript(() => localStorage.setItem('pasofi.accountKnown', '1'));
   await page.goto('/#voucher');
   await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   const reminder = page.locator('.customer-recovery-reminder');
-  await expect(reminder.getByText(known ? 'This bundle works only here, where you bought it. Next time, sign in before you buy.'
-    : 'Sign up now, so this bundle also works at the hotspot when your free minutes are over.', { exact: true })).toBeVisible();
+  await expect(reminder.getByText('Without an account, this bundle stays in this browser.', { exact: true })).toBeVisible();
   // Another person on the same phone can still open an account, without being pushed to.
   await expect(reminder.getByRole('button', { name: 'Sign up', exact: true })).toHaveClass(known ? 'text-button' : 'secondary');
   // Once where bundles are bought and redeemed, but not on Account or History, which have their own way in.
@@ -167,8 +167,7 @@ for (const known of [false, true]) test(`checkout promises only what a purchase 
   if (known) await page.addInitScript(() => localStorage.setItem('pasofi.accountKnown', '1'));
   await page.goto('/#checkout?bundle=flex');
   await payReady(page);
-  await expect(page.locator('.customer-payment-card .summary-tile span')).toHaveText(`5 GB · 7 days · Works on this device. ${known ? 'Sign in first' : 'Sign up'} to use it on all your devices.`);
-  await expect(page.getByText('Download your invoice after paying.', { exact: true })).toBeVisible();
+  await expect(page.locator('.customer-payment-card .summary-tile span')).toHaveText('5 GB · 7 days');
   await expect(page.getByText(/History/).and(page.locator('.customer-payment-card *'))).toHaveCount(0);
 });
 
@@ -185,12 +184,10 @@ for (const [width, height] of [[360, 640], [375, 667], [390, 844], [1280, 900]])
   // On a phone the chosen entry already says it all; the wide page keeps its summary.
   await expect(page.locator('.customer-order-summary')).toBeVisible({ visible: width > 760 });
   await expect(page.locator('.customer-order-summary')).toContainText('$5.00');
-  await expect(page.getByText('Your bundle time starts when you first connect.', { exact: true })).toHaveCount(1);
-  expect(await code.evaluate(button => button.nextElementSibling?.textContent)).toBe('Your bundle time starts when you first connect.');
-  // The steps are written once.
-  await page.getByText('How paying with cash works', { exact: true }).click();
-  await expect(page.locator('.customer-how .customer-steps li')).toHaveCount(3);
-  await expect(page.locator('.customer-how > p')).toHaveCount(0);
+  await expect(page.getByText('Your bundle’s time starts when you first connect.', { exact: true })).toHaveCount(1);
+  expect(await code.evaluate(button => button.nextElementSibling?.textContent)).toBe('Your bundle’s time starts when you first connect.');
+  // The button says the one step there is.
+  await expect(page.getByText('How paying with cash works', { exact: true })).toHaveCount(0);
 });
 
 for (const path of ['/api/capabilities', '/api/bundles', '/api/sites', '/api/payments/methods']) test(`one dropped ${path} request does not show the buyer an error`, async ({ page }) => {

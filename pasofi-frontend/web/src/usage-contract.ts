@@ -16,8 +16,12 @@ export type UsageSnapshot = {
     reference?: { bundleId: string; purchasedAt: string; invoiceNumber: string | null; cardSerial: string | null } };
   connectivity: 'none' | 'pending' | 'recent_accounting' | 'stale' | 'uncertain' | 'held';
   accounting: { expectedIntervalSeconds: number; staleAfterSeconds: number; pollAfterSeconds: number };
+  /** Read it with `phonesOf`. */
+  phones?: unknown;
   entitlementUpdates: { allowance_type?: 'metered' | 'time_only'; id: string; consumed_bytes: string; activated_at: string | null; revoked_at: string | null; start_by: string; expires_at: string | null }[];
 };
+/** The phones that use the running bundle, or else the next one. `next`: so many may use the bundle after it, which is more. */
+export type PhonesInUse = { allowed: number; inUse: number; thisPhone: boolean; next?: number };
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const bytes = (value: unknown): value is string => typeof value === 'string' && /^(0|[1-9][0-9]{0,79})$/.test(value);
@@ -27,6 +31,18 @@ const record = (value: unknown): value is Record<string, unknown> => !!value && 
 function validAllowance(value: unknown): value is MeteredTotals {
   return record(value) && Number.isSafeInteger(value.bundleCount) && Number(value.bundleCount) >= 0 && bytes(value.allowanceBytes) && bytes(value.usedBytes) && bytes(value.remainingBytes)
     && BigInt(value.usedBytes) + BigInt(value.remainingBytes) === BigInt(value.allowanceBytes);
+}
+/** Null from a service that lets one phone use every bundle. Then `session` is the customer's one connection, on whichever phone it is. */
+export function phonesOf(snapshot: { phones?: unknown } | null | undefined): PhonesInUse | null {
+  const phones = snapshot?.phones;
+  if (!record(phones) || !Number.isInteger(phones.allowed) || Number(phones.allowed) < 1 || !Number.isInteger(phones.inUse) || Number(phones.inUse) < 0 || typeof phones.thisPhone !== 'boolean') return null;
+  const allowed = Number(phones.allowed), next = Number.isInteger(phones.next) && Number(phones.next) > allowed ? Number(phones.next) : undefined;
+  return { allowed, inUse: Number(phones.inUse), thisPhone: phones.thisPhone, ...next && { next } };
+}
+/** The same for a bundle that several phones use at once. `session` is then only this window's own connection, and null says nothing about the other phones. */
+export function sharedPhones(snapshot: { phones?: unknown } | null | undefined): PhonesInUse | null {
+  const phones = phonesOf(snapshot);
+  return phones && phones.allowed > 1 ? phones : null;
 }
 export function validUsageSnapshot(value: unknown, version: 1 | 2 = 1): value is UsageSnapshot {
   if (!record(value) || typeof value.customerId !== 'string' || !uuid.test(value.customerId) || !date(value.asOf)

@@ -211,10 +211,13 @@ export function assessGuestSecurity(baselineInput, plan, snapshot, policy) {
   if (profiles.length !== 1) missing('selected_profile');
   else {
     const p = profiles[0], methods = p['login-by'].split(',');
-    if (!methods.includes('https') || new Set(methods).size !== methods.length || methods.some(method => !['https', 'trial'].includes(method)) ||
+    if (!methods.includes('https') || new Set(methods).size !== methods.length || methods.some(method => !['https', 'trial', 'mac'].includes(method)) ||
         flag(p['use-radius']) !== true || flag(p['radius-accounting']) !== true || !['1m', '00:01:00', '60s'].includes(p['radius-interim-update']) ||
         p['ssl-certificate'] !== hotspot.certificateName || p['dns-name'] !== new URL(hotspot.origin).hostname) finding('paid_authentication_contract', 'unsafe');
     if (methods.includes('trial')) finding('repeatable_mac_trial', 'policy-exception');
+    // Known phones: RADIUS decides by the Wi-Fi address alone. A running bundle comes back by itself,
+    // a disconnected or the next unused one after a tap by whoever holds that address.
+    if (methods.includes('mac')) finding('sign_in_by_wifi_address', 'policy-exception');
   }
   const local = snapshot?.settings?.localUsers;
   if (!exactKeys(local, ['nondefault']) || !Number.isSafeInteger(local.nondefault) || local.nondefault < 0) missing('local_users');

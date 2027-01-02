@@ -24,9 +24,9 @@ On a private receipt with a valid issued voucher, **Send voucher** starts unchec
 
 ## Set outlet preferences
 
-Open **Printer settings**, select the outlet and choose **System print dialog** or an enrolled Epson outlet printer. Set the paper width and one to five copies. If the outlet uses a default, enable that profile and select **Default printer**. PasoFi remembers the outlet settings, and the system dialog lists the queues installed on the current device. Complete **Print test receipt** before selecting **Offer automatic queuing for a paid walk-in receipt when the agent opts in during the sale** on the default printer.
+Open **Printer settings**, select the outlet and choose **System print dialog** or an enrolled Epson outlet printer. Set the paper width and one to five copies. If the outlet uses a default, enable that profile and select **Default printer**. PasoFi remembers the outlet settings, and the system dialog lists the queues installed on the current device. Complete **Print test receipt** before selecting **Offer printing with each sale** on the default printer.
 
-With that preference enabled, each new walk-in sale shows **Queue receipt print after this sale** unchecked. Check it before confirming payment to queue a print after the sale commits and issues the voucher. Retrying a saved sale can recover the original voucher. The retry leaves automatic queuing off. For a queued system job, choose **Open print dialog** on the receipt. An enrolled Epson worker dispatches its existing queued jobs. Check any pending jobs before choosing **Disconnect** or **Remove printer**.
+With that preference enabled, each new walk-in sale shows **Print receipt after this sale** unchecked. Check it before confirming payment to queue a print after the sale commits and issues the voucher. Retrying a saved sale can recover the original voucher. The retry leaves automatic queuing off. For a queued system job, choose **Open print dialog** on the receipt. An enrolled Epson worker dispatches its existing queued jobs. Check any pending jobs before choosing **Disconnect** or **Remove printer**.
 
 ## Protect the outlet printer
 

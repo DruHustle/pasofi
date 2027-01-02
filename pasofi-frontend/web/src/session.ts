@@ -2,6 +2,7 @@ import { clearAgentCheckout } from './agent-checkout';
 import { api, ApiError } from './api';
 import { forgetBundleEnd } from './bundle-end';
 import { clearNetworkRequest } from './network-request';
+import { forgetOpenCashCode } from './purchase-notes';
 import { onesaLogoutHeaders, type LogoutResponse } from './onesa-browser-logout';
 
 // A retry secret can recreate its session cookie. Never put it in a URL or localStorage.
@@ -24,8 +25,13 @@ const accountKnownKey = 'pasofi.accountKnown';
 export function accountKnown(): boolean { try { return localStorage.getItem(accountKnownKey) === '1'; } catch { return false; } }
 export function forgetAccount() { try { localStorage.removeItem(accountKnownKey); } catch { /* Nothing was noted. */ } }
 function noteAccount() { try { localStorage.setItem(accountKnownKey, '1'); } catch { /* Sign-up opens next time; it links to sign-in. */ } }
+// A guest's session can end while their bundle goes on: they paid or added a voucher in another window, or made an account.
+// Noted for this window only, so that it can say so, also after a reload. Signing out clears the note.
+const guestKey = 'pasofi.guestHere';
+export function noteGuest(here: boolean) { try { if (here) sessionStorage.setItem(guestKey, '1'); else sessionStorage.removeItem(guestKey); } catch { /* The window then says nothing. */ } }
+export function guestWasHere(): boolean { try { return sessionStorage.getItem(guestKey) !== null; } catch { return false; } }
 function sessionProfile(value: CustomerSession): CustomerSession {
-  const customerId = validSession(value);
+  const customerId = validSession(value); noteGuest(value.guest === true);
   if (value.guest === false) noteAccount();
   // Only a signed-in member's server-provided profile can supply these details.
   const email = value.guest === false ? validEmail(value.email) : '', unconfirmedEmail = value.guest === false ? validEmail(value.unconfirmedEmail) : '';
@@ -161,12 +167,12 @@ const channel = (() => { try { return typeof BroadcastChannel !== 'undefined' ? 
 export function clearSessionSecrets() {
   ++sessionRevision; clearCustomerProfile(); creating = null; cancelRenewal();
   try { localStorage.removeItem(renewalKey); } catch { /* Renewal is optional. */ }
-  clearAgentCheckout(); forgetBundleEnd();
+  clearAgentCheckout(); forgetBundleEnd(); forgetOpenCashCode();
   browserSessionCheck = null;
   clearNetworkRequest();
   try {
     for (const key of Object.keys(sessionStorage)) {
-      if (key === storageKey || key.startsWith('pamofi.orderRetry:') || key.startsWith('pamofi.operation:customer:')) sessionStorage.removeItem(key);
+      if (key === storageKey || key === guestKey || key.startsWith('pamofi.orderRetry:') || key.startsWith('pamofi.operation:customer:')) sessionStorage.removeItem(key);
     }
   } catch { /* No stored secrets are available when storage is disabled. */ }
 }
@@ -202,6 +208,19 @@ export function onSessionChange(listener: (change: SessionChange) => void): () =
   };
   channel?.addEventListener('message', receive);
   return () => channel?.removeEventListener('message', receive);
+}
+
+/**
+ * A voucher code can open the guest who redeemed it before, and then this browser belongs to
+ * another customer. Null when that is still the same one; otherwise everything kept for the
+ * one before is dropped first. `named` is who the answer to the code names. An older service
+ * names nobody, and then the session is read.
+ */
+export async function customerAfterVoucher(before: string, named?: string): Promise<CustomerSession | null> {
+  const session = named && customerIdPattern.test(named) ? { customerId: named, guest: true } : await readCustomerSession();
+  if (session.customerId === before) return null;
+  clearSessionSecrets(); markSessionRenewed(); noteGuest(true); announceSessionChange('recovered');
+  return session;
 }
 
 type Intent = { key: string; orderId?: string };

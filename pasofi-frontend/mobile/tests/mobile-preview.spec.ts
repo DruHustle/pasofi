@@ -125,7 +125,6 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     await expect(hero).toHaveJSProperty('complete', true);
     expect(await hero.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
     const story = page.getByRole('region', { name: 'More from every connection.', exact: true });
-    await expect(story.getByText('Study together, keep work moving, or catch up with someone you love. Choose the bundle that fits your day.', { exact: true })).toBeVisible();
     const studyImage = story.getByRole('img', { name: 'Two adults working together on a laptop at a shared table', exact: true });
     await studyImage.scrollIntoViewIfNeeded();
     await expect(studyImage).toHaveJSProperty('complete', true);
@@ -142,7 +141,7 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
 
     await page.getByRole('button',{name:'Browse bundles'}).click();
     await expect(page.getByRole('heading',{name:'Find your fit.', level: 1})).toBeVisible();
-    await expect(page.getByText('Example bundles. Prices and terms are illustrative', { exact: false })).toBeVisible();
+    await expect(page.getByText('Example bundles. Prices may change.', { exact: false })).toBeVisible();
     const cards = page.locator('.pf-bundle-card');
     await expect(cards).toHaveCount(5);
     const timedBundles = await expectTimedBundles(page);
@@ -191,12 +190,12 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     const nav = page.getByRole('navigation', { name: 'Main navigation' });
     await nav.getByRole('button', { name: 'History', exact: true }).click();
     await expect(nav.getByRole('button', { name: 'History', exact: true })).toHaveAttribute('aria-current', 'page');
-    await expect(page.getByRole('heading', { name: 'Your activity' })).toBeFocused();
-    await expect(page.getByText('This offline preview has no purchase or usage records.', { exact: false })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'History' })).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'No bundle activity yet.' })).toBeVisible();
     await nav.getByRole('button', { name: 'Account', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Your account' })).toBeFocused();
     await expect(page.getByRole('link', { name: 'Delete account' })).toHaveAttribute('href', 'https://account.onesa.eu/account/closure');
-    await expect(page.getByText('No account is created while you explore.', { exact: false })).toBeVisible();
+    await expect(page.getByText('Accounts and vouchers are not available yet.', { exact: true })).toBeVisible();
     const navTargets = await page.locator('.mobile-nav button').evaluateAll(buttons => buttons.map(button => ({ width: button.getBoundingClientRect().width, height: button.getBoundingClientRect().height })));
     expect(navTargets.every(target => target.width >= 44 && target.height >= 44)).toBe(true);
     await page.getByRole('button',{name:'Help',exact:true}).click();
@@ -205,7 +204,7 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     await page.getByLabel('Find a quick answer').fill('uploads');
     await expect(page.locator('.mobile-faq details')).toHaveCount(1);
     await page.getByLabel('Find a quick answer').fill('unmatched query');
-    await expect(page.getByText('No matching answer.', { exact: false })).toBeVisible();
+    await expect(page.getByText('No answer matches that search.', { exact: false })).toBeVisible();
     await page.getByLabel('Find a quick answer').clear();
     await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     expect(calls).toEqual([]);

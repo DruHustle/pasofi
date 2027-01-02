@@ -26,10 +26,12 @@ const sale = (delivery: string, bundleId = 'flex') => ({ id: saleId, agentId: ag
 type State = {
   sites: typeof kuwadzana[]; stock: number; shifts: string[]; shiftsDown: boolean; signedIn: boolean; offline: boolean; refunds: unknown[];
   /** What the next sale request meets: an answer, no answer, or a refusal. */
-  answer: 'ok' | 'lost' | string; status: number; sms: boolean; products: typeof flex[]; sales: { key: string; body: Record<string, unknown> }[]; opened: unknown[]; lookups: unknown[];
+  answer: 'ok' | 'lost' | string; status: number; sms: boolean;
+  /** Refuses a customer's code with this error. */
+  lookupError: string; products: typeof flex[]; sales: { key: string; body: Record<string, unknown> }[]; opened: unknown[]; lookups: unknown[];
 };
 async function agentPhone(page: Page, start: Partial<State> = {}, hash = '') {
-  const state: State = { sites: [kuwadzana], stock: 3, shifts: [kuwadzana.id], shiftsDown: false, signedIn: true, offline: false, refunds: [], answer: 'ok', status: 409, sms: false, products: [mini, flex], sales: [], opened: [], lookups: [], ...start };
+  const state: State = { sites: [kuwadzana], stock: 3, shifts: [kuwadzana.id], shiftsDown: false, signedIn: true, offline: false, refunds: [], answer: 'ok', status: 409, sms: false, lookupError: '', products: [mini, flex], sales: [], opened: [], lookups: [], ...start };
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route('**/api/**', async route => {
     const request = route.request(), path = new URL(request.url()).pathname, post = request.method() === 'POST';
@@ -46,6 +48,7 @@ async function agentPhone(page: Page, start: Partial<State> = {}, hash = '') {
     if (path === '/api/staff/voucher-cards/lookup') { state.lookups.push(request.postDataJSON()); return json(route, { serial: '7K3Q-001', state: 'printed', bundleId: 'flex', priceMinor: 100, ...terms, published: true, assignedAgentId: agent.staffId }); }
     if (path === '/api/staff/cash-references/lookup') {
       const body = request.postDataJSON(); state.lookups.push(body);
+      if (state.lookupError) return json(route, { error: state.lookupError }, 409);
       if (!state.shifts.includes(body.siteId)) return json(route, { error: 'shift_required' }, 409);
       return json(route, { status: 'pending', expiresAt: soon(), quote: { bundleId: 'flex', siteId: body.siteId, siteName: 'Kuwadzana', priceMinor: 100, ...terms } });
     }
@@ -81,6 +84,30 @@ test('with none of the bundle left, the agent is told not to take cash and is of
   expect(state.lookups).toHaveLength(1);
 });
 
+test('a customer’s code for a bundle the agent has none of speaks to the agent', async ({ page }) => {
+  // The service refuses the code before the page knows which bundle it is for.
+  const state = await agentPhone(page, { stock: 0, lookupError: 'out_of_stock' }); await enterCode(page, customerCode);
+  await expect(page.getByText('You have none of this bundle left. Don’t take cash. Ask an administrator for stock.', { exact: true })).toBeVisible();
+  await expect(page.getByText('This agent has no stock', { exact: false })).toHaveCount(0); await expect(page.locator('.sale-card').getByRole('checkbox')).toHaveCount(0);
+  state.lookupError = ''; state.stock = 2; await enterCode(page, customerCode); await expect(tile(page)).toContainText(`Customer’s code ${customerCode}`);
+});
+
+test('the last one sold on another phone is refused in the agent’s own words, after the cash was taken', async ({ page }) => {
+  const state = await agentPhone(page); await enterCode(page, cardCode); await cashTick(page).check();
+  state.answer = 'out_of_stock'; state.stock = 0; await button(page, 'Confirm cash and activate card').click();
+  await say(page, 'You have none of this bundle left. Give the cash back and ask an administrator for stock. No sale was recorded.');
+  await expect(page.getByText('This agent has no stock', { exact: false })).toHaveCount(0); expect(await keptSales(page)).toBe(0);
+  // The number on the page follows, so the same bundle is not offered for cash again.
+  await page.getByLabel('Or sell a new voucher').selectOption('flex'); await expect(tile(page)).toContainText('Not in your stock'); await expect(tile(page)).not.toContainText('Take exactly'); await expect(cashTick(page)).toHaveCount(0);
+});
+
+test('a new voucher the agent has none left of says to give the cash back, in view', async ({ page }) => {
+  const state = await agentPhone(page); await page.setViewportSize({ width: 320, height: 568 });
+  await page.getByLabel('Or sell a new voucher').selectOption('flex'); await cashTick(page).check(); state.answer = 'out_of_stock'; state.stock = 0; await button(page, 'Confirm cash and issue voucher').click();
+  await expect(tile(page)).toContainText('Not in your stock'); await expect(cashTick(page)).toHaveCount(0);
+  await expect(page.getByText('You have none of this bundle left. Give the cash back and ask an administrator for stock. No sale was recorded.', { exact: true })).toBeInViewport({ ratio: 1 });
+});
+
 test('stock given after the page opened is found when a card is scanned', async ({ page }) => {
   const state = await agentPhone(page, { stock: 0 }); state.stock = 2;
   await enterCode(page, cardCode);
@@ -97,7 +124,7 @@ test('a sale that never left the phone says so, and one without an answer is onl
   await expect(tile(page)).toContainText('Take exactly'); await expect(page.getByText('Don’t take cash again', { exact: false })).toHaveCount(0);
 
   state.offline = false; state.answer = 'lost'; await button(page, 'Confirm cash and activate card').click();
-  await say(page, 'One sale is not confirmed yet. Don’t take cash again. Checking it can’t sell it twice.');
+  await say(page, 'One sale is not confirmed yet. Don’t take cash again. Check it; it is counted once.');
   await expect(tile(page)).toContainText('Not confirmed yet'); await expect(scanButton(page)).toHaveCount(0);
   await expect(page.getByLabel('Or sell a new voucher')).toHaveCount(0); await expect(sellingAt(page)).toBeDisabled();
 
@@ -130,9 +157,9 @@ test('a clear answer about an unconfirmed sale is passed on, and a fault is not'
   state.answer = 'sale_not_recorded'; await checkAgain(page);
   await say(page, 'No sale was found for this request. New sales are paused.');
   state.answer = 'too_many_requests'; state.status = 429; await checkAgain(page);
-  await say(page, 'Too many attempts. Wait a minute before trying again.');
+  await say(page, 'Too many tries. Wait a minute, then try again.');
   state.answer = 'commerce_unavailable'; state.status = 503; await checkAgain(page);
-  await say(page, 'PasoFi could not confirm this sale yet. Wait a moment, then check it again.');
+  await say(page, 'No answer yet. Wait a moment, then check it again.');
   await expect(tile(page)).toContainText('Not confirmed yet'); expect(new Set(state.sales.map(item => item.key)).size).toBe(1);
 });
 
@@ -200,13 +227,13 @@ test('Sell knows a shift is open or closed at once, also when the list cannot be
   state.shiftsDown = true; await button(page, 'Open shift').click();
   await expect(page.locator('.admin-page-head h3')).toHaveText('Sell');
   await expect(page.getByText('Shift open', { exact: true })).toBeVisible(); await expect(tile(page)).toContainText('Card 7K3Q-001');
-  await expect(page.locator('.sale-card')).not.toContainText('You have no open shift');
+  await expect(page.locator('.sale-card')).not.toContainText('Open a shift at');
 });
 
 test('a shift opened from Sell returns to the sale and checks the customer’s code again', async ({ page }) => {
   const state = await agentPhone(page, { shifts: [] });
   await enterCode(page, customerCode);
-  await expect(page.locator('.sale-card')).toContainText('You have no open shift at Kuwadzana.'); await expect(tile(page)).toHaveCount(0);
+  await expect(page.locator('.sale-card')).toContainText('Open a shift at Kuwadzana before you take cash.'); await expect(tile(page)).toHaveCount(0);
   await button(page, 'Open a shift').click();
   await expect(page.locator('.admin-page-head h3')).toHaveText('Cash shifts');
   const amount = page.getByLabel('Cash in your box now'); await expect(amount).toHaveValue('');
@@ -241,7 +268,7 @@ test('sales open while their status is still being checked are not called paused
 test('a refund waiting for its cash is announced on Sell and in the menu', async ({ page }) => {
   await agentPhone(page, { refunds: [{ id: refundId, saleId, siteName: 'Kuwadzana', bundleId: 'flex', amountMinor: 100, currency: 'USD', reason: 'Wrong bundle chosen', state: 'approved', requestedAt: now, decisionNote: 'Return the cash.', auditHead: 'a', events: [] }] });
   const menu = page.getByRole('button', { name: /^☰ Menu|^Menu · / });
-  await expect(menu).toContainText('Menu · Sell · 1 refund to return');
+  await expect(menu).toContainText('Menu · Sell · 1 refund');
   await openAgentSection(page, 'Refunds'); await expect(page.getByText('approved: return the cash', { exact: false })).toBeVisible();
 });
 
@@ -284,6 +311,15 @@ test('Back on Android closes the camera and stays on Sell', async ({ page }) => 
   await agentPhone(page); await scanButton(page).click(); await expect(page.locator('.card-scanner')).toBeVisible();
   await page.evaluate(() => (window as unknown as { back: () => void }).back());
   await expect(page.locator('.card-scanner')).toHaveCount(0); await expect(scanButton(page)).toBeFocused(); expect(new URL(page.url()).pathname).toBe('/admin');
+});
+
+test('in Safari, which moves no focus to a tapped button, closing the camera still leads back to the scan button', async ({ page }) => {
+  await blankCamera(page);
+  await page.addInitScript(() => document.addEventListener('mousedown', event => { if ((event.target as Element).closest('button')) { event.preventDefault(); (document.activeElement as HTMLElement | null)?.blur(); } }, true));
+  await agentPhone(page); await scanButton(page).click();
+  const camera = page.getByRole('dialog', { name: 'Scan voucher or customer’s code' }); await expect(camera).toBeVisible();
+  await camera.getByRole('button', { name: 'Close camera' }).click();
+  await expect(camera).toHaveCount(0); await expect(scanButton(page)).toBeFocused();
 });
 
 test('Back without a close button of its own leaves the section and ends the camera', async ({ page }) => {

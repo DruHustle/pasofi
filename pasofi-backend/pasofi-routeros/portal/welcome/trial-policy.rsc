@@ -1,5 +1,8 @@
 # Run in RouterOS Safe Mode on a PasoFi HotSpot gateway. Change profileName
 # to the single inspected radio, guest VLAN, or LAN HotSpot profile.
+# Ten minutes is the start value, and the upper limit in the trial user profile. Where
+# portal/free-time/free-time-on.rsc runs, the router changes trial-uptime-limit by itself
+# between 2 and 10 minutes, and session-timeout stays at 10.
 {
  :local profileName "REPLACE_ME";
  :local targets [/ip hotspot profile find where name=$profileName];

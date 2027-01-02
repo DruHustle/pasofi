@@ -174,6 +174,9 @@ services:
       PAMOFI_PAYMENT_MODE: disabled
       PAMOFI_ALLOWANCE_CONTRACT_V2_ENABLED: 'false'
       PAMOFI_TIME_ONLY_SALES_ENABLED: 'false'
+      # off | learn (remember each connection's phone and window; customers see no difference, but requests
+      # for sign-in details are already limited by window) | on
+      PASOFI_PHONES_PER_BUNDLE: ${PASOFI_PHONES_PER_BUNDLE:-off}
       PAMOFI_SMS_DELIVERY_ENABLED: 'false'
       PAMOFI_CUSTOMER_NETWORK_ENABLED: 'false'
       PAMOFI_TIME_ONLY_NETWORK_ENABLED: 'false'

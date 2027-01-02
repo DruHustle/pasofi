@@ -7,7 +7,7 @@ const routerLogin = 'https://login.pasofi.mobile.onesa.eu/login';
 const kuwadzana = { nasId: '11111111-1111-4111-8111-111111111111', siteId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', siteName: 'Kuwadzana', name: 'Shop', loginUrl: routerLogin };
 const goromonzi = { nasId: '22222222-2222-4222-8222-222222222222', siteId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', siteName: 'Goromonzi', name: 'Farm', loginUrl: routerLogin };
 const grantId = '33333333-3333-4333-8333-333333333333', orderId = 'ffffffff-ffff-4fff-8fff-ffffffffffff', pairingId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
-const notStarted = 'The payment did not go through. Nothing was charged. Choose “Continue saved checkout” to try again, or cancel this checkout.';
+const notStarted = 'The payment did not go through. Nothing was charged. Try again, or cancel this checkout.';
 const future = () => new Date(Date.now() + 86_400_000).toISOString();
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const reconnectTo = (nasId: string) => `/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu&nas=${nasId}`;
@@ -87,8 +87,20 @@ test('a link from another hotspot replaces the one saved for an unfinished sign-
   // A second link within two minutes does not sign in by itself, so what it
   // preselects is what the customer connects to.
   await page.goto(reconnectTo(goromonzi.nasId));
-  await expect(page.getByLabel('Where are you?')).toHaveValue(goromonzi.nasId);
-  await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
+  await expect(page.getByText(`Hotspot: ${goromonzi.siteName}`, { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Connect now', exact: true }).click();
+  await expect.poll(() => state.requested).toEqual([kuwadzana.nasId, goromonzi.nasId]);
+});
+
+test('the hotspot that the router named is not asked for, and after a failed try it can still be changed', async ({ page }) => {
+  const state = await wifi(page); state.connected = false;
+  const choice = page.getByLabel('Where are you?'), change = page.getByRole('button', { name: 'Choose my hotspot instead', exact: true });
+  await page.goto(reconnectTo(kuwadzana.nasId)); await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible();
+  await page.goto(reconnectTo(kuwadzana.nasId));
+  await expect(page.getByText(`Hotspot: ${kuwadzana.siteName}`, { exact: true })).toBeVisible(); await expect(choice).toHaveCount(0);
+  await change.focus(); await page.keyboard.press('Enter');
+  await expect(choice).toHaveValue(kuwadzana.nasId); await expect(change).toHaveCount(0);
+  await choice.selectOption(goromonzi.nasId); await page.getByRole('button', { name: 'Connect now', exact: true }).click();
   await expect.poll(() => state.requested).toEqual([kuwadzana.nasId, goromonzi.nasId]);
 });
 
@@ -101,7 +113,7 @@ test('the disconnecting message goes away once the connection has ended', async 
 
 for (const refusal of [
   { code: 'bundle_unavailable', status: 404, text: 'This bundle is no longer on sale. Nothing was charged. Choose another bundle.' },
-  { code: 'time_only_unavailable', status: 409, text: 'Unlimited bundles aren’t available at this hotspot yet. Any Unlimited bundle you already have is safe; use it at a hotspot that offers Unlimited. Nothing was charged.' },
+  { code: 'time_only_unavailable', status: 409, text: 'Unlimited bundles don’t work at this hotspot yet. Use yours at a hotspot that offers Unlimited. Nothing was charged.' },
 ]) test(`an order refused with ${refusal.code} leaves no unfinished checkout behind`, async ({ page }) => {
   const ordered: string[] = [], keys: string[] = [];
   await shop(page, (path, method, route) => {
@@ -157,7 +169,7 @@ test('a status reply that arrives after cancelling does not replace the cancelle
   const late = page.waitForResponse(response => response.url().endsWith('/status'));
   release(); await late; await page.waitForTimeout(500);
   await expect(cancelled).toBeVisible();
-  await expect(page.getByText('does not match the saved agent checkout', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('does not match your agent’s offer', { exact: false })).toHaveCount(0);
 });
 
 // The first card attempt fails before Stripe has a payment; the next one opens.
@@ -232,7 +244,7 @@ test('a refusal on a later try keeps the request, because an earlier one may sti
   await expect(page.getByText('We could not get your code. Do not pay yet.', { exact: false })).toBeVisible();
   answer = [{ error: 'cash_sales_not_ready' }, 404];
   const again = page.getByRole('button', { name: 'Get my code again' }); await again.click();
-  await expect(page.getByText('Agents cannot sell this bundle right now. Do not pay cash. Your request is saved, so you can try again later.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Agents cannot sell this bundle right now. Do not pay cash. Try again later.', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Cash bundle')).toBeDisabled();
   answer = [{ pairing: { id: pairingId, code: 'ABCD234567', expiresAt: future(), status: 'pending' } }, 201]; await again.click();
   await expect(page.getByText('ABCD234567', { exact: true })).toBeVisible();
@@ -251,12 +263,10 @@ for (const [name, change] of [['the bundle costs too little to pay online', { pa
 test('a voucher that is refused is explained without naming which case it is, and the field names the card', async ({ page }) => {
   await shop(page, (path, _method, route) => path === '/api/vouchers/redeem' ? json(route, { error: 'invalid_or_used' }, 409) : null, true);
   await page.goto('/#voucher');
-  await expect(page.getByText('Scan the QR code on your voucher card or receipt.', { exact: false })).toBeVisible();
   const field = await voucherField(page);
-  await expect(page.getByText('Use the code on your voucher card or receipt.', { exact: false })).toBeVisible();
   await field.fill('ABCD-EFGH-JKLM-NPQR');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(page.getByText('This code did not work. Check every letter and number. It may already be used, or too old to start. A used code’s bundle is on the phone, browser or account that used it. Still stuck? Show the card or receipt to a PasoFi agent.', { exact: true })).toBeVisible();
+  await expect(page.getByText('This code did not work. Check every letter and number. It may be used already, or too old. Still stuck? Show the card or receipt to a PasoFi agent.', { exact: true })).toBeVisible();
   await expect(page.getByRole('main').locator('form').filter({ has: page.getByLabel('Voucher code', { exact: true }) })).not.toContainText('SMS');
 });
 
@@ -265,10 +275,10 @@ test('a wrong sign-in code and a refused permission each say what to do', async 
   await page.goto('/handoff');
   await page.getByLabel('One-time sign-in code').fill('x'.repeat(43)); await page.getByRole('checkbox').check();
   await page.getByRole('button', { name: 'Confirm sign-in', exact: true }).click();
-  await expect(page.getByText('This sign-in code did not work. It may have expired or already been used. Create a new one on your other device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('This sign-in code did not work. Create a new one on your other device.', { exact: true })).toBeVisible();
   await page.goto('/#voucher'); await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(page.getByText('Your account is not allowed to do this. If it should be, ask PasoFi or your administrator.', { exact: true })).toBeVisible();
+  await expect(page.getByText('This account is not allowed to do this. Ask PasoFi.', { exact: true })).toBeVisible();
 });
 
 test('a cash code stays open on a phone whose clock is wrong, until its five minutes or the server end it', async ({ page }) => {

@@ -19,8 +19,19 @@ const accountKnownKey = 'pasofi.accountKnown';
 export function accountKnown(): boolean { try { return localStorage.getItem(accountKnownKey) === '1'; } catch { return false; } }
 export function forgetAccount() { try { localStorage.removeItem(accountKnownKey); } catch { /* Nothing was noted. */ } }
 export function noteAccount() { try { localStorage.setItem(accountKnownKey, '1'); } catch { /* Sign-up opens next time; it links to sign-in. */ } }
+// A guest's session can end while their bundle goes on: they paid or added a voucher in another place, or made an account.
+// Noted with the time, so that the app can say so, also at its next opening. After 29 days the session may only have run out.
+const guestKey = 'pasofi.guestHere';
+export function noteGuest(here: boolean) { if (!here) noteOnlyHere(0); try { if (here) localStorage.setItem(guestKey, String(Date.now())); else localStorage.removeItem(guestKey); } catch { /* The app then says nothing. */ } }
+export function guestWasHere(): boolean { try { return Date.now() - Number(localStorage.getItem(guestKey) ?? NaN) < 29 * 86_400_000; } catch { return false; } }
+// Until when a guest has something paid that no voucher code brings back, such as a bundle paid by card. The hotspot's own window
+// does not know it, so without a connection the app names the one way that works. It holds a time only.
+const onlyHereKey = 'pasofi.onlyHereUntil';
+export function noteOnlyHere(until: number) { try { if (until > Date.now()) localStorage.setItem(onlyHereKey, String(until)); else localStorage.removeItem(onlyHereKey); } catch { /* The app then names the usual way. */ } }
+export function onlyHere(): boolean { try { return Number(localStorage.getItem(onlyHereKey) ?? NaN) > Date.now(); } catch { return false; } }
 function validSession(value: CustomerSession): CustomerSession {
   if (!value || !customerIdPattern.test(value.customerId)) throw Error('invalid_session');
+  noteGuest(value.guest === true);
   if (value.guest === false) noteAccount();
   // Only a signed-in member's server-provided profile can supply these details.
   const email = value.guest === false ? validEmail(value.email) : '', unconfirmedEmail = value.guest === false ? validEmail(value.unconfirmedEmail) : '';
@@ -71,8 +82,6 @@ export function guestRenewalDue(session: CustomerSession): boolean {
     return !(age >= 0 && age < renewalInterval);
   } catch { return false; }
 }
-/** Whether this app holds a session without an account, as far as it noted that itself. Works without the service. */
-export function guestSessionHere(): boolean { try { return localStorage.getItem(renewalKey) !== null; } catch { return false; } }
 export async function renewGuestSession(session: CustomerSession): Promise<void> {
   // Record the attempt first, so a failing service is still asked only daily.
   try { localStorage.setItem(renewalKey, String(Date.now())); } catch { return; }
@@ -107,6 +116,14 @@ export function ensureCustomerSession(): Promise<CustomerSession> {
 }
 export async function ensureSession(): Promise<string> { return (await ensureCustomerSession()).customerId; }
 
+/** A voucher code has opened the guest who holds its bundle. Nothing of the guest who was here stays; the new session is fresh. */
+export function guestOpened() {
+  clearSessionSecrets();
+  if (usesNativeCustomerApi) try { localStorage.setItem(renewalKey, String(Date.now())); } catch { /* It is extended at the next opening instead. */ }
+  noteGuest(true);
+  announceSessionChange('recovered');
+}
+
 type SessionChange = 'signed_out' | 'recovered';
 const channel = (() => { try { return typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('pamofi.session') : null; } catch { return null; } })();
 export function clearSessionSecrets() {
@@ -115,6 +132,7 @@ export function clearSessionSecrets() {
   clearNetworkRequest();
   forgetCashReference();
   try { localStorage.removeItem(renewalKey); } catch { /* Renewal is optional. */ }
+  noteGuest(false);
   try {
     for (const key of Object.keys(sessionStorage)) {
       if (key === storageKey || key.startsWith('pamofi.orderRetry:') || key.startsWith('pamofi.operation:customer:')) sessionStorage.removeItem(key);

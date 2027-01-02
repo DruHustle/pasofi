@@ -50,6 +50,22 @@ public class CustomerSessionStateTest {
         rejects(() -> previous.identityResult(options("POST", "/api/handoff"), cookie(), OTHER, NOW));
     }
 
+    @Test public void aVoucherCodeOpensTheGuestWhoHoldsItsBundleAndOnlyWithACookieAndACustomer() throws Exception {
+        CustomerSessionState here = new CustomerSessionState(repeat('P', 43), NOW + 60_000, RETRY, CUSTOMER, false);
+        for (String path : new String[]{"/api/vouchers/redeem", "/api/v2/vouchers/redeem"}) {
+            CustomerSessionState opened = here.identityResult(options("POST", path), cookie(), OTHER, NOW);
+            assertEquals(TOKEN, opened.usableCookie(NOW)); assertNull(opened.creationRetry); assertNull(opened.creationCustomerId); assertFalse(opened.logoutPending);
+            assertSame(opened, opened.confirmed(OTHER, NOW));
+            assertEquals(TOKEN, CustomerSessionState.decode(ORIGIN, opened.encode(ORIGIN)).cookie);
+            rejects(() -> here.identityResult(options("POST", path), null, OTHER, NOW));
+            rejects(() -> here.identityResult(options("POST", path), cookie(), null, NOW));
+            rejects(() -> here.identityResult(options("POST", path), cookie(), "not-a-customer", NOW));
+            rejects(() -> here.beginLogout().identityResult(options("POST", path), cookie(), OTHER, NOW));
+        }
+        rejects(() -> here.identityResult(options("POST", "/api/orders"), cookie(), OTHER, NOW));
+        assertEquals(repeat('P', 43), here.cookie); assertEquals(RETRY, here.creationRetry);
+    }
+
     @Test public void pendingLogoutSurvivesRestartAndCannotCreateOrAdoptAnotherAccount() throws Exception {
         CustomerSessionState prior = new CustomerSessionState(TOKEN, NOW + 60_000, RETRY, CUSTOMER, false);
         CustomerSessionState pending = CustomerSessionState.decode(ORIGIN, prior.beginLogout().encode(ORIGIN));

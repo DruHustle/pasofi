@@ -128,6 +128,10 @@
     font-size: 11pt;
   }
 
+  .voucher-card-phones {
+    font-size: 9pt;
+  }
+
   .voucher-card-price {
     font-size: 13pt;
     font-weight: 700;
@@ -183,6 +187,9 @@ div.shift-state { display: grid; gap: 10px; justify-items: start; }
 .voucher-code-entry button { min-height: 48px; }
 .sale-bundle { margin: 16px 0 0; }
 .sale-card .form-grid { margin-top: 16px; }
+/* "Scan another" is as large as the scan button it brings back. */
+.sale-card .form-grid > .secondary { width: 100%; min-height: 48px; }
+.workspace .sale-card > :is(.sale-waits, .shift-state) { margin: 16px 0 0; }
 .sale-card [role="status"]:empty { display: none; }
 .sale-invoice summary, .agent-stock summary { min-height: 44px; display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; }
 .sale-invoice summary::before, .agent-stock summary::before { content: '+'; font-size: 18px; }

@@ -7,6 +7,7 @@ import http.server
 import json
 import os
 import pathlib
+import random
 import re
 import shutil
 import signal
@@ -37,10 +38,17 @@ def question(name):
     return struct.pack('!6H', 7, 0, 1, 0, 0, 0) + b''.join(bytes([len(p)]) + p.encode() for p in name.split('.')) + b'\0' + struct.pack('!HH', 16, 1)
 
 
-def free_port(kind=socket.SOCK_DGRAM):
-    with socket.socket(socket.AF_INET, kind) as one:
-        one.bind(('127.0.0.1', 0))
-        return one.getsockname()[1]
+def free_port():
+    """Free for UDP and TCP, and below the range from which a computer takes ports for its own connections."""
+    while True:
+        port = random.randrange(20000, 32000)
+        try:
+            for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+                with socket.socket(socket.AF_INET, kind) as one:
+                    one.bind(('127.0.0.1', port))
+            return port
+        except OSError:
+            continue
 
 
 class Lab(unittest.TestCase):
@@ -75,7 +83,7 @@ class Lab(unittest.TestCase):
 
     def moved(self, text):
         """The same script with the folders, ports and waiting times of the test."""
-        for old, new in (('/home/ubuntu/pamofi', self.lab / 'home'), ('/var/lib/onesa', self.lab / 'onesa'), ('/run/pasofi-onesa-sites', self.run_folder), ('/usr/local/lib/pasofi-onesa-sites', self.lab / 'lib'),
+        for old, new in (('/home/ubuntu/pamofi', self.lab / 'home'), ('/root/.local/share/pasofi-releases', self.lab / 'root/pasofi-releases'), ('/var/lib/onesa', self.lab / 'onesa'), ('/run/pasofi-onesa-sites', self.run_folder), ('/usr/local/lib/pasofi-onesa-sites', self.lab / 'lib'),
                          ('/usr/bin/python3 ', f'"{sys.executable}" '), ('address=10.245.242.10', 'address=127.0.0.1'), ('port=53\n', f'port={self.port}\n'), ('PORT, PAUSE = 53, 5', f'PORT, PAUSE = {self.zone_port}, 0.1'),
                          ("'https://cloudflare-dns.com/dns-query', 'https://dns.google/resolve'", f"'{self.address}/a', '{self.address}/b'"),
                          ('--seconds 300', '--seconds 3'), ('--seconds 3600', '--seconds 20'), ('flock -w 600', 'flock -w 1'), ('sleep 1\n', 'sleep 0.1\n'),
@@ -294,6 +302,18 @@ class IssueTest(Lab):
         subprocess.run(['openssl', 'req', '-x509', '-key', self.lab / 'ca.key', '-out', self.lab / 'other.pem', '-subj', '/CN=Another root'], check=True)
         self.assertIn('public root', self.script(code=1, SSL_CERT_FILE=str(self.lab / 'other.pem')))
         self.assertEqual((self.installed('app'), self.state()['ups']), (None, 0))
+
+    def test_the_gateway_is_recreated_from_the_files_of_the_release_tool(self):
+        review, pack, record = self.lab / 'onesa/pasofi-release-1/baseline-review', self.lab / 'onesa/pasofi-release-1/pack', self.lab / 'root/pasofi-releases/1'
+        for folder in (review, pack, record):
+            folder.mkdir(parents=True)
+        for path in (review / 'baseline.json.compose.json', review / 'baseline.json.empty.env', record / 'upgrade.compose.json'):
+            path.write_text('')
+        self.certificate('app')
+        self.state(due=False, labels=dict(self.state()['labels'], **{'project.working_dir': str(review), 'project.environment_file': f'{pack}/../baseline-review/baseline.json.empty.env',
+                                                                    'project.config_files': f'{review}/baseline.json.compose.json,{record}/upgrade.compose.json'}))
+        self.script()
+        self.assertEqual(self.state()['ups'], 1)
 
     def test_the_gateway_is_left_alone_when_in_doubt(self):
         self.certificate('app')

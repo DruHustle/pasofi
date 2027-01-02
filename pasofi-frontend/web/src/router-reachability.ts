@@ -2,7 +2,16 @@
 // this page for the router's own. A phone on mobile data, or an iPhone with Private
 // Relay, reaches our public server under the router's name instead, and the browser
 // then puts a certificate warning in this page's place. So the router is asked first.
-const routerOrigin = 'https://login.pasofi.mobile.onesa.eu', checkTimeoutMs = 4_000;
+export const routerOrigin = 'https://login.pasofi.mobile.onesa.eu';
+const checkTimeoutMs = 4_000;
+/** 'perhaps': the browser may not ask, or the router is slow, and the phone is not on mobile data. */
+export type RouterAnswer = 'yes' | 'no' | 'perhaps';
+/**
+ * The router's page about this phone. The router knows which hotspot it is, and its page links
+ * back to Connect to Wi-Fi with that hotspot. The mark asks it to follow that link by itself;
+ * a page that does not know the mark shows the link for a tap.
+ */
+export const routerStatusPage = routerOrigin + '/status', routerConnectPage = routerStatusPage + '#connect';
 
 /** Whether the browser may ask for a local address without a question to the customer. */
 async function mayAsk(): Promise<boolean> {
@@ -21,20 +30,20 @@ async function mayAsk(): Promise<boolean> {
  */
 const onMobileData = () => (navigator as Navigator & { connection?: { type?: string } }).connection?.type === 'cellular';
 
-/** Resolves false when this phone does not reach the hotspot's router. A router that is only slow is still tried. */
-export async function routerReachable(): Promise<boolean> {
-  if (!await mayAsk()) return !onMobileData();
+/** Whether this phone reaches the hotspot's router. */
+export async function askRouter(): Promise<RouterAnswer> {
+  if (!await mayAsk()) return onMobileData() ? 'no' : 'perhaps';
   let undecided = false;
   const controller = new AbortController(), timer = setTimeout(() => { undecided = true; controller.abort(); }, checkTimeoutMs);
   const blocked = (event: SecurityPolicyViolationEvent) => { if (event.blockedURI.startsWith(routerOrigin)) undecided = true; };
   document.addEventListener('securitypolicyviolation', blocked);
   try {
     await fetch(routerOrigin + '/pasofi.css', { mode: 'no-cors', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer', signal: controller.signal });
-    return true;
+    return 'yes';
   } catch {
     // The violation event is queued separately and can arrive just after the failure.
     await new Promise(resolve => setTimeout(resolve, 100));
-    return undecided && !onMobileData();
+    return undecided && !onMobileData() ? 'perhaps' : 'no';
   } finally {
     clearTimeout(timer);
     document.removeEventListener('securitypolicyviolation', blocked);

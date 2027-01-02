@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from './api';
-import { bundleDuration, allowanceDataLabel, isTimeOnly, messageFor, type Product, type AllowanceTerms } from './business';
+import { bundleDuration, allowanceDataLabel, isTimeOnly, messageFor, phoneCount, phonesAtOnce, type Product, type AllowanceTerms } from './business';
 import { announceSessionChange, clearOrderIntent, clearSessionSecrets, currentSession, ensureSession, orderIntent, saveOrderIntent } from './session';
 
 type Bundle = Product;
@@ -150,7 +150,7 @@ export default function DemoPurchase({ bundle, close, signedOut }: { bundle: Bun
         setAccess(previous => [...new Map([...previous, ...current.entitlements].map(item => [item.id, item])).values()]);
         setNextOffset(current.hasMore && Number.isInteger(current.nextOffset) ? current.nextOffset : null);
       }
-    } catch (error) { if (mounted.current) failure(error, 'More bundles could not be loaded. Please try again.'); }
+    } catch (error) { if (mounted.current) failure(error, 'More bundles could not be loaded. Try again.'); }
     finally { if (mounted.current) setBusy(false); }
   }
   async function signOut() {
@@ -159,7 +159,7 @@ export default function DemoPurchase({ bundle, close, signedOut }: { bundle: Bun
     try {
       await api<void>('/api/session', { method: 'DELETE' });
       clearSessionSecrets(); announceSessionChange('signed_out'); signedOut();
-    } catch { if (mounted.current) setMessage('Sign out could not be completed. Your account details have not been cleared. Please try again.'); }
+    } catch { if (mounted.current) setMessage('Sign out could not be completed. Your account details have not been cleared. Try again.'); }
     finally { if (mounted.current) setBusy(false); }
   }
   const expired = !!order && Date.parse(order.quote_expires_at) <= now;
@@ -170,7 +170,7 @@ export default function DemoPurchase({ bundle, close, signedOut }: { bundle: Bun
     {phase === 'error' && <><p role="alert">{message}</p>{!sessionChanged && <button className="secondary" onClick={() => setReload(value => value + 1)}>Try again</button>}</>}
     {phase === 'review' && bundle && <>
       <div className="purchase-summary"><div><span>{bundle.id.toUpperCase()}</span><strong>{allowanceDataLabel(bundle)}</strong><small>{bundleDuration(bundle.validity_seconds)}</small></div><strong>{money(bundle.price_minor, bundle.currency)}</strong></div>
-      <p>Includes uploads and downloads. One device at a time. Time begins with the first successful connection and ends when time or data runs out. Start within 30 days; quotes expire in 15 minutes.</p>
+      <p>{phoneCount(bundle) ? `${phonesAtOnce(phoneCount(bundle)!)}.` : 'One device at a time.'} Time starts when you first connect. Start within 30 days.</p>
       {orders.some(item => item.status === 'awaiting_payment' && Date.parse(item.quote_expires_at) > now) && <p className="notice">You already have a pending demo order. Check My demo access before creating another one.</p>}
       <button className="primary" disabled={busy} onClick={createOrder}>{resume ? 'Resume demo order' : 'Create demo order'} <span aria-hidden="true">→</span></button>
     </>}

@@ -101,7 +101,7 @@ export default function CustomerActivity({ gate = false, connection = null, owne
     {owner && (upgradeRequired ? <p className="notice" role="status">{messageFor(new ApiError(426, 'upgrade_required'))}</p>
       : loading ? <p role="status">Loading your purchases…</p>
       : failed ? <div className="notice" role="status"><p>Your purchases could not be loaded.</p><button type="button" className="secondary" onClick={() => void load()}>Try again</button></div>
-      : visible?.scope === 'session' && <p className="notice" role="status">Your bundles are under Usage. {accountKnown() ? 'Receipts appear here for bundles bought while signed in.' : 'Sign up to keep your purchases and receipts.'}</p>)}
+      : visible?.scope === 'session' && <p className="notice" role="status">{accountKnown() ? 'No receipts yet.' : 'Sign up to keep your purchases and receipts.'}</p>)}
     {visible?.scope === 'account' && children}
   </>;
   // Without an account the balance above already says it all.

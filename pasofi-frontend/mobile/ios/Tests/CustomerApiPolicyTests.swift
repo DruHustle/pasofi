@@ -228,6 +228,45 @@ struct CustomerApiPolicyTests {
         try recovery.accept(request("/api/recovery", "POST", data: "{}"), status: 200, body: ["customerId": other], cookie: cookie, now: now)
         check(recovery.creationRetry == nil && recovery.creationCustomerId == nil, "Explicit recovery clears abandoned creation state")
 
+        let opening = "__Host-pamofi_session=" + String(repeating: "C", count: 43) + "; Max-Age=2592000; Path=/; HttpOnly; Secure; SameSite=Lax"
+        for path in ["/api/vouchers/redeem", "/api/v2/vouchers/redeem"] {
+            let redeem = try request(path, "POST", data: "{\"code\":\"ABCDEFGH23456789\",\"reopen\":true}")
+            check(redeem.redeemsVoucher && !redeem.changesIdentity && !redeem.isPublicRead, "Redeeming is an ordinary private request until its answer opens another guest")
+            var kept = pending
+            try kept.accept(redeem, status: 200, body: ["entitlementId": id, "replayed": false, "customerId": id], cookie: nil, now: now)
+            check(kept == pending, "A voucher redeemed for the guest who is here changes no private authority")
+            var opened = pending
+            try opened.accept(redeem, status: 200, body: ["entitlementId": id, "replayed": true, "customerId": other], cookie: opening, now: now)
+            check(opened.token == String(repeating: "C", count: 43) && opened.expiresAt == now.timeIntervalSince1970 + 2_592_000, "A voucher code opens the guest who holds its bundle")
+            check(opened.creationRetry == nil && opened.creationCustomerId == nil && !opened.logoutPending, "Opening that guest clears abandoned creation state")
+            try opened.accept(request(), status: 200, body: ["customerId": other], cookie: nil, now: now)
+            check(opened.token == String(repeating: "C", count: 43), "The next session read confirms the opened guest")
+            let refusals: [(Int, [String: Any], String)] = [(200, ["entitlementId": id, "replayed": true], opening), (200, ["customerId": "invalid"], opening), (201, ["customerId": other], opening),
+                (401, ["error": "not_authenticated"], opening), (409, ["error": "voucher_in_account", "customerId": other], opening), (200, ["customerId": other], clearCookie),
+                (200, ["customerId": other], opening + "; Domain=pasofi.example.test"), (200, ["customerId": other], opening.replacingOccurrences(of: "__Host-pamofi_session", with: "__Host-pamofi_staff_session"))]
+            for (status, body, cookie) in refusals {
+                var refused = pending
+                rejects("A voucher answer without a customer, success or one strict customer cookie opens nobody") { try refused.accept(redeem, status: status, body: body, cookie: cookie, now: now) }
+                check(refused == pending, "A refused voucher answer leaves private authority as it was")
+            }
+            var leaving = pending
+            leaving.logoutPending = true
+            let beforeVoucher = leaving
+            rejects("A voucher cannot replace a session that is being signed out") { try leaving.accept(redeem, status: 200, body: ["customerId": other], cookie: opening, now: now) }
+            check(leaving == beforeVoucher, "A pending sign-out survives a late voucher answer")
+        }
+        for path in ["/api/orders", "/api/v2/orders", "/api/receipt-pairings", "/api/v2/receipt-pairings", "/api/network/credentials", "/api/v2/network/credentials", "/api/network/disconnect", "/api/handoff", "/api/recovery/setup", "/api/onesa/close-account"] {
+            let operation = try request(path, "POST", data: "{}")
+            var unchanged = pending
+            check(!operation.redeemsVoucher, "Only the two voucher addresses redeem")
+            rejects("No other address may bring a new session") { try unchanged.accept(operation, status: 200, body: ["customerId": other], cookie: opening, now: now) }
+            check(unchanged == pending, "Another address leaves private authority as it was")
+        }
+        for (path, method) in [("/api/vouchers/redeem", "GET"), ("/api/v2/vouchers/redeem", "GET"), ("/api/vouchers/redeem", "DELETE"), ("/api/vouchers/redeem/", "POST"), ("/api/vouchers/redeem?reopen=true", "POST"),
+                               ("/api/v3/vouchers/redeem", "POST"), ("/api/staff/vouchers/redeem", "POST"), ("/api/staff/session", "POST")] {
+            rejects("The voucher address admits no other spelling, method or staff route") { _ = try request(path, method) }
+        }
+
         var logout = pending
         logout.logoutPending = true
         let beforePublicHelp = logout

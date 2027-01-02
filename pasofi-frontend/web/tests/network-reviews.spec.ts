@@ -52,7 +52,37 @@ test('an older service that names no purchase shows the site first', async ({ pa
   await rows(page).getByRole('button', { name: 'Review final accounting' }).click(); await expect(form(page).locator('p').first()).toHaveText('This customer cannot connect. Last recorded use: 0 MB.'); await expect(page.getByText('undefined')).toHaveCount(0);
 });
 
+// One customer can have several sessions without final numbers. They stay blocked until the last one is settled.
+const review = (id: string, customerOpenSessions?: number, changes = {}) => ({ ...card, id, ...(customerOpenSessions ? { customerOpenSessions } : {}), ...changes }), other = { ...invoice, customerId: 'two', customerOpenSessions: 1 };
+const settling = (list: { id: string }[], left: (number | undefined)[]): Handler => (route, path, method) => path === '/api/admin/network/reviews' ? answer(route, { reviews: list, hasMore: false, nextOffset: null })
+  : path.endsWith('/resolve') && method === 'POST' ? answer(route, { state: 'closed', grantId: path.split('/').at(-2), chargedBytes: '1240000000', additionalBytes: '0', replayed: false, ...(left[0] === undefined ? {} : { customerOpenSessions: left.shift() }) }) : false;
+const settle = async (page: Page, row: number) => {
+  await rows(page).nth(row).getByRole('button', { name: 'Review final accounting' }).click(); await page.getByLabel('Verified final upload bytes').fill('0'); await page.getByLabel('Verified final download bytes').fill('1240000000');
+  await page.getByLabel('Evidence reference', { exact: true }).fill('Router log entry'); await page.getByLabel('Resolution reason').fill('Compared both counters.'); await page.getByRole('checkbox').check(); await page.getByRole('button', { name: 'Resolve using verified final counts' }).click();
+};
+test('the administrator sees how many sessions still keep a customer from connecting', async ({ page }) => {
+  await openAdmin(page, settling([other, review(second, 3), review(third, 3), review('11111111-4444-4111-8111-111111111111', 3)], [2, 1, 0])); await openAdminPage(page, 'Wi-Fi sessions');
+  await expect(rows(page).nth(0)).not.toContainText('of this customer'); await expect(rows(page).nth(1).getByText('2 other sessions of this customer are open.', { exact: true })).toBeVisible();
+  // The service settles the last of them only when the ones above are settled.
+  await expect(rows(page).nth(2).getByText('2 other sessions of this customer are open.', { exact: true })).toBeVisible(); await expect(rows(page).nth(3).getByText('2 other sessions of this customer are open. Review the others above first.', { exact: true })).toBeVisible();
+  await rows(page).nth(3).getByRole('button', { name: 'Review final accounting' }).click(); await expect(form(page).getByText('Review this customer’s other sessions above first.', { exact: true })).toBeVisible();
+  await rows(page).nth(2).getByRole('button', { name: 'Review final accounting' }).click(); await expect(form(page).getByText('above first', { exact: false })).toHaveCount(0);
+  await settle(page, 1); await expect(page.getByText('2 more sessions to review before the customer can connect.', { exact: false })).toBeVisible(); await expect(page.getByText('no longer stops them', { exact: false })).toHaveCount(0);
+  await expect(rows(page).nth(1).getByText('1 other session of this customer is open.', { exact: true })).toBeVisible(); await expect(rows(page).nth(2).getByText('1 other session of this customer is open. Review the one above first.', { exact: true })).toBeVisible(); await expect(rows(page).nth(0)).not.toContainText('of this customer');
+  await settle(page, 1); await expect(page.getByText('One more session to review before the customer can connect.', { exact: false })).toBeVisible(); await expect(rows(page).nth(1)).not.toContainText('of this customer');
+  await settle(page, 1); await expect(page.getByText('The customer can connect again.', { exact: false })).toBeVisible(); await expect(rows(page)).toHaveCount(1);
+});
+test('another session that is not listed is counted without a false hint', async ({ page }) => {
+  // It is still running, or on the next page.
+  await openAdmin(page, settling([review(second, 2)], [1])); await openAdminPage(page, 'Wi-Fi sessions');
+  await expect(rows(page).getByText('1 other session of this customer is open.', { exact: true })).toBeVisible(); await settle(page, 0); await expect(page.getByText('One more session to review before the customer can connect.', { exact: false })).toBeVisible();
+});
+test('an older service that does not count sessions keeps today’s sentence', async ({ page }) => {
+  await openAdmin(page, settling([review(second), review(third)], [undefined])); await openAdminPage(page, 'Wi-Fi sessions'); await expect(rows(page).getByText('of this customer', { exact: false })).toHaveCount(0);
+  await settle(page, 0); await expect(page.getByText('Session closed.', { exact: false })).toContainText('This session no longer stops them connecting.'); await expect(page.getByText('undefined')).toHaveCount(0);
+});
+
 for (const width of [360, 320]) test(`the review fits a phone of ${width} px`, async ({ page }) => {
-  await page.setViewportSize({ width, height: 700 }); await openAdmin(page, service([invoice, card])); await openAdminPage(page, 'Wi-Fi sessions'); await rows(page).nth(1).getByRole('button', { name: 'Review final accounting' }).click();
+  await page.setViewportSize({ width, height: 700 }); await openAdmin(page, service([{ ...invoice, customerOpenSessions: 2 }, { ...card, customerOpenSessions: 2 }])); await openAdminPage(page, 'Wi-Fi sessions'); await rows(page).nth(1).getByRole('button', { name: 'Review final accounting' }).click();
   for (const details of await page.locator('.session-details summary').all()) await details.click(); await expectPhoneLayout(page, '.workspace-card');
 });

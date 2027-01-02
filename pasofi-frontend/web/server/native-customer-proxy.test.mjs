@@ -277,12 +277,15 @@ test('native idempotency preserves durable account retry and order keys but reje
 test('only successful account transitions can set one strict native customer cookie', async () => {
   await withProxy({}, async call => {
     for (const [method, path, status, cookie] of [['POST', '/api/session', 201, customerCookie], ['POST', '/api/session', 200, customerCookie],
-      ['POST', '/api/recovery', 200, customerCookie], ['POST', '/api/handoff/redeem', 200, customerCookie], ['DELETE', '/api/session', 204, clearingCookie]]) {
+      ['POST', '/api/recovery', 200, customerCookie], ['POST', '/api/handoff/redeem', 200, customerCookie], ['POST', '/api/vouchers/redeem', 200, customerCookie], ['POST', '/api/v2/vouchers/redeem', 200, customerCookie],
+      ['DELETE', '/api/session', 204, clearingCookie]]) {
       behavior = (_req, res) => { res.writeHead(status, { 'content-type': 'application/json', 'set-cookie': cookie }); res.end(status === 204 ? undefined : '{}'); };
       const result = await call(path, { method }); assert.equal(result.status, status); assert.deepEqual(result.headers['set-cookie'], [cookie]); privateResponse(result);
     }
     for (const [method, path, status, cookie] of [['GET', '/api/session', 200, customerCookie], ['GET', '/api/capabilities', 200, customerCookie],
       ['POST', '/api/recovery', 401, customerCookie], ['POST', '/api/handoff', 200, customerCookie],
+      ['POST', '/api/vouchers/redeem', 201, customerCookie], ['POST', '/api/vouchers/redeem', 409, customerCookie], ['POST', '/api/vouchers/redeem', 200, clearingCookie],
+      ['POST', '/api/network/credentials', 200, customerCookie],
       ['DELETE', '/api/session', 204, customerCookie], ['POST', '/api/session', 201, clearingCookie]]) {
       behavior = (_req, res) => { res.writeHead(status, { 'content-type': 'application/json', 'set-cookie': cookie }); res.end(status === 204 ? undefined : '{}'); };
       const result = await call(path, { method }); assert.equal(result.status, 502); assert.equal(result.headers['set-cookie'], undefined); privateResponse(result);

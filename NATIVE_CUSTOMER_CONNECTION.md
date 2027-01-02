@@ -102,7 +102,8 @@ query fields and queries on mutations are rejected.
 Only `__Host-pamofi_session` is forwarded from a marked request. A native response
 may contain at most one session cookie, with `Secure; HttpOnly; SameSite=Lax;
 Path=/` and no Domain. New cookie values are accepted only for successful session
-creation, recovery or handoff redemption. A clear directive is accepted only for
+creation, recovery, handoff redemption or voucher redemption, where a code can
+bring back the guest who holds its bundle. A clear directive is accepted only for
 successful session deletion. The native plugin repeats these checks and never
 returns the header to JavaScript. Customer routes cannot install a staff cookie.
 

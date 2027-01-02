@@ -55,7 +55,10 @@ paths:
         '204':
           description: No valid session during an optional restore check
         '401':
-          description: No valid session during a strict session read
+          description: >-
+            No valid session during a strict session read. onesa_sign_in_required when the account behind this cookie is
+            opened by its sign-in, with guest=true when this was a guest's session until an account was made for that guest.
+            The optional restore check gives the same answer.
         '503':
           description: Identity unavailable
     post:
@@ -104,6 +107,77 @@ paths:
           description: Caller lacks the required scope
         '503':
           description: Identity unavailable
+  /internal/v1/customers/{id}/standing:
+    get:
+      summary: Tell prepaid-access whether a customer still has an open session
+      description: Service JWT scope identity:standing with the same issuer, audience, subject and age restrictions as /internal/v1/session. A closed account and an unknown customer are not open.
+      security:
+        - serviceToken: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+        - in: query
+          name: window
+          required: false
+          description: One window of this customer, as a keyed hash of its session's token hash. Any other value is ignored.
+          schema: {type: string, pattern: '^[0-9a-f]{64}$'}
+      responses:
+        '200':
+          description: >-
+            open, a boolean: at least one session neither ended nor expired. With a known window also window: open,
+            signed-out, or ended together with endedAt (a window opened by a voucher code that was ended since).
+            Windows that ended more than 31 days ago and those of other customers are not known.
+        '401':
+          description: Invalid service token
+        '403':
+          description: Wrong scope
+        '503':
+          description: Identity unavailable
+  /internal/v1/guest-sessions:
+    post:
+      summary: Open a guest again in the browser whose cookie prepaid-access forwards
+      description: Service JWT scope identity:open-guest. prepaid-access checks the voucher and what both guests own before it asks. The forwarded guest session ends. A repeated request with the same cookie returns the same new cookie and opens nothing else.
+      security:
+        - serviceToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [customerId]
+              additionalProperties: false
+              properties:
+                customerId: {type: string, format: uuid}
+                phones: {type: integer, minimum: 1, maximum: 5, default: 1, description: How many phones may use the voucher's bundle at once}
+      responses:
+        '200':
+          description: setCookie, the Set-Cookie value for that browser
+        '401':
+          description: Invalid service token, or no current guest session in the forwarded cookie (not_authenticated)
+        '403':
+          description: Wrong scope
+        '409':
+          description: member_target (the customer has or had a login), member_session (the browser belongs to a signed-in customer) or too_many (twenty openings within 24 hours for each phone of the bundle)
+        '503':
+          description: Identity unavailable
+  /internal/v1/guest-sessions/end-others:
+    post:
+      summary: End the other windows of a guest that a voucher code opened, before the guest pays or redeems a new voucher
+      description: Service JWT scope identity:end-others. prepaid-access forwards the cookie of the paying or redeeming browser. The forwarded session, sessions that no voucher opened and signed-in customers stay as they are. Without the answer 200 no payment may start and no new voucher is redeemed.
+      security:
+        - serviceToken: []
+      responses:
+        '200':
+          description: 'ended, the number of sessions that were ended; 0 for a signed-in customer'
+        '401':
+          description: Invalid service token, or no current session in the forwarded cookie (not_authenticated)
+        '403':
+          description: Wrong scope
+        '503':
+          description: Identity unavailable
   /v1/recovery/status:
     get:
       summary: Check whether the authenticated customer has a recovery verifier
@@ -130,7 +204,7 @@ paths:
           description: Recovery reference and key
         '401': {description: Not signed in, or the sign-in ended while the key was being made}
         '409':
-          description: Recovery is already configured, onesa_sign_in_required, or email_confirmation_required while the customer has not confirmed the email
+          description: Recovery is already configured, opened_by_voucher (a guest's window that was opened with a voucher code), onesa_sign_in_required, or email_confirmation_required while the customer has not confirmed the email
   /v1/recovery/rotate:
     post:
       summary: Rotate a recovery key using the current version
@@ -151,7 +225,7 @@ paths:
           description: New account reference and key; the previous ones and every session opened with them are invalidated
         '401': {description: Not signed in, or the sign-in ended while the key was being made}
         '409':
-          description: Recovery configuration changed concurrently, onesa_sign_in_required, or email_confirmation_required while the customer has not confirmed the email
+          description: Recovery configuration changed concurrently, opened_by_voucher (a guest's window that was opened with a voucher code), onesa_sign_in_required, or email_confirmation_required while the customer has not confirmed the email
   /v1/recovery:
     post:
       summary: Restore a session using both the reference and recovery key

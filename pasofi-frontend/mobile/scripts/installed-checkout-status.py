@@ -653,7 +653,7 @@ if __name__ == "__main__":
                 tap_content("Online payment")
                 selected_online = True
                 continue
-            if locate("Online checkout is not enabled here", nodes=nodes):
+            if locate("You cannot pay online here yet", nodes=nodes):
                 print("Installed app displayed the live disabled-checkout state; no payment was attempted", flush=True)
                 break
             if (locate("Loading purchase options", nodes=nodes)

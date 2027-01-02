@@ -101,7 +101,6 @@ test('Help without AI chat shows only the WhatsApp contact card', async ({ page 
   const state = await fixture(page, { available: false });
   await page.goto('/#help');
   const card = page.getByRole('region', { name: 'Need a hand?', exact: true });
-  await expect(card.getByText('Message PasoFi on WhatsApp for help with bundles, vouchers or your account.', { exact: true })).toBeVisible();
   await expect(card.getByRole('link', { name: 'Chat on WhatsApp', exact: true })).toHaveAttribute('href', 'https://wa.me/263715092221');
   await expect.poll(() => state.availabilityReads).toBeGreaterThan(0);
   await expect(page.getByRole('region', { name: 'Ask PasoFi', exact: true })).toHaveCount(0);
@@ -119,7 +118,7 @@ test('the contact card shows while the first check runs, then AI chat replaces i
   await page.goto('/#help');
   await expect.poll(() => state.availabilityReads).toBeGreaterThan(0);
   await expect(page.getByRole('region', { name: 'Need a hand?', exact: true })).toBeVisible();
-  await expect(page.getByText('Checking AI chat availability…')).toHaveCount(0);
+  await expect(page.locator('.help-chat-notice', { hasText: 'Loading…' })).toHaveCount(0);
   release();
   const chat = page.getByRole('region', { name: 'Ask PasoFi', exact: true });
   await expect(chat.getByRole('textbox')).toBeEnabled();
@@ -131,7 +130,7 @@ test('a failed AI check keeps reviewed Help and WhatsApp without generating a su
   state.availabilityFails = true;
   await page.goto('/#help');
   const chat = page.getByRole('region', { name: 'Ask PasoFi', exact: true });
-  await expect(chat.getByText('AI chat is unavailable right now. You can still use the FAQs or contact PasoFi on WhatsApp.', { exact: true })).toBeVisible();
+  await expect(chat.getByText('The AI assistant is not available right now.', { exact: true })).toBeVisible();
   await expect(chat.getByRole('textbox')).toHaveCount(0);
   await expect(chat.getByRole('link', { name: 'Chat on WhatsApp', exact: true })).toBeVisible();
   expect(state.posts).toHaveLength(0);
@@ -139,7 +138,7 @@ test('a failed AI check keeps reviewed Help and WhatsApp without generating a su
   await chat.getByRole('button', { name: 'Check AI availability', exact: true }).click();
   await chat.getByRole('textbox').fill('How can I use a voucher?');
   await chat.getByRole('button', { name: 'Send question', exact: true }).click();
-  await expect(chat.getByRole('alert')).toContainText('The AI assistant is unavailable right now.');
+  await expect(chat.getByRole('alert')).toContainText('The AI assistant is not available right now.');
   await expect(chat.locator('.help-chat-message-assistant')).toHaveCount(0);
   await expect(chat.getByRole('button', { name: 'Retry question', exact: true })).toBeDisabled();
   expect(state.posts).toHaveLength(1);
@@ -158,7 +157,7 @@ test('rate limit survives clearing with a visible cooldown and no automatic retr
   await chat.getByRole('button', { name: 'Clear chat', exact: true }).click();
   await expect(chat.getByRole('log')).toHaveCount(0);
   await chat.getByRole('textbox').fill('How do vouchers work?');
-  await expect(chat.getByText(/Please wait before sending another question/)).toBeVisible();
+  await expect(chat.getByText(/Too many questions/)).toBeVisible();
   await expect(chat.getByRole('button', { name: 'Send question', exact: true })).toBeDisabled();
   limited = false; await page.clock.fastForward(2100);
   await expect(chat.getByRole('button', { name: 'Send question', exact: true })).toBeEnabled();
@@ -179,7 +178,7 @@ test('explicit retry resends only the failed question and its completed history'
     await chat.getByRole('button', { name: 'Send question', exact: true }).click();
     if (question.startsWith('How')) await expect(chat.locator('.help-chat-message-assistant')).toHaveCount(1);
   }
-  await expect(chat.getByRole('alert')).toContainText('could not answer right now');
+  await expect(chat.getByRole('alert')).toContainText('could not answer');
   expect(state.posts).toHaveLength(2);
   await chat.getByRole('button', { name: 'Retry question', exact: true }).click();
   await expect(chat.locator('.help-chat-message-assistant')).toHaveCount(2);
@@ -247,7 +246,7 @@ test('availability retains the existing 10 second read deadline', async ({ page 
   await expect.poll(() => state.availabilityReads).toBeGreaterThan(0);
   try {
     await page.clock.fastForward(10_100);
-    await expect(chat.getByText('AI chat is unavailable right now. You can still use the FAQs or contact PasoFi on WhatsApp.', { exact: true })).toBeVisible();
+    await expect(chat.getByText('The AI assistant is not available right now.', { exact: true })).toBeVisible();
     expect(state.posts).toHaveLength(0);
   } finally { release(); }
 });

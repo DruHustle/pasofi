@@ -1,10 +1,11 @@
-import { validProduct } from './business';
+import { phoneCount, validProduct } from './business';
 import { captureAgentCheckoutLocation, clearAgentCheckout } from './agent-checkout';
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { pendingNativeDestination } from './native-oidc';
-import { api, mobileApiConfigured, mobileApiOrigin, usesNativeCustomerApi } from './api';
+import { api, apiRead, mobileApiConfigured, mobileApiOrigin, usesNativeCustomerApi } from './api';
+import { useKeepAsking } from './keep-asking';
 import type { Product } from './business';
 import MobileCatalogue from './MobileCatalogue';
 import MobileLocations from './MobileLocations';
@@ -23,6 +24,8 @@ import { useMobileService } from './mobile-service';
 import { closeScanner } from './CodeScanner';
 import BundleEnded, { closeBundleEnded } from './BundleEnded';
 import { useBundleEnd } from './bundle-end';
+import ReadyBundle from './ReadyBundle';
+import { usePaidWaiting } from './paid-waiting';
 import { customerHere } from './session';
 import { StaffHelpEntry } from './StaffEntry';
 import StaffHereBar from './StaffHereBar';
@@ -35,17 +38,19 @@ type MainTab = Exclude<Tab, 'help' | 'locations'>;
 const staffOrigin = 'https://pasofi.mobile.onesa.eu';
 // Illustrative offers for the unconfigured preview only; configured builds show
 // the live published catalogue, exactly like the website.
-const examples: Product[] = ([['mini', 50, 2, 3], ['flex', 100, 5, 7], ['week', 300, 20, 7], ['fortnight', 500, 35, 14], ['month', 1000, 75, 30]] as const)
+const examples: Product[] = ([['mini', 50, 2, 3], ['flex', 100, 5, 7], ['week', 300, 20, 7], ['fortnight', 500, 35, 14], ['month', 1000, 80, 30]] as const)
   .map(([id, price, gb, days]) => ({ id, price_minor: price, currency: 'USD', byte_limit: String(gb * 1_000_000_000), validity_seconds: days * 86400 }));
 const questions = [
   ...policyHelpArticles.map(article => ({ id: article.id, q: article.question, a: article.answer })),
   { q: 'Can I buy a bundle in this app?', a: mobileApiConfigured ? 'Yes, when purchases are open. Choose a bundle to see how you can pay for it.' : 'Not yet. This is an offline preview. Payments and Wi-Fi connections are not available.' },
   { q: 'Does my data include uploads?', a: 'Both uploads and downloads count toward a fixed bundle’s data allowance, including background updates. Unlimited bundles have no data cap during their validity; your usage is still shown.' },
   { q: 'How will I use a voucher?', a: 'Choose Redeem voucher and scan the QR code on your voucher. If it does not scan, enter the code instead. The bundle is added for you; then connect at a PasoFi hotspot.' },
-  { q: 'Can I use more than one device?', a: 'Yes. Sign in with the same account on the other device. One device can be connected at a time. Without an account, a bundle stays on the device where you bought it.' },
+  { id: 'devices', q: 'Can I use more than one device?', a: 'Yes. Sign in with the same account on the other device. One device can be connected at a time. Without an account, choose Redeem voucher on the other device and enter your voucher code. A bundle without a voucher code stays on the device where you bought it.' },
   { q: 'I forgot my password. What do I do?', a: 'Open Account and choose Forgot password. If you are still signed in, sign out first. On the sign-in page, choose Reset password and enter your email address. We send you an email with a link to set a new password.' },
   { q: 'How do I sign out?', a: 'Open Account and choose Sign out. Your bundles stay in your account for the next time you sign in.' },
 ];
+// Once bundles say for how many phones they are.
+const severalDevices = 'Yes. Each bundle says how many phones can use it at once. Sign in with the same account on the other phone, or redeem the same voucher code there. If you paid by card or EcoCash without an account, sign up on this phone first.';
 const navigation: { id: MainTab; label: string; icon: IconName }[] = [
   { id: 'home', label: 'Home', icon: 'home' },
   { id: 'bundles', label: 'Bundles', icon: 'bundles' },
@@ -66,7 +71,7 @@ class AccountRenderBoundary extends Component<{ close: () => void; children: Rea
         <button type="button" onClick={this.props.close}>← Back to PasoFi</button>
       </div>
       <div className="mobile-notice">
-        <p>Your account cannot be opened in this app yet. You can still browse bundles and help.</p>
+        <p>Your account cannot be opened in this app yet.</p>
       </div>
     </section>;
   }
@@ -113,6 +118,10 @@ export default function MobileApp() {
   const [bundles, setBundles] = useState<Product[] | null>(mobileApiConfigured ? null : examples), [catalogueError, setCatalogueError] = useState(false);
   const [catalogueChecking, setCatalogueChecking] = useState(mobileApiConfigured), [catalogueAttempt, setCatalogueAttempt] = useState(0);
   const capabilities = service.capabilities, serviceChecking = service.loading || !!service.rechecking, checking = serviceChecking || catalogueChecking;
+  const readCatalogue = (quick: boolean, signal: AbortSignal) => (quick ? apiRead<{ products: Product[] }>('/api/bundles', signal) : api<{ products: Product[] }>('/api/bundles', { signal })).then(data => {
+    if (!Array.isArray(data?.products) || !data.products.every(validProduct)) throw Error('invalid_catalogue');
+    if (!signal.aborted) { setBundles(data.products); setCatalogueError(false); }
+  });
   useEffect(() => {
     // The public service check is shared with Account. Switching screens may
     // cancel catalogue work, but must not restart that in-flight service check.
@@ -121,13 +130,13 @@ export default function MobileApp() {
     // Service freshness belongs to mount, navigation and explicit retry. A
     // failed check must still allow browsing, without restarting itself here.
     setCatalogueError(false); setCatalogueChecking(true);
-    api<{ products: Product[] }>('/api/bundles', { signal: controller.signal }).then(data => {
-        if (!Array.isArray(data?.products) || !data.products.every(validProduct)) throw Error('invalid_catalogue');
-        if (!controller.signal.aborted) setBundles(data.products);
-      }).catch(() => { if (!controller.signal.aborted) setCatalogueError(true); })
+    readCatalogue(true, controller.signal).catch(() => { if (!controller.signal.aborted) setCatalogueError(true); })
       .finally(() => { if (!controller.signal.aborted) setCatalogueChecking(false); });
     return () => { controller.abort(); if (catalogueRequest.current === controller) catalogueRequest.current = null; };
   }, [catalogueAttempt, accountOpen, serviceChecking, capabilities?.allowanceContractVersion]);
+  // A lost list comes back by itself. It is asked for quietly, so the button to try again stays until the bundles are here.
+  // The signal of the last request ends this one too: with a tap on that button, or as another screen opens.
+  useKeepAsking(catalogueError && !accountOpen && !serviceChecking, quick => catalogueRequest.current ? readCatalogue(quick, catalogueRequest.current.signal) : Promise.resolve());
   const refreshCatalogue = (refreshService = true) => {
     if (!mobileApiConfigured) return;
     // Buy remains disabled until the new catalogue and a current service check
@@ -164,6 +173,7 @@ export default function MobileApp() {
     if (!accountOpen && (returnedFromAccount || previousTab.current !== tab)) content.current?.querySelector('h1')?.focus({ preventScroll: true });
     previousTab.current = tab; previousAccountOpen.current = accountOpen;
   }, [tab, accountOpen]);
+  const severalPhones = !!bundles?.some(item => (phoneCount(item) ?? 1) > 1);
   const choose = (next: Tab) => { if (next === 'home' || next === 'bundles') service.ensureFresh(); setTab(next); window.scrollTo({ top: 0, behavior: 'auto' }); };
   const openAccount = (next: CustomerTab, entry: typeof accountEntry = {}) => { catalogueRequest.current?.abort(); service.ensureFresh(); setCheckoutEntryVersion(0); setAccountTab(next); setAccountEntry(entry); setAccountNavigationVersion(value => value + 1); setAccountOpen(true); window.scrollTo({ top: 0, behavior: 'auto' }); };
   const accountFeature = (shortcut: CustomerShortcut) => openAccount(shortcut, { shortcut });
@@ -175,6 +185,8 @@ export default function MobileApp() {
   const buying = accountOpen && !!accountScreen && ['voucher', 'purchase', 'receipt'].includes(accountScreen);
   const bundleEnd = useBundleEnd(buying || !mobileApiConfigured || !accountQualified || (accountOpen && !accountScreen), customerHere, accountOpen && accountScreen === 'wifi');
   const usedUp = bundleEnd.ended;
+  const paidWaiting = usePaidWaiting(mobileApiConfigured && (!accountOpen || accountScreen === 'purchase' || accountScreen === 'receipt'), accountQualified ? capabilities : null);
+  const readyBundle = paidWaiting && <ReadyBundle bundle={paidWaiting} connect={() => openAccount('wifi', { shortcut: 'wifi', connect: true })} />;
   // Screens here are React state, not browser history, so Android's Back button
   // needs its own route: open camera → account screen → the tab beneath → Home → leave the app.
   const accountBack = useRef<() => boolean>(() => false);
@@ -198,13 +210,14 @@ export default function MobileApp() {
       <div className="mobile-header-actions"><button className="mobile-icon-button" aria-label="Help" aria-current={!accountOpen && tab === 'help' ? 'page' : undefined} onClick={() => accountOpen ? leaveAccount('help') : choose('help')}><Icon name="help" /></button><button className="mobile-avatar-button" aria-label="My PasoFi" aria-current={accountOpen || tab === 'account' ? 'page' : undefined} onClick={() => mobileApiConfigured ? openAccount('recovery') : accountOpen ? leaveAccount('account') : choose('account')}><Icon name="account" /></button></div>
     </header>
     <StaffHereBar />
-    {accountOpen ? <main id="mobile-content" ref={content}><AccountRenderBoundary close={() => leaveAccount(tab)}>{!MobileCustomer ? <p className="mobile-opening" role="status">Opening…</p> : <MobileCustomer service={service} accountBack={accountBack} checkoutEntryVersion={checkoutEntryVersion} initialTab={accountTab} navigationVersion={accountNavigationVersion} requestedBundleId={accountEntry.bundleId} shortcut={accountEntry.shortcut} recovering={accountEntry.recovering} startConnect={accountEntry.connect} onStartConnect={() => setAccountEntry(entry => ({ ...entry, connect: false }))} registrationTab={registrationTab} usedRegistration={()=>setRegistrationTab(null)} handoffReturn={handoffReturn} close={() => leaveAccount(tab)} goHome={() => leaveAccount('home')} goBundles={() => leaveAccount('bundles')} onUnconfirmedEmail={setUnconfirmedEmail} onScreen={setAccountScreen} />}</AccountRenderBoundary></main> : <>
+    {accountOpen ? <main id="mobile-content" ref={content}><AccountRenderBoundary close={() => leaveAccount(tab)}>{!MobileCustomer ? <p className="mobile-opening" role="status">Opening…</p> : <MobileCustomer service={service} accountBack={accountBack} checkoutEntryVersion={checkoutEntryVersion} initialTab={accountTab} navigationVersion={accountNavigationVersion} requestedBundleId={accountEntry.bundleId} shortcut={accountEntry.shortcut} recovering={accountEntry.recovering} startConnect={accountEntry.connect} onStartConnect={() => setAccountEntry(entry => ({ ...entry, connect: false }))} paidWaiting={paidWaiting} severalPhones={severalPhones} registrationTab={registrationTab} usedRegistration={()=>setRegistrationTab(null)} handoffReturn={handoffReturn} close={() => leaveAccount(tab)} goHome={() => leaveAccount('home')} goBundles={() => leaveAccount('bundles')} onUnconfirmedEmail={setUnconfirmedEmail} onScreen={setAccountScreen} />}</AccountRenderBoundary></main> : <>
     <main id="mobile-content" className="mobile-content" ref={content}>
-      {!mobileApiConfigured && <div className="mobile-notice"><Icon name="info" /><p><strong>Offline preview</strong><span>Explore the app. Purchases and Wi-Fi access are not available yet.</span></p></div>}
+      {!mobileApiConfigured && <div className="mobile-notice"><Icon name="info" /><p><strong>Offline preview</strong><span>Purchases and Wi-Fi are not available yet.</span></p></div>}
 
+      {(tab === 'home' || tab === 'bundles') && readyBundle}
       {tab === 'home' && <>
         <section className="mobile-hero" aria-labelledby="home-hero-heading">
-          <div className="mobile-hero-copy"><span className="mobile-eyebrow">More from every connection.</span><h1 id="home-hero-heading" tabIndex={-1}>Your internet.<br />Your everyday.</h1>
+          <div className="mobile-hero-copy"><h1 id="home-hero-heading" tabIndex={-1}>Your internet.<br />Your everyday.</h1>
             <button className="mobile-hero-button" onClick={() => choose('bundles')}>Browse bundles <Icon name="arrow" /></button></div>
           <div className="mobile-hero-art"><img src="/images/pasofi-community-hero.webp" alt="Three friends sharing a happy moment around a smartphone" width="1536" height="1024" /></div>
         </section>
@@ -216,15 +229,14 @@ export default function MobileApp() {
         </section>
         {unconfirmedEmail && <ConfirmEmail short key={unconfirmedEmail} email={unconfirmedEmail} />}
         <MobileCatalogue allowanceContractVersion={capabilities?.allowanceContractVersion} bundles={bundles} example={!mobileApiConfigured} error={catalogueError} checking={checking} availabilityUnavailable={!capabilities} purchasable={purchasable} retry={refreshCatalogue} choose={chooseBundle} help={() => choose('help')} seeAll={() => choose('bundles')} />
-        <details className="mobile-guide"><summary><span className="mobile-guide-icon"><Icon name="spark" /></span><span><strong>New to PasoFi?</strong><small>Three steps to your next connection.</small></span><Icon name="chevron" /></summary><ol>
-          <li><span>01</span><div><h3>Find your hotspot</h3><p>Ask the local agent which Wi-Fi network to join and check its availability.</p></div></li>
-          <li><span>02</span><div><h3>Choose your bundle</h3><p>Compare data, price and validity. Purchase options depend on current service availability.</p></div></li>
-          <li><span>03</span><div><h3>Make it your connection</h3><p>Redeem your voucher, join the PasoFi Wi-Fi, then choose Connect to Wi-Fi above.</p></div></li>
+        <details className="mobile-guide"><summary><span className="mobile-guide-icon"><Icon name="spark" /></span><span><strong>New to PasoFi?</strong></span><Icon name="chevron" /></summary><ol>
+          <li><span>01</span><div><h3>Find your hotspot</h3></div></li>
+          <li><span>02</span><div><h3>Choose your bundle</h3></div></li>
+          <li><span>03</span><div><h3>Join the PasoFi Wi-Fi and tap Connect to Wi-Fi</h3></div></li>
         </ol></details>
         <section className="mobile-home-story" aria-labelledby="home-study-heading">
           <img src="/images/pasofi-study-together.webp" alt="Two adults working together on a laptop at a shared table" width={1536} height={1024} loading="lazy" decoding="async" />
           <div><h2 id="home-study-heading">More from every connection.</h2>
-            <p>Study together, keep work moving, or catch up with someone you love. Choose the bundle that fits your day.</p>
             <button className="pf-text-link" onClick={() => choose('bundles')}>Compare bundles <Icon name="arrow" /></button>
           </div>
         </section>
@@ -234,31 +246,31 @@ export default function MobileApp() {
       {tab === 'locations' && <MobileLocations />}
 
       {tab === 'history' && <section aria-labelledby="mobile-history">
-        <div className="mobile-page-heading"><h1 tabIndex={-1} id="mobile-history">Your activity</h1><p>Keep track of your bundles and recent receipts.</p></div>
-        <div className="mobile-empty-state"><span className="mobile-empty-icon"><Icon name="history" /></span><h2>Your story starts here.</h2><p>This offline preview has no purchase or usage records. Your confirmed account history will appear when account access is available.</p><button className="mobile-primary" onClick={() => choose('bundles')}>Explore bundles <Icon name="arrow" /></button></div>
+        <div className="mobile-page-heading"><h1 tabIndex={-1} id="mobile-history">History</h1></div>
+        <div className="mobile-empty-state"><span className="mobile-empty-icon"><Icon name="history" /></span><h2>No bundle activity yet.</h2><button className="mobile-primary" onClick={() => choose('bundles')}>Explore bundles <Icon name="arrow" /></button></div>
       </section>}
 
       {tab === 'account' && <section aria-labelledby="mobile-account">
-        <div className="mobile-page-heading"><h1 tabIndex={-1} id="mobile-account">Your account</h1><p>A simple home for your connection.</p></div>
-        <div className="mobile-profile-card"><span className="mobile-profile-avatar"><Icon name="account" /></span><div><h2>Welcome to PasoFi</h2><p>You’re exploring the offline preview.</p></div><span className="mobile-label">Preview</span></div>
-        <p className="mobile-account-explainer">Accounts, vouchers and devices become available when the service is ready. No account is created while you explore.</p>
+        <div className="mobile-page-heading"><h1 tabIndex={-1} id="mobile-account">Your account</h1></div>
+        <div className="mobile-profile-card"><span className="mobile-profile-avatar"><Icon name="account" /></span><div><h2>Offline preview</h2></div><span className="mobile-label">Preview</span></div>
+        <p className="mobile-account-explainer">Accounts and vouchers are not available yet.</p>
         <p className="mobile-account-explainer"><a href="https://pasofi.mobile.onesa.eu/#account" target="_blank" rel="noopener noreferrer">PasoFi account on the web</a> · <RegistrationLink tab="access"/></p>
         <p className="mobile-account-explainer"><AccountClosureLink /></p>
         <div className="mobile-settings-list">
-          <button onClick={() => choose('help')}><span className="mobile-setting-icon"><Icon name="devices" /></span><span><strong>Wi-Fi & devices</strong><small>Learn how connecting will work</small></span><Icon name="chevron" /></button>
+          <button onClick={() => choose('help')}><span className="mobile-setting-icon"><Icon name="devices" /></span><span><strong>Wi-Fi & devices</strong></span><Icon name="chevron" /></button>
           <div className="mobile-setting-row"><span className="mobile-setting-icon"><Icon name="globe" /></span><span><strong>Language</strong><small>English</small></span><span className="mobile-setting-value">EN</span></div>
-          <button onClick={() => choose('help')}><span className="mobile-setting-icon"><Icon name="help" /></span><span><strong>Help & support</strong><small>Clear answers, whenever you need them</small></span><Icon name="chevron" /></button>
+          <button onClick={() => choose('help')}><span className="mobile-setting-icon"><Icon name="help" /></span><span><strong>Help & support</strong></span><Icon name="chevron" /></button>
         </div>
       </section>}
 
       {tab === 'help' && <section aria-labelledby="mobile-help">
-        <div className="mobile-page-heading"><span className="mobile-eyebrow">A LITTLE GUIDANCE</span><h1 tabIndex={-1} id="mobile-help">Here to help.</h1><p>Quick answers. More time for your day.</p></div>
+        <div className="mobile-page-heading"><h1 tabIndex={-1} id="mobile-help">Here to help.</h1></div>
         <HelpChat contact={<WhatsAppHelp/>}/>
         <button className="pf-text-link" onClick={() => choose('locations')}>Find Wi-Fi locations <Icon name="arrow" /></button>
         {Capacitor.isNativePlatform() && mobileApiOrigin === staffOrigin &&
           <StaffHelpEntry />}
-        <div className="mobile-help-search"><label htmlFor="mobile-help-search">Find a quick answer</label><input id="mobile-help-search" type="search" maxLength={160} placeholder="Search help" value={helpQuery} onChange={event => setHelpQuery(event.target.value)} /><small>Search stays on this device. Never enter a voucher code or password.</small></div>
-        <div className="mobile-faq">{shownQuestions.length ? shownQuestions.map(item => <details key={item.q}><summary>{item.q}<Icon name="chevron" /></summary><p>{item.a}</p>{'id' in item && item.id === 'recovery-key' && mobileApiConfigured && <button className="secondary" onClick={() => openAccount('recovery', { recovering: true })}>Use a recovery key</button>}</details>) : <p className="mobile-no-results" role="status">No matching answer. Try a shorter phrase or clear your search.</p>}</div>
+        <div className="mobile-help-search"><label htmlFor="mobile-help-search">Find a quick answer</label><input id="mobile-help-search" type="search" maxLength={160} placeholder="Search help" value={helpQuery} onChange={event => setHelpQuery(event.target.value)} /></div>
+        <div className="mobile-faq">{shownQuestions.length ? shownQuestions.map(item => <details key={item.q}><summary>{item.q}<Icon name="chevron" /></summary><p>{severalPhones && 'id' in item && item.id === 'devices' ? severalDevices : item.a}</p>{'id' in item && item.id === 'recovery-key' && mobileApiConfigured && <button className="secondary" onClick={() => openAccount('recovery', { recovering: true })}>Use a recovery key</button>}</details>) : <p className="mobile-no-results" role="status">No answer matches that search.</p>}</div>
       </section>}
       {(tab === 'help' || tab === 'bundles') && <PolicyNotice/>}
     </main>

@@ -19,7 +19,6 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
   const busy = openingPage || signingIn;
   // Purchases made in this app before signing in stay with the customer.
   const [guest, setGuest] = useState<string>();
-  const keepsPurchases = !!guest && native?.claimGuest === true;
   const [browserRetry, setBrowserRetry] = useState(false);
   const canUseSystemBrowser = platform === 'ios' && native?.verifiedCallback === verifiedCallback;
   useEffect(() => {
@@ -32,7 +31,7 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
         setAvailable(value.origin === mobileApiOrigin); setGuest(session?.guest === true ? session.customerId : undefined);
         setNative(value.origin === mobileApiOrigin ? value.native ?? null : null);
       }
-    }).catch(() => { if (!controller.signal.aborted) setMessage('Sign-in could not be checked. Please try again.'); })
+    }).catch(() => { if (!controller.signal.aborted) setMessage('Sign-in could not be checked. Try again.'); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [attempt]);
@@ -65,11 +64,12 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
       clearTimeout(timer);
       // A finished sign-in closes the page too, and shows here within moments. The saved attempt
       // stays either way: the customer may still finish it from an email or another browser window.
-      timer = setTimeout(() => { if (!signingInNow.current) setMessage(`Not finished. Tap ${create ? 'Sign up' : 'Sign in'} to try again.`); }, 2_000);
+      timer = setTimeout(() => { if (!signingInNow.current) setMessage(create ? 'Sign-up not finished.' : 'Sign-in not finished.'); }, 2_000);
     });
     stopWaiting.current = () => { clearTimeout(timer); void listener.then(handle => handle.remove()).catch(() => { /* Nothing was listening. */ }); };
   }
-  function switchTo(create: boolean) { stopWaiting.current(); setCreating(create); setMessage(''); }
+  /** The other page opens at once: a second screen with the same button would say nothing new. */
+  function switchTo(create: boolean) { stopWaiting.current(); setCreating(create); void openBrowser(true, undefined, create); }
   async function openBrowser(reauthenticate: boolean, browserMode?: 'system', create = creating && ownLogin) {
     if (busy || !available || !mobileApiOrigin || !direct || !native || !platform || (browserMode && !canUseSystemBrowser)) return;
     setBusy(true); setMessage(''); setBrowserFailed(false); setBrowserRetry(false);
@@ -90,12 +90,11 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
         } else if (result.status === 'returned') {
           deliverAppleCallback(result.callback);
         } else {
-          setMessage(`Complete ${create ? 'sign-up' : 'sign-in'} in your browser to return to this screen.`);
+          setMessage(`Finish ${create ? 'sign-up' : 'sign-in'} in your browser.`);
         }
       } else {
         awaitBrowser(create);
         await Browser.open({url});
-        setMessage(`Complete ${create ? 'sign-up' : 'sign-in'} in your browser to return to this screen.`);
       }
     } catch { discardAttempt(); setBrowserFailed(true); setBrowserRetry(true); setMessage(`The ${create ? 'sign-up' : 'sign-in'} page could not be opened.`); }
     finally { setBusy(false); }
@@ -103,14 +102,12 @@ export default function OnesaSignIn({ close, destination, managedReturnReady = t
   return <section className="workspace onesa-sign-in" aria-labelledby="onesa-app-heading" aria-busy={loading || busy}>
     <div className="purchase-head"><h2 id="onesa-app-heading">{signingUp ? 'Create your PasoFi account' : 'Sign in'}</h2><button className="close-button" onClick={close} aria-label={signingUp ? 'Close sign-up' : 'Close sign-in'}>×</button></div>
     {loading ? <p role="status">{signingUp ? 'Preparing sign-up…' : 'Preparing sign-in…'}</p> : !available || !direct
-      ? <><p role="status">Sign in to PasoFi on the web while app sign-in is unavailable.</p>
+      ? <><p role="status">Sign-in is not available in the app right now.</p>
         <button className="secondary" onClick={() => setAttempt(value => value + 1)}>Try again</button></>
       : creating && ownLogin
-        ? <><p>Create an account with your email and a password for PasoFi. PasoFi will reopen this screen when you finish.{keepsPurchases && ' What you bought in this app is added to it.'}</p>
-          <button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, true)}>{openingPage ? 'Opening sign-up…' : 'Sign up'}</button>
+        ? <><button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, true)}>{openingPage ? 'Opening sign-up…' : 'Sign up'}</button>
           <p className="onesa-switch">Already have an account? <button type="button" className="secondary" disabled={busy} onClick={() => switchTo(false)}>Sign in</button></p></>
-        : <><p>PasoFi will reopen this screen when you sign in.{keepsPurchases && ' If you bought something in this app, sign up to keep it.'}</p>
-          <button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, false)}>{openingPage ? 'Opening sign-in…' : 'Sign in'}</button>
+        : <><button className="primary" disabled={busy} onClick={() => openBrowser(true, undefined, false)}>{openingPage ? 'Opening sign-in…' : 'Sign in'}</button>
           {!ownLogin ? <p>New to PasoFi? <RegistrationLink tab={destination} />.</p> : <p className="onesa-switch">New to PasoFi? <button type="button" className="secondary" disabled={busy} onClick={() => switchTo(true)}>Sign up</button></p>}
           </>}
     {/* Staff sign in on PasoFi Staff on the web; this sign-in only knows customer accounts. Behind that page waits Account, with the way back to it. */}

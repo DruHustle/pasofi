@@ -360,7 +360,10 @@ public final class PasoFiCustomerApiPlugin: CAPPlugin, CAPBridgedPlugin, @unchec
                 // Work on a copy; response validation and OS persistence must both
                 // succeed before any in-memory session update or bridge result.
                 try next.accept(active.request, status: status, body: data, cookie: response.value(forHTTPHeaderField: "Set-Cookie"), now: Date())
+                let opened = active.request.redeemsVoucher && next.token != self.state?.token
                 try self.commit(next)
+                // What is still under way was asked for the guest who was here. Its late answer must not end the new session.
+                if opened { for old in Array(self.requests.values) where old !== active { self.fail(old, .network) } }
                 self.remove(active)
                 if active.resumesLogout {
                     active.call.resolve(["requestId": active.request.id, "status": 401, "data": ["error": "not_authenticated"], "contentType": "application/json"])

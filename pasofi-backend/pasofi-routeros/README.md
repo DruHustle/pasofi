@@ -27,15 +27,16 @@ An outbound WireGuard tunnel to a public Linux hub with Tailscale is the fallbac
 
 The software now supports registered sites, private two-minute credentials, mutual-TLS RADIUS authorization/accounting and a certificate-verified RouterOS disconnect/absence adapter. Those capabilities remain gated until a site-specific HotSpot and private-management configuration are approved and tested on the real router. See the [network service contract](../services/network-service/README.md), [FreeRADIUS lab](../pasofi-radius/README.md) and inspection acceptance list. Existing home management and uplink behavior must remain recoverable throughout activation.
 
-Do not paste a generic router setup or apply public demo credentials to the live unit. Generate the customer network only after selecting the physical guest interface/SSID, private management path, addressing, trusted certificates, registered NAS identity and exact firewall ordering from the inspected state. Verify FastTrack/IPv6 behavior, rate/byte enforcement, one active customer across sites, reboot, delayed accounting and physical disconnection before removing a software qualification gate.
+Do not paste a generic router setup or apply public demo credentials to the live unit. Generate the customer network only after selecting the physical guest interface/SSID, private management path, addressing, trusted certificates, registered NAS identity and exact firewall ordering from the inspected state. Verify FastTrack/IPv6 behavior, rate/byte enforcement, no more phones at once than the bundle allows across all sites, reboot, delayed accounting and physical disconnection before removing a software qualification gate.
 
 ## HotSpot authentication contract
 
 Pasofi's current RADIUS authority accepts `User-Name`, `User-Password` (PAP) and `Acct-Session-Id`. The production FreeRADIUS client also requires `Message-Authenticator`, a source-matched NAS `/32` and that NAS's independent shared secret. RADIUS travels inside the private encrypted site tunnel; FreeRADIUS then uses mutually authenticated TLS to reach the authority. CHAP, EAP and MSCHAP are unsupported and must fail closed.
 
-Prepare a **trusted HTTPS-only paid customer login** for the later hardware test: the selected HotSpot profile must include `https` in `login-by`, its matching `ssl-certificate`, `use-radius=yes` and the exact registered HTTPS `/login` address. Keep customer credentials in the HTTPS POST body. The web and mobile clients either open that registered page for manual entry or, when separately allowed, POST the same username/password fields directly. They do not calculate a CHAP response. RouterOS's default `http-chap,cookie` profile does not match this contract; plaintext `http-pap` is not an acceptable substitute. MAC-based and automatic cookie login must not bypass the qualified paid credential flow.
+Prepare a **trusted HTTPS-only paid customer login** for the later hardware test: the selected HotSpot profile must include `https` in `login-by`, its matching `ssl-certificate`, `use-radius=yes` and the exact registered HTTPS `/login` address. Keep customer credentials in the HTTPS POST body. The web and mobile clients either open that registered page for manual entry or, when separately allowed, POST the same username/password fields directly. They do not calculate a CHAP response. RouterOS's default `http-chap,cookie` profile does not match this contract; plaintext `http-pap` is not an acceptable substitute. Cookie login stays off. Sign-in by Wi-Fi address (`mac`) is allowed only as set by the [known phones scripts](portal/known-phones/README.md): RADIUS decides every time, with an empty password and a running bundle behind it. The router never lets a phone in by itself.
 
-The owner's optional ten-minute welcome (once per device per 24 hours) is a separate, bounded RouterOS trial.
+The owner's optional free time (2 to 10 minutes, once per device per 24 hours) is a separate, bounded RouterOS trial.
+Its length can [follow the line](portal/free-time/README.md): about one minute for each Mbit/s the line can give at that moment, from 2 to 10.
 Follow the [welcome policy and acceptance steps](portal/welcome/README.md) when
 adding `trial` to the selected profile. Keep its own time/rate limits and
 isolation, and do not create a paid entitlement or treat trial success as paid
@@ -48,11 +49,19 @@ During physical acceptance, verify that the real Access-Request contains `User-P
 iOS (Private Wi-Fi Address, rotating since iOS 18) and Android (randomized MAC)
 can present a new MAC address to the same SSID. RouterOS then sees a new
 device, while the customer's bundle is still signed in under the old address.
-PasoFi never uses the MAC as identity: the bundle belongs to the customer
-account, and each paid login is a fresh two-minute RADIUS credential. One live
-connection per customer stays enforced (`session_pending_or_active`).
+The bundle belongs to the customer account, not to the phone. A first connection
+always uses a fresh two-minute RADIUS credential. After that, PasoFi remembers the
+phone's address at this site in scrambled form, and uses it for one thing only: to bring
+that phone back online while the bundle runs, or after a tap on the router's page also
+after Disconnect and with the next unused bundle ([known phones](portal/known-phones/README.md)).
+The address never opens an account and never buys anything. One live connection per
+customer stays enforced (`session_pending_or_active`).
 
-How the old connection ends:
+A phone that keeps its address therefore needs no page after a dropout. A phone that
+comes with a **new** address is a new phone to PasoFi, and the rest of this section
+applies to it.
+
+How the old connection ends when the address has changed:
 
 | Path | Typical time | What happens |
 | --- | --- | --- |
@@ -60,7 +69,7 @@ How the old connection ends:
 | RouterOS keepalive | about 2–3 min | The user profile's `keepalive-timeout` (RouterOS default `2m`) removes the old host once it stops answering. RouterOS sends Accounting-Stop and the reconciler closes the grant. |
 | No accounting | 3 min + one tick | A grant with no accounting for 3 minutes is reconciled the same way, which covers a lost Stop. |
 
-The welcome page's **Sign in or sign up** link opens
+The welcome page's **Sign up or sign in** link opens
 `/connect#wifi?reconnect=1&via=<router sign-in host>&nas=<hotspot id>` on the
 customer portal. The status page's session-ended dialog (paid sessions end at
 least daily, at the 24-hour Session-Timeout cap) and the logout page lead with
@@ -74,23 +83,34 @@ refused login falls back to the visible **Connect to Wi-Fi** button. If an older
 connection still holds the bundle, the portal offers **Move my Wi-Fi to this
 phone** and never disconnects automatically.
 
+The service lists one running connection per customer and does not say which
+phone it is on. The website and the app therefore say **Connected** only for a
+connection that began with sign-in details prepared in that browser or app. They
+say **Your bundle is in use on another phone** when it was already running as a
+voucher code opened the guest there, or when the router had sent the phone to
+sign in and the connection went on without it. In every other case, such as a
+phone that came back by itself, they say **Your bundle is in use**, and that
+there is nothing to do if the phone is online
+(`pasofi-frontend/web/src/this-phone.ts`, and the same file in the app).
+
 The phone's captive sign-in window can drop its cookies when it closes. Buying
 and redeeming start without a warning; once a guest there has a bundle, the
 portal shows **Keep your bundle if this window closes.** with **Sign up** under
 the balance. That needs internet, or the
 [sign-in access](portal/sign-in-access/README.md) after the free time, installed at both
 sites since 28 December 2026. The welcome trial still uses
-`T-$(mac)`; a rotated address can receive another ten-minute trial, which is
+`T-$(mac)`; a rotated address can receive its free minutes again, which is
 the accepted cost of an anonymous welcome. RouterOS keeps that welcome session
-for the phone. **I already have a bundle** on the welcome status page opens the
+for the phone. **I have a bundle** on the welcome status page opens the
 customer portal and leaves the welcome running; the router pages end it when the
-bundle [connects](portal/welcome/README.md#connecting-a-bundle-during-welcome-time). MAC and cookie login stay disabled;
-802.1X/Passpoint is out of scope.
+bundle [connects](portal/welcome/README.md#connecting-a-bundle-during-welcome-time). Cookie login stays disabled, and
+sign-in by address is only a question to PasoFi, as above; 802.1X/Passpoint is out of scope.
 
 **Proposed profile settings (not applied).** Read back each paid HotSpot user
 profile and set `keepalive-timeout=2m` explicitly rather than relying on the
 default; do not set `idle-timeout` (it would end quiet phones and force more
-sign-ins) and do not enable `mac-cookie`. Shortening keepalive to `1m` would free
+sign-ins) and do not enable `mac-cookie`: it would let the router decide by itself,
+without asking PasoFi. Shortening keepalive to `1m` would free
 a rotated phone's bundle sooner but risks ending sessions of phones that sleep
 their radio; test it on site before choosing. These are owner router operations
 in Safe Mode with a recorded readback.

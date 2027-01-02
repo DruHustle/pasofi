@@ -329,7 +329,7 @@ function validateCookies(cookies, nativeCustomer = false) {
 function validateNativeCookieTransition(path, method, response) {
   if (!response.cookies.length) return;
   const creating = method === 'POST' && ((path === '/api/session' && [200, 201].includes(response.status)) ||
-    (['/api/recovery', '/api/handoff/redeem', '/api/onesa/native-session'].includes(path) && response.status === 200));
+    (['/api/recovery', '/api/handoff/redeem', '/api/onesa/native-session', '/api/vouchers/redeem', '/api/v2/vouchers/redeem'].includes(path) && response.status === 200));
   const clearing = method === 'DELETE' && path === '/api/session' && response.status === 204;
   const parts = response.cookies[0].split(';').map(part => part.trim());
   if (!parts[0].startsWith('__Host-pamofi_session=')) throw new ProxyError(502, 'upstream_unavailable');

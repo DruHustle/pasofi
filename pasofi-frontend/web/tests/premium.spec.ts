@@ -51,7 +51,7 @@ async function fixture(page: Page, options: { guest?: boolean; queued?: boolean;
     }
     if (path === `/api/receipt-pairings/${pairingId}`) return json(route, { status: 'pending' });
     if (path === '/api/vouchers/redeem') {
-      expect(request.postDataJSON()).toEqual({ code: 'TESTACDE23456789' });
+      expect(request.postDataJSON()).toEqual({ code: 'TESTACDE23456789', reopen: true });
       state.queued = true; state.redemptions++;
       return json(route, { entitlementId, replayed: false });
     }
@@ -98,7 +98,7 @@ test('account settings explain deletion before linking to account closure', asyn
   await page.route('**/api/recovery/status', route => json(route, { authentication: 'onesa', configured: false }));
   await page.goto('/#account');
   const closure = page.getByRole('region', { name: 'Delete your account' });
-  await expect(closure).toContainText('Use any remaining bundles first');
+  await expect(closure).toContainText('Bundles you have left stop working.');
   await expect(closure.getByRole('link', { name: 'Delete account' })).toHaveAttribute('href', 'https://account.onesa.eu/account/closure');
 });
 
@@ -183,7 +183,7 @@ test('a one-day bundle reads as one day in the cash purchase summary', async ({ 
   await fixture(page, { guest: true }); await page.goto('/#bundles');
   await page.getByRole('button', { name: 'Buy 1 GB for 1 day from an agent', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Buy with an agent' })).toBeVisible();
-  await expect(page.getByText('1 day after connection', { exact: true })).toBeVisible();
+  await expect(page.locator('.customer-order-summary').getByText('1 day', { exact: true })).toBeVisible();
   await expect(page.getByText(/\b1 days\b/)).toHaveCount(0);
 });
 
@@ -235,7 +235,7 @@ test('cross-tab sign-out returns private History to usable Home without silently
     const channel = new BroadcastChannel('pamofi.session');
     channel.postMessage('signed_out'); channel.close();
   });
-  await expect(page.getByText('Signed out in another tab. Account details have been cleared from this view.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Signed out in another tab.', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/#home$/);
   await expect(navigation(page).getByRole('button', { name: 'Home', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true })).toBeVisible();
@@ -269,12 +269,12 @@ test('the captive entry is lightweight and reaches voucher redemption without re
   await voucher.fill('test-acde 2345-6789');
   await expect(voucher).toHaveAttribute('aria-invalid', 'false');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
+  await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
   await expect(page).toHaveURL(/#wifi$/);
   await expect(page.getByText('Connected', { exact: true })).toHaveCount(0); await noOverflow(page);
   await page.goto('/#usage');
   await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
-  await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
+  await expect(page.locator('.usage-note')).toHaveText(/^Starts when you first go online\. Lasts 7 days\. Start by .+\.$/); await expect(page.locator('[data-entitlement-id]')).toHaveCount(0);
   expect(state.sessionCreates).toBe(1); expect(state.redemptions).toBe(1);
   await expect(page.getByText('Connected', { exact: true })).toHaveCount(0); await noOverflow(page);
 });
@@ -297,7 +297,7 @@ test('offline dashboard retains its confirmed balance and visibly withdraws conn
   await page.goto('/#usage');
   await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
   await context.setOffline(true);
-  await expect(page.getByText('Offline · showing the last confirmed balance', { exact: true })).toBeVisible();
+  await expect(page.getByText('Offline · last known balance', { exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
   await page.goto('/#wifi');
   await expect(page.getByText('Checking your connection', { exact: true })).toBeVisible();
@@ -345,7 +345,7 @@ for (const fault of ['one failed bundle read', 'a lasting fault and a read-only 
   await page.goto('/#voucher');
   await (await voucherField(page)).fill('TESTACDE23456789');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
+  await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
   await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
   // After one failure the list is read again by itself, because the balance already counts the bundle.
@@ -353,7 +353,7 @@ for (const fault of ['one failed bundle read', 'a lasting fault and a read-only 
     await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toBeVisible();
     failing = false; await page.getByRole('button', { name: 'Refresh bundles', exact: true }).click();
   }
-  await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
+  await expect(page.locator('.usage-note')).toContainText('Start by');
   await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toHaveCount(0);
   expect(state.redemptions).toBe(1);
 });
@@ -376,7 +376,7 @@ test('a cancelled cash reference cannot overwrite a replacement when its status 
   await create.click();
   await expect.poll(() => !!oldPoll).toBe(true);
   await page.getByRole('button', { name: 'Cancel this code' }).click();
-  await expect(page.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Your code was cancelled.', { exact: true })).toBeVisible();
   // Nobody can read out a code that no longer works.
   await expect(page.locator('.pairing-card')).toHaveCount(0); await expect(page.getByText('ABCD234567', { exact: true })).toHaveCount(0);
   await create.click();

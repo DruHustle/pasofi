@@ -9,7 +9,7 @@ const disabledCapabilities: Capabilities = {
 };
 const cashCapabilities: Capabilities = { ...disabledCapabilities, vouchers: true, receiptPairing: true, staffSales: true };
 const flex: Product = { id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 };
-const emptyMessage = 'No bundles are published yet. Check back when PasoFi launches.';
+const emptyMessage = 'No bundles are on sale yet.';
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
 /** Production-shaped guest responses, isolated from all real accounts and services. */
@@ -62,7 +62,7 @@ async function expectEmptyBundles(page: Page) {
   await expect(catalogueHeading(page)).toBeInViewport({ ratio: 1 });
   await expect(page.getByText(emptyMessage, { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refresh availability', exact: true })).toBeEnabled();
-  await expect(page.getByText('SERVICE IN PREPARATION', { exact: true })).toBeVisible();
+  await expect(page.locator('.pf-service-status[data-status="preparation"]')).toBeVisible();
   const filters = page.getByRole('group', { name: 'Bundle duration' });
   await expect(filters.getByRole('button')).toHaveCount(4);
   for (const name of ['All bundles', 'Daily', 'Weekly', 'Monthly']) {
@@ -81,7 +81,7 @@ for (const width of [320, 390]) {
     const state = await guestAvailability(page);
     await page.setViewportSize({ width, height: 844 }); await page.goto('/');
     await expect(page.getByText(emptyMessage, { exact: true })).toBeVisible();
-    await expect(page.getByText('SERVICE IN PREPARATION', { exact: true })).toHaveCount(0);
+    await expect(page.locator('.pf-service-status[data-status="preparation"]')).toHaveCount(0);
 
     await test.step('Home navigation works by keyboard', async () => {
       const bundles = navigation(page).getByRole('button', { name: 'Bundles', exact: true });
@@ -114,7 +114,7 @@ for (const width of [320, 390]) {
       await page.goto('/connect');
       await expect(page.getByText(emptyMessage, { exact: true })).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Connect to PasoFi', exact: true })).toBeVisible();
-      await expect(page.getByText('SERVICE IN PREPARATION', { exact: true })).toBeVisible();
+      await expect(page.locator('.pf-service-status[data-status="preparation"]')).toBeVisible();
       const before = { ...state.reads };
       await page.getByRole('button', { name: 'Refresh availability', exact: true }).click();
       await expect(page).toHaveURL(/\/connect$/);
@@ -177,7 +177,7 @@ test('a pending service check keeps rapid customer navigation on the selected sc
 test('refresh availability and returning to Bundles fetch both published offers and current sales capability', async ({ page }) => {
   const state = await guestAvailability(page); await page.goto('/#bundles');
   await expect(page.getByText(emptyMessage, { exact: true })).toBeVisible();
-  await expect(page.getByText('SERVICE IN PREPARATION', { exact: true })).toBeVisible();
+  await expect(page.locator('.pf-service-status[data-status="preparation"]')).toBeVisible();
   const initialReads = { ...state.reads };
 
   state.products = [flex]; state.capabilities = { ...cashCapabilities };
@@ -236,10 +236,9 @@ test('authenticated empty usage explains unavailable purchases without directing
   await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('0 GB');
   await expect(page.getByRole('progressbar', { name: 'Data allowance used' })).toHaveCount(0);
-  await expect(page.getByText('Your bundles will show here', { exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-bundle-time')).toHaveText('No active bundle');
   // The account area stays calm; the status line belongs to the buying screens.
-  await expect(page.getByText('SERVICE IN PREPARATION', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.pf-service-status[data-status="preparation"]')).toHaveCount(0);
   // Usage is only about usage: nothing to buy, redeem or connect.
   await expect(page.getByRole('navigation', { name: 'History sections' }).getByRole('button')).toHaveText(['Purchases', 'Usage']);
   await expect(page.getByRole('main').getByRole('button', { name: /buy|browse|redeem|connect/i })).toHaveCount(0);
@@ -291,7 +290,7 @@ for (const delayedPath of ['/api/capabilities', '/api/bundles']) {
     });
     const state = await guestAvailability(page); await page.goto('/#bundles');
     await expect(page.getByText(emptyMessage, { exact: true })).toBeVisible();
-    await expect(page.getByText('SERVICE IN PREPARATION', { exact: true })).toBeVisible();
+    await expect(page.locator('.pf-service-status[data-status="preparation"]')).toBeVisible();
     const initialReads = { ...state.reads };
     // Exercise each stage independently: a held capability response must not
     // start a catalogue read, while a held catalogue already has a known contract.

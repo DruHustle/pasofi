@@ -835,8 +835,7 @@ class ServiceBaselineTests(unittest.TestCase):
         self.assertEqual(self.engine.protected_snapshot(self.fixture.containers), before)
         updates = [command for command in self.fixture.commands if "up" in command]
         targets = [command[command.index("--wait-timeout") + 2:] for command in updates]
-        self.assertEqual(targets[:2], [["network"], ["prepaid-access"]])
-        self.assertEqual(set(targets[-1]), {"notification", "web", "internal-gateway", "gateway"})
+        self.assertEqual(targets, [["network"], ["identity", "internal-gateway"], ["prepaid-access"], ["notification", "web", "gateway"]])
         self.assertFalse(set(self.engine.PROTECTED).intersection(name for phase in targets for name in phase))
         record_path = next(Path(self.args.release_root).glob("*/record.json"))
         record = json.loads(record_path.read_text())

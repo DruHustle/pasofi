@@ -23,16 +23,16 @@ export default function DeviceCheckCard({ hidden, say }: { hidden: boolean; say:
     setBusy(true);
     try {
       await (await import('./staff-passkey')).turnOnDeviceCheck();
-      say('Done. PasoFi now asks for Face ID, your fingerprint or your screen lock.');
+      say('Turned on.');
     } catch (error) {
       // An older code is asked for at the top of the page. The offer follows it.
-      if (!(error instanceof ApiError && [401, 428].includes(error.status))) say('That was not turned on. You can go on with your password and code.');
+      if (!(error instanceof ApiError && [401, 428].includes(error.status))) say('Not turned on. Your password and code still work.');
     }
     setShown(false);
   }
   if (!shown || hidden) return null;
   return <section className="quiet-bar" aria-label="Quicker confirmation">
-    <p>From now on, confirm with Face ID, your fingerprint or your screen lock instead of your password and code. Turn this on only if nobody else unlocks this device.</p>
+    <p>Confirm with Face ID, fingerprint or screen lock? Only if nobody else unlocks this device.</p>
     <div className="button-row"><button className="primary" disabled={busy} onClick={() => void turnOn()}>Turn on</button>
       <button className="secondary" disabled={busy} onClick={() => { try { sessionStorage.setItem(laterKey, '1'); } catch { /* It stays away until this page closes. */ } setShown(false); }}>Not now</button></div>
   </section>;

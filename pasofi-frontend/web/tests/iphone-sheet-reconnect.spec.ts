@@ -63,9 +63,8 @@ test('a router page link tells Safari which hotspot this phone joined', async ({
   // The id leaves the address bar at once, so Back and sharing never repeat it.
   await expect(page).toHaveURL(/\/connect#bundles$/);
   await page.goto('/#wifi');
-  const choice = page.getByLabel('Where are you?');
-  await expect(choice).toHaveValue(lawfield.nasId, { timeout: 15_000 });
-  await expect(page.getByText('Chosen from the PasoFi Wi-Fi this phone joined.', { exact: false })).toBeVisible();
+  // The router has named the hotspot, so the page does not ask for it.
+  await expect(page.getByText(`Hotspot: ${lawfield.siteName}`, { exact: true })).toBeVisible({ timeout: 15_000 }); await expect(page.getByLabel('Where are you?')).toHaveCount(0);
   // Preselecting prepares nothing; the customer still decides to connect.
   await page.waitForTimeout(500);
   expect(state.credentials).toEqual([]);
@@ -80,12 +79,13 @@ test('Home opens Connect to Wi-Fi at the joined hotspot, and one tap connects th
   await page.goto(`/connect#voucher?nas=${lawfield.nasId}`);
   await expect(page).toHaveURL(/\/connect#voucher$/);
   await page.goto('/#home');
+  const { origin } = new URL(page.url());
   await page.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
-  await expect(page.getByLabel('Where are you?')).toHaveValue(lawfield.nasId, { timeout: 15_000 });
+  await expect(page.getByText(`Hotspot: ${lawfield.siteName}`, { exact: true })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
   expect(state.credentials).toEqual([{ siteId: lawfield.siteId, nasId: lawfield.nasId }]);
-  expect(state.routerPosts).toEqual(['POST username=private-hotspot-user&password=private-hotspot-password&var=private-hotspot-user&session-id=private-hotspot-password']);
+  expect(state.routerPosts).toEqual([`POST ${new URLSearchParams({ username: 'private-hotspot-user', password: 'private-hotspot-password', var: 'private-hotspot-user', 'session-id': 'private-hotspot-password', dst: `${origin}/connect#usage?nas=${lawfield.nasId}` })}`]);
   await context.close();
 });
 
@@ -128,7 +128,7 @@ for (const screen of ['wifi', 'usage']) test(`a confirmed connection is remember
   const { context, page } = await phone(browser, safari);
   await setup(page, { connectedAt: kuwadzana.nasId });
   await page.goto('/#' + screen);
-  await expect(screen === 'wifi' ? page.getByText('Connected') : page.getByTestId('live-usage')).toBeVisible({ timeout: 15_000 });
+  await expect(screen === 'wifi' ? page.getByText('Your bundle is in use', { exact: true }) : page.getByTestId('live-usage')).toBeVisible({ timeout: 15_000 });
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('pasofi.hotspotHint.v1') ?? 'null')?.nas)).toBe(kuwadzana.nasId);
   await context.close();
 });
@@ -139,17 +139,17 @@ test('the signed-out Wi-Fi window sends a Safari buyer to Safari with a reconnec
   await setup(page, { signedIn: false });
   await page.goto(`/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu&nas=${lawfield.nasId}`);
   const card = page.getByRole('complementary', { name: 'Reconnect from Safari' });
-  await expect(card).toContainText('Your bundle is saved in Safari.', { timeout: 15_000 });
+  await expect(card).toContainText('Bought or redeemed in Safari? Reconnect there.', { timeout: 15_000 });
   await expect(card).toContainText('Tap Cancel, then Use Without Internet.');
   await expect(card).toContainText('Paste and Go');
-  // The button that opened this says "Sign in or sign up": both come first, and the Safari steps follow.
+  // The button that opened this says "Sign up or sign in": both come first, and the Safari steps follow.
   const signIn = page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }), signUp = page.getByRole('main').getByRole('link', { name: 'Sign up', exact: true });
   for (const entry of [signIn, signUp]) {
     await expect(entry).toBeInViewport({ ratio: 1 });
     expect((await entry.boundingBox())!.y).toBeLessThan((await card.boundingBox())!.y);
   }
   await card.getByRole('button', { name: 'Copy link for Safari' }).click();
-  await expect(card.getByRole('status')).toHaveText('Link copied. Now tap Cancel, then Use Without Internet.');
+  await expect(card.getByRole('status')).toHaveText('Link copied.');
   const link = await page.evaluate(() => navigator.clipboard.readText());
   // Only the router's own public details: no session, credential or device address.
   expect(link).toBe(`${new URL(page.url()).origin}/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu&nas=${lawfield.nasId}`);

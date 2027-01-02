@@ -141,7 +141,7 @@ class InstalledAndroidGuestTests(unittest.TestCase):
         def app(*labels):
             return [ET.Element("node", {"package": "onesa.pasofi", "text": label, "bounds": "[1,1][130,30]"}) for label in labels]
         # The app's own screen shows the same words behind the browser. They are never tapped again.
-        waiting = app("Sign in instead", "PasoFi will reopen this screen when you finish.", "Opening sign-up…")
+        waiting = app("Create your PasoFi account", "Sign in instead", "Opening sign-up…")
         returned = app("Close sign-up", "You are not signed in.")
         actions = Mock()
         with patch.dict(verify.__globals__, {"screen": Mock(side_effect=[waiting, waiting, self.native_sign_in_nodes(), returned, returned]),

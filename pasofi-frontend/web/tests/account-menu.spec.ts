@@ -8,7 +8,7 @@ const memberEmail = 'member@example.invalid';
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
 async function fixture(page: Page, initial: 'signed-out' | 'member' | 'guest') {
-  const state = { session: initial, customerId, email: memberEmail as string | undefined, sessionError: 0, sessionReads: 0, starts: [] as unknown[], deletes: 0, redemptions: [] as string[], signup: false,
+  const state = { session: initial, customerId, email: memberEmail as string | undefined, sessionError: 0, sessionReads: 0, usageReads: 0, starts: [] as unknown[], deletes: 0, redemptions: [] as string[], signup: false,
     closure: undefined as 'in-app' | 'onesa-account' | undefined, closeRequests: [] as unknown[], closeStatus: 200 };
   await page.route('**/api/**', async route => {
     const url = new URL(route.request().url()), method = route.request().method();
@@ -34,7 +34,7 @@ async function fixture(page: Page, initial: 'signed-out' | 'member' | 'guest') {
         return json(route, { closed: true, loginRemoved: true });
       case '/api/access': return json(route, { customerId: state.customerId, entitlements: [], hasMore: false, nextOffset: null });
       // Usage agrees with the session; a 401 here would sign out a valid session.
-      case '/api/usage': return state.session === 'signed-out' ? json(route, { error: 'not_authenticated' }, 401)
+      case '/api/usage': state.usageReads++; return state.session === 'signed-out' ? json(route, { error: 'not_authenticated' }, 401)
         : json(route, { ...usageSnapshot('0', { customerId: state.customerId, allowanceBytes: '0' }), entitlementUpdates: [] });
       case '/api/vouchers/redeem':
         state.redemptions.push(route.request().postDataJSON().code);
@@ -314,7 +314,7 @@ test('a signed-in customer reaches account tools from the menu and signs out', a
   await expect(page.getByText(state.email, { exact: true })).toHaveCount(0);
   finishLogout();
   await expect(page).toHaveURL(/#home$/);
-  await expect(page.getByText('You have signed out of PasoFi on this device.')).toBeVisible();
+  await expect(page.getByText('You are signed out.')).toBeVisible();
   await expect(menu).toHaveCount(0);
   expect(state.deletes).toBe(1);
 
@@ -384,8 +384,7 @@ test('a guest finds only one way in on Account, and it keeps the purchases', asy
   await page.goto('/');
   const button = accountButton(page), menu = page.getByRole('menu', { name: 'Your account' });
   await button.click();
-  await expect(menu.getByRole('status')).toHaveText('Not signed in');
-  await expect(menu.locator('.pf-account-menu-head small')).toHaveText('Sign up to keep what you buy');
+  await expect(menu.locator('.pf-account-menu-head')).toHaveCount(0);
   await expect(menu.getByText(memberEmail, { exact: true })).toHaveCount(0);
   // The same entries as for a new visitor: nothing about keys, or about removing purchases.
   await expect(menu.getByRole('menuitem')).toHaveText(['Sign up or sign in', 'My bundles & usage', 'Help']);
@@ -394,7 +393,9 @@ test('a guest finds only one way in on Account, and it keeps the purchases', asy
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'Account', exact: true }).click();
   await expect(page).toHaveURL(/#account$/);
   await expect(enter(page.getByRole('main'))).toBeVisible();
-  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
+  // This guest has bought nothing, so nothing is said about it.
+  await expect.poll(() => state.usageReads).toBeGreaterThan(0);
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Forgot password?', exact: true })).toBeVisible();
   // Besides these only the way in for staff: the shortcuts, like the profile, are for a signed-in customer.
   await expect(page.getByRole('navigation', { name: 'More from your account' })).toHaveCount(0);
@@ -499,12 +500,12 @@ for (const width of [320, 390, 1280]) test(`a customer with a voucher redeems it
   // Answer as the guest session the browser would hold, so no session is created here.
   state.session = 'guest';
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
+  await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
   expect(state.redemptions).toEqual(['ABCDEFGH23456789']);
   // The confirmation belongs to the screen it was shown on; another screen does not repeat it.
   await redeemFromHome(page);
   await expect(page).toHaveURL(/#voucher$/);
-  await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('Voucher redeemed.', { exact: false })).toHaveCount(0);
 });
 
 test('a member with a PasoFi login deletes their account in the app after confirming', async ({ page }) => {
@@ -532,7 +533,7 @@ test('a member with a PasoFi login deletes their account in the app after confir
 
   state.closeStatus = 200;
   await closure.getByRole('button', { name: 'Delete my account' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Your PasoFi account has been deleted and you are signed out.' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Your PasoFi account is deleted.' })).toBeVisible();
   await expect(page).toHaveURL(/\/(#home)?$/);
   await expect(page.getByRole('region', { name: 'Delete your account' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);

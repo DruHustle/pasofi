@@ -71,3 +71,26 @@ test('credential capability is immutable, version-bound and cannot silently upgr
   await assert.rejects(issueRadiusCredential(pool,{...legacy,accessContractVersion:2},key),{code:'credential_expired'},'a definitively expired old credential permits explicit fresh-key recovery');
  }finally{await pool.query('DELETE FROM radius_credentials WHERE customer_id=$1',[customerId]);await pool.query('DELETE FROM radius_nas WHERE id=$1',[nasId]);await pool.end();}
 });
+test('sign-in details: ten a minute per customer, or ten per window and fifty per customer',{skip:!url},async()=>{
+ const pool=new pg.Pool({connectionString:url}),key={version:1,key:randomBytes(32)},nasId=randomUUID(),siteId=randomUUID(),customers=[];
+ const customer=()=>{const customerId=randomUUID();customers.push(customerId);return {customerId,ask:(windowKey,requestKey=randomUUID())=>issueRadiusCredential(pool,{customerId,nasId,requestKey,windowKey},key).then(()=>'given',error=>error.code)};};
+ const times=async(n,work)=>{const answers=[];for(let i=0;i<n;i++)answers.push(await work(i));return answers;},all=n=>Array(n).fill('given'),limited='credential_rate_limited',window=()=>randomBytes(32).toString('hex');
+ try{
+  await pool.query("INSERT INTO radius_nas(id,site_id,client_name,enabled) VALUES($1,$2,$3,true)",[nasId,siteId,'limit_'+nasId.replaceAll('-','')]);
+  // Without a window, as before this release.
+  const plain=customer();assert.deepEqual(await times(11,()=>plain.ask()),[...all(10),limited]);
+  // One window more or less does not matter to the others, until there are fifty.
+  const family=customer(),windows=Array.from({length:6},window);
+  for(const one of windows.slice(0,5))assert.deepEqual(await times(10,()=>family.ask(one)),all(10));
+  assert.equal(await family.ask(windows[0]),limited);assert.equal(await family.ask(windows[5]),limited,'the fifty-first');assert.equal(await family.ask(),limited);
+  const own=customer(),first=window();assert.deepEqual(await times(11,()=>own.ask(first)),[...all(10),limited]);
+  assert.equal(await own.ask(window()),'given');assert.equal(await own.ask(),limited,'ten of this customer already');
+  // A repeated request is no new one, and keeps the window it was made for.
+  const again=customer(),requestKey=randomUUID(),one=window();assert.deepEqual(await times(12,()=>again.ask(one,requestKey)),all(12));
+  assert.deepEqual((await pool.query('SELECT window_key FROM radius_credentials WHERE customer_id=$1',[again.customerId])).rows.map(row=>row.window_key.toString('hex')),[one]);
+  // A minute later there are ten more.
+  await pool.query("UPDATE radius_credentials SET created_at=created_at-interval '61 seconds' WHERE customer_id=ANY($1::uuid[])",[customers]);
+  assert.equal(await family.ask(windows[0]),'given');assert.equal(await plain.ask(),'given');
+  for(const odd of ['',one.toUpperCase(),one.slice(1),one+'0',7,null])assert.equal(await customer().ask(odd),'invalid_request');
+ }finally{await pool.query('DELETE FROM radius_credentials WHERE customer_id=ANY($1::uuid[])',[customers]);await pool.query('DELETE FROM radius_nas WHERE id=$1',[nasId]);await pool.end();}
+});

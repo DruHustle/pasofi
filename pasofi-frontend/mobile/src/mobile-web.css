@@ -11,9 +11,13 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 /* Header: navy bar like the website, help and account as round icon buttons. */
 .mobile-app .mobile-header{position:sticky;top:0;z-index:20;max-width:none;background:var(--pf-navy);border-bottom:3px solid var(--pf-blue);min-height:calc(72px + env(safe-area-inset-top));padding:calc(12px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) 12px max(16px, env(safe-area-inset-left))}
 .mobile-app .mobile-brand{color:#fff;font-size:24px}
-.mobile-app .mobile-brandmark{background:var(--pf-blue);color:#fff;transform:none;border-radius:12px;width:42px;height:42px}
+.mobile-app .mobile-brandmark{background:var(--pf-blue);color:#fff;transform:none;border-radius:12px;flex:none;width:42px;height:42px}
 .mobile-app .mobile-brandmark .mobile-icon{transform:none}
 .mobile-app .mobile-brand small{color:#c7f5b5}
+/* With large letters the line is shown whole or not at all: without room it wraps out of its own height. */
+.mobile-app .mobile-brand,.mobile-app .mobile-brand>span:last-child{min-width:0}
+.mobile-app .mobile-brand small{display:flex;flex-wrap:wrap;height:1.25em;overflow:hidden;white-space:nowrap}
+.mobile-app .mobile-brand small::before{content:'';width:1px;height:1.25em;margin-right:-1px}
 .mobile-app .mobile-icon-button{border:0;background:transparent;color:#fff;width:44px;height:44px}
 .mobile-avatar-button{display:grid;place-items:center;width:44px;height:44px;border:0;border-radius:50%;background:#fff;color:var(--pf-navy)}
 .mobile-avatar-button .mobile-icon{width:22px;height:22px}
@@ -27,14 +31,14 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .mobile-hero{overflow:hidden;border-radius:20px;background:#003399;color:#fff;margin:4px 0 12px}
 .mobile-hero-copy{padding:20px 18px 18px}
 .mobile-hero-copy h1{margin:6px 0 16px;font-size:31px;line-height:1.05;color:#fff}
-.mobile-hero .mobile-eyebrow{color:#fff;opacity:.85}
 .mobile-hero-button{display:inline-flex;align-items:center;gap:8px;min-height:46px;padding:10px 16px;border:0;border-radius:10px;background:#c7f5b5;color:#0b3d24;font-weight:700;font-size:14px}
 .mobile-hero-button .mobile-icon{width:18px;height:18px}
 .mobile-app .mobile-hero-art{margin:0;border-radius:0;aspect-ratio:auto;width:100%;height:200px;max-height:none}
 .mobile-app .mobile-hero-art img{width:100%;height:100%;object-fit:cover;display:block}
 
 /* Quick actions: four bordered tiles, the first highlighted. */
-.mobile-app .mobile-quick-actions{gap:7px;margin:0 0 18px}
+/* Four in a row, or two where large letters need the room. */
+.mobile-app .mobile-quick-actions{grid-template-columns:repeat(auto-fit,minmax(max(calc(25% - 7px),min(calc(50% - 4px),calc((5.2ch - 25%)*999))),1fr));gap:7px;margin:0 0 18px}
 .mobile-app .mobile-quick-actions button{min-height:72px;justify-content:center;gap:6px;padding:8px 2px;border:1px solid #dfe6ee;border-radius:12px;background:#fff;color:#1f3347;font-size:11px;font-weight:700;text-align:center}
 .mobile-app .mobile-quick-actions button > b{font-weight:inherit}
 .mobile-nowrap{white-space:nowrap}
@@ -43,7 +47,7 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 
 /* Catalogue: same structure and classes as the website. */
 .pf-catalogue{margin:8px 0 18px}
-.pf-section-heading{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:10px 0 10px}
+.pf-section-heading{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:10px;margin:10px 0 10px}
 .pf-section-heading h1,.pf-section-heading h2{margin:0;font-size:26px;color:#0a1628}
 .pf-text-link{display:inline-flex;align-items:center;gap:6px;min-height:44px;border:0;background:none;padding:0;color:#003a99;font-weight:700;font-size:14px;white-space:nowrap}
 .pf-text-link .mobile-icon{width:16px;height:16px}
@@ -65,11 +69,11 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 @media (max-width:359px){
   .pf-filter-row:has(> :nth-child(6)){margin-inline:-4px}
 }
-.pf-catalogue-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+.pf-catalogue-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+.pf-sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .pf-catalogue-caption{display:grid;gap:2px;font-size:12px;color:#55697a}
-.pf-catalogue-caption span:last-child{color:#1f3347;font-weight:700}
-.pf-sort{display:grid;gap:3px;flex:0 1 190px;font-size:12px;color:#55697a}
-.pf-sort select{min-height:44px;padding:8px 10px;border:1px solid #cfdbe5;border-radius:10px;background:#fff;color:#1f3347;font-size:13px}
+.pf-sort{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;gap:3px;flex:0 1 190px;font-size:12px;color:#55697a}
+.pf-sort select{width:100%;min-height:44px;padding:8px 10px;border:1px solid #cfdbe5;border-radius:10px;background:#fff;color:#1f3347;font-size:16px}
 .pf-catalogue-sort-note{margin:-4px 0 12px;color:#55697a;font-size:12px;line-height:1.55}
 .pf-purchase-availability{display:grid;gap:2px;margin:0 0 12px;padding:12px 14px;border-radius:12px;background:#fff6e5;border:1px solid #f3d9a4;font-size:13px;color:#6b4a00}
 .pf-empty{padding:20px;border-radius:16px;background:#fff;border:1px solid #dfe6ee;text-align:center}
@@ -134,7 +138,6 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .mobile-app .mobile-hero-art img{object-position:center 30%}
 .mobile-app .mobile-hero-art::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,#0a162800 25%,#0a1628b3 62%,#0a1628f2 100%)}
 .mobile-hero-copy{z-index:1;align-self:end;display:flex;flex-direction:column;padding:20px 18px 18px}
-.mobile-hero .mobile-eyebrow{display:inline-block;width:max-content;max-width:100%;padding:5px 11px;border-radius:999px;background:#0070f2;color:#fff;opacity:1;font-size:11px;font-weight:800;letter-spacing:.08em;line-height:1.2}
 .mobile-hero-copy h1{font-size:38px;line-height:1.02;letter-spacing:-.035em;margin:6px 0 14px}
 .mobile-hero-button{justify-content:center;min-height:50px;border-radius:999px;background:#0070f2;color:#fff;font-size:16px}
 /* Pill buttons and white shortcut tiles, as on the website. */
@@ -146,8 +149,6 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .mobile-app .mobile-quick-actions button.is-primary{background:#fff;border-color:#dfe6ee}
 .mobile-app .mobile-quick-actions button{color:#0a1628}
 .mobile-app .mobile-icon-button[aria-current=page]{background:#0070f2;border-radius:999px}
-.mobile-app .customer-how{margin:14px 0 4px;border-top:1px solid #e1e7ef;padding-top:10px}
-.mobile-app .customer-how>summary{display:flex;align-items:center;min-height:44px;color:#0057d9;font-weight:700}
 
 /* The established website story, including the full uncropped photograph. */
 .mobile-home-story{display:grid;grid-template-columns:minmax(0,1fr);margin-top:12px;background:#e7efff;border:1px solid #d0def8;border-radius:15px;overflow:hidden}
@@ -165,8 +166,7 @@ body,.mobile-app{background:#f3f5f8;color:#0a1628}
 .mobile-locations-shell>.mobile-content{display:flex;flex:1;flex-direction:column;width:100%;margin:0 auto}
 .mobile-locations{display:flex;flex:1;flex-direction:column;margin:8px 0 0}
 .mobile-locations>.mobile-page-heading{flex:none;margin:0}
-.mobile-locations>p{flex:none;margin:0;font-size:13px;line-height:1.6;color:#55697a}
-.mobile-location-map{display:flex;flex:1;flex-direction:column;margin:12px 0}
+.mobile-location-map{display:flex;flex:1;flex-direction:column;margin:12px 0 0}
 .mobile-app .mobile-map-canvas{flex:1;min-height:280px;border:1px solid #cfdbe5;border-radius:16px;isolation:isolate;z-index:0;background:#e8eef3;font-family:var(--pf-font)}
 .mobile-map-canvas .leaflet-control-zoom.leaflet-bar a{width:44px;height:44px;line-height:44px}
 .mobile-map-canvas .leaflet-control-attribution{font-size:10px;max-width:100%;white-space:normal}

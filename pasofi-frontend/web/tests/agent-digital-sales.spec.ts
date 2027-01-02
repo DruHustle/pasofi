@@ -76,7 +76,7 @@ for (const minutes of [20, -20]) test(`a phone clock that is ${Math.abs(minutes)
   const { state } = await fixture(page);
   await create(page);
   await expect(page.getByText('Payment link ready.', { exact: false })).toBeVisible();
-  await expect(page.getByText('The customer opens it on their own phone. It works for 10 minutes after it was made.', { exact: true })).toBeVisible();
+  await expect(page.getByText('For the customer’s own phone. Works for 10 minutes.', { exact: true })).toBeVisible();
   // Only the service ends it.
   state.checkout.status = 'expired';
   await page.getByRole('button', { name: 'Check this payment' }).click();
@@ -188,7 +188,7 @@ test('an ambiguous create response keeps its original owner-scoped key across re
   await expect(page.getByText('One link is not confirmed yet.', { exact: false })).toBeVisible();
   expect(f.calls.creates).toHaveLength(1);
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
-  await expect(page.getByText('The original payment link was recovered.', { exact: false })).toBeVisible();
+  await expect(page.getByText('This is the same payment link.', { exact: false })).toBeVisible();
   expect(f.calls.creates).toHaveLength(2); expect(f.calls.creates[1]).toEqual(original);
   expect(await page.evaluate(id => sessionStorage.getItem(`pamofi.operation:staff:${id}:agent-checkout`), staffId)).toBeNull();
 });
@@ -196,7 +196,7 @@ test('an ambiguous create response keeps its original owner-scoped key across re
 test('changed staff ownership is rejected before creating or saving a sale request', async ({ page }) => {
   const f = await fixture(page); f.state.staff = { ...staff, staffId: otherStaff, version: 2 };
   await page.getByRole('button', { name: 'Create payment link', exact: true }).click();
-  await expect(page.locator('.agent-digital-sales').getByText('Your session or verification has expired.', { exact: false })).toBeVisible();
+  await expect(page.locator('.agent-digital-sales').getByText('Your sign-in has ended.', { exact: false })).toBeVisible();
   expect(f.calls.creates).toHaveLength(0); expect(f.calls.mutations).toHaveLength(0);
   expect(await page.evaluate(id => sessionStorage.getItem(`pamofi.operation:staff:${id}:agent-checkout`), staffId)).toBeNull();
   await expect(page.locator('.agent-checkout-qr')).toHaveCount(0);
@@ -209,7 +209,7 @@ test('verified status drives pending, earned, and reversed commission without an
   await expect(selected(page).getByText('Payment awaiting confirmation', { exact: true })).toBeVisible();
   await expect(selected(page).getByText('Commission: $0.50 · Awaiting payment', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Customer payment link', { exact: true })).toHaveCount(0);
-  await expect(selected(page).getByText('One bundle is held while this payment is checked.', { exact: false })).toBeVisible();
+  await expect(selected(page).getByText('The payment is being checked.', { exact: false })).toBeVisible();
   f.state.checkout = { ...f.state.checkout, status: 'paid', stockState: 'consumed', paidAt: new Date().toISOString(), commission: { ...f.state.checkout.commission, state: 'earned' } };
   await page.getByRole('button', { name: 'Check this payment', exact: true }).click();
   await expect(selected(page).getByText('Payment verified', { exact: true })).toBeVisible();

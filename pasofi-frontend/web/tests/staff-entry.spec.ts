@@ -143,7 +143,7 @@ test('a new check does not take the entry away from a page that has failed', asy
   await expect(entry).toBeInViewport({ ratio: 1, timeout: 15_000 });
   await stopClock(page); failing = false;
   const service = await hold(page, '/api/capabilities');
-  await page.getByRole('button', { name: 'Retry account connection' }).click();
+  await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(page.getByText('Loading…', { exact: true })).toBeVisible();
   // At once, not after another wait.
   expect(await entry.isVisible()).toBe(true);
@@ -156,7 +156,7 @@ test('staff find their sign-in under Account when its screen cannot be loaded', 
   await open(page, 'nobody');
   await page.route('**/src/CustomerAccess.tsx*', route => route.abort('failed'));
   await page.goto('/#account');
-  await expect(page.getByRole('heading', { name: 'Let’s get you back on track.', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'This screen could not be loaded', exact: true })).toBeVisible();
   await accountEntry(page).click();
   await expect(page).toHaveURL(/\/admin$/);
   await expect(page.getByRole('region', { name: 'Staff workspace' }).getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
@@ -171,7 +171,7 @@ test('staff find their sign-in in Help, also by searching for themselves', async
   expect((await row.boundingBox())!.y).toBeLessThan((await first.boundingBox())!.y);
   expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   const search = page.getByLabel('Find a quick answer');
-  const nothing = page.getByText(/No reviewed answer matches/);
+  const nothing = page.getByText(/No answer matches/);
   for (const word of ['staff', 'admin', 'staff login', 'administrator']) {
     await search.fill(word); await expect(row, word).toBeVisible();
     await expect(nothing, word).toHaveCount(0);
@@ -183,7 +183,7 @@ test('staff find their sign-in in Help, also by searching for themselves', async
   }
   // Someone who looks for anything else is not shown it.
   await search.fill('bundle'); await expect(main.getByText('When does my bundle start?')).toBeVisible(); await expect(row).toHaveCount(0);
-  await search.fill('zebra'); await expect(page.getByText(/No reviewed answer matches/)).toBeVisible();
+  await search.fill('zebra'); await expect(page.getByText(/No answer matches/)).toBeVisible();
   await search.fill('staff'); await row.click();
   await expect(page).toHaveURL(/\/admin$/);
   await expect(page.getByRole('region', { name: 'Staff workspace' }).getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
@@ -234,7 +234,7 @@ for (const address of ['/administrator', '/admin/login', '/Staff-Login', '/staff
 test('the page for unknown addresses has the staff sign-in at its end', async ({ page }) => {
   await open(page, 'nobody'); await unknownAddresses(page);
   await page.goto('/pasofi-login');
-  await expect(page.getByRole('heading', { name: 'We can’t find that page.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await expect(page.getByRole('link').last()).toHaveText('Staff sign-in');
   await page.getByRole('link', { name: 'Staff sign-in', exact: true }).click();
   await expect(page).toHaveURL(/\/admin$/);
@@ -292,4 +292,53 @@ test('closing the staff page stops a sign-in that is still starting', async ({ p
   const answered = page.waitForResponse('**/api/staff/onesa/start'); answer(); await answered;
   await page.waitForTimeout(500);
   await expect(page).toHaveURL(/#home$/); expect(visits).toBe(0);
+});
+
+// Staff who press Sign in on the Wi-Fi page arrive at /admin#sign-in. That press counts here, and only once.
+async function staffPage(page: Page, baseURL: string, signedIn: () => boolean, fails = false) {
+  await open(page, 'nobody');
+  const site = 'https://pasofi-entry.example.invalid', state = { site, started: 0, visits: 0 };
+  await page.route(url => url.origin === site && !url.pathname.startsWith('/api/'), async route => {
+    const target = new URL(route.request().url()), local = new URL(baseURL);
+    target.protocol = local.protocol; target.host = local.host;
+    await route.fulfill({ response: await page.request.get(target.href) });
+  });
+  // The workspace is drawn again once these have answered, so they have to be complete.
+  const empty = { inventory: { inventory: [] }, sales: { sales: [], hasMore: false, nextOffset: null }, 'cash-shifts': { shifts: [], currencies: ['USD'], nextCursor: null }, 'cash-refunds': { refunds: [], nextCursor: null } };
+  for (const [path, json] of Object.entries(empty)) await page.route(`**/api/staff/${path}**`, route => route.fulfill({ json }));
+  await page.route('**/api/staff/session', route => signedIn() ? route.fulfill({ json: agent }) : route.fulfill({ status: 401, json: { error: 'not_authenticated' } }));
+  await page.route('**/api/staff/onesa/start', route => { state.started++; return fails ? route.fulfill({ status: 503, json: { error: 'service_unavailable' } }) : route.fulfill({ json: { authorizationUrl: 'https://auth.onesa.eu/authorize?state=test', expiresIn: 600 } }); });
+  await page.route('https://auth.onesa.eu/**', route => { state.visits++; return route.fulfill({ contentType: 'text/html', body: '<h1>Synthetic sign-in</h1>' }); });
+  return state;
+}
+const staffSignIn = (page: Page) => page.getByRole('region', { name: 'Staff workspace' }).getByRole('button', { name: 'Sign in', exact: true });
+
+test('a press on the Wi-Fi page opens the sign-in page, and a cancelled sign-in does not start it again', async ({ page, baseURL }) => {
+  const state = await staffPage(page, baseURL!, () => false);
+  await page.goto(state.site + '/admin#sign-in');
+  await expect(page.getByRole('heading', { name: 'Synthetic sign-in' })).toBeVisible();
+  expect(state.started).toBe(1); expect(state.visits).toBe(1);
+  // Cancelled: back on the staff page, whose address no longer asks for anything, also after a reload.
+  await page.goBack(); await expect(staffSignIn(page)).toBeEnabled(); expect(page.url()).toBe(state.site + '/admin');
+  await page.reload(); await expect(staffSignIn(page)).toBeEnabled(); await page.waitForTimeout(1_000);
+  expect(state.started).toBe(1); expect(state.visits).toBe(1);
+});
+
+test('a sign-in that cannot start says so once and leaves the button', async ({ page, baseURL }) => {
+  const state = await staffPage(page, baseURL!, () => false, true);
+  await page.goto(state.site + '/admin#sign-in');
+  await expect(page.getByText('Staff sign-in is unavailable right now. Try again in a moment.', { exact: true })).toBeVisible();
+  await expect(staffSignIn(page)).toBeEnabled(); await page.waitForTimeout(1_500);
+  expect(state.started).toBe(1); expect(state.visits).toBe(0); expect(page.url()).toBe(state.site + '/admin');
+});
+
+test('staff who are signed in already just see their workspace', async ({ page, baseURL }) => {
+  let here = true; const state = await staffPage(page, baseURL!, () => here);
+  await page.goto(state.site + '/admin#sign-in');
+  await expect(page.getByRole('region', { name: 'Staff workspace' })).toContainText('Agent One'); await page.waitForTimeout(1_000);
+  await expect(page.getByRole('region', { name: 'Staff workspace' })).toContainText('Agent One'); await expect(staffSignIn(page)).toHaveCount(0);
+  expect(page.url()).toBe(state.site + '/admin');
+  // The wish is over: signing out does not open the sign-in page.
+  here = false; await page.reload(); await expect(staffSignIn(page)).toBeEnabled(); await page.waitForTimeout(1_000);
+  expect(state.started).toBe(0); expect(state.visits).toBe(0);
 });

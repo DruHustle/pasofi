@@ -44,6 +44,6 @@ export async function signInPageReachable(): Promise<boolean> {
  */
 export function signInProblem(error: unknown, fallback: string, guest = false) {
   return error instanceof SignInNeedsInternetError
-    ? guest ? 'Sign-in needs internet, and this phone isn’t online yet. Connect first, then sign in here to keep what you bought.' : `Sign-in needs internet, and this phone isn’t online yet. Turn off Wi-Fi, open ${location.host} in your browser with mobile data and sign in, then join PasoFi again. Vouchers work here without signing in.`
+    ? guest ? 'Sign-in needs internet. Connect first, then sign in here.' : `Sign-in needs internet. Turn off Wi-Fi, open ${location.host} with mobile data and sign in. Then turn off mobile data and join PasoFi again.`
     : fallback;
 }

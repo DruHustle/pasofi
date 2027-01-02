@@ -94,10 +94,10 @@ test('Overview claims that nothing waits only after every list was read', async 
   await open(page, (route, path) => broken && path === '/api/staff/cash-refunds' ? answer(route, { error: 'unavailable' }, 503) : false);
   const attention = page.getByRole('region', { name: 'Needs attention' });
   await expect(attention.getByRole('alert')).toContainText('Refunds could not be loaded.');
-  await expect(attention.getByText('Nothing needs your attention right now.')).toHaveCount(0);
+  await expect(attention.getByText('Nothing right now.')).toHaveCount(0);
   broken = false;
   await attention.getByRole('button', { name: 'Retry unavailable sections' }).click();
-  await expect(attention.getByText('Nothing needs your attention right now.')).toBeVisible();
+  await expect(attention.getByText('Nothing right now.')).toBeVisible();
   await expect(attention.getByRole('alert')).toHaveCount(0);
   const sites = page.getByRole('region', { name: 'Site sales' });
   await expect(sites.getByText('Selling', { exact: true })).toBeVisible(); await expect(sites.getByText('Online purchases', { exact: true })).toBeVisible();
@@ -190,7 +190,7 @@ test('a receipt and an SMS status open under the sale that was tapped, for an ad
   // The long reference is not needed to tell sales apart, so it waits here.
   await expect(detail.getByText(`Sale reference: ${saleId}`, { exact: true })).toBeVisible(); await expect(second).not.toContainText(otherSaleId);
   // Plain words, and no code field when there is no code to give.
-  await expect(detail.getByText('Cancelled for a refund. The cash has not been returned yet.', { exact: true })).toBeVisible();
+  await expect(detail.getByText('Cancelled for a refund. The cash is not returned yet.', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Voucher code', { exact: true })).toHaveCount(0); await expect(page.getByText('voided_refund_due')).toHaveCount(0);
   expect(await page.locator('table.stack-table > tbody > tr').evaluateAll(rows => rows.findIndex(row => row.classList.contains('sale-detail')))).toBe(1);
   await detail.getByRole('button', { name: 'Hide receipt' }).click();
@@ -237,6 +237,18 @@ test('cash shifts mark a wrong count and a shift that was never closed', async (
   await expect(page.getByText('USD ', { exact: false })).toHaveCount(0);
 });
 
+for (const width of [1280, 390, 320]) test(`the ticks above the cash lists stand apart and can be tapped at ${width} px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 800 });
+  await open(page, (route, path) => path === '/api/staff/cash-shifts' ? answer(route, { shifts: [shift()], currencies: ['USD'], nextCursor: null }) : path === '/api/staff/cash-refunds' ? answer(route, { refunds: [refund()], nextCursor: null }) : false);
+  if (width > 800) await go(page, 'Cash and refunds'); else await openMenu(page, 'Cash and refunds');
+  const ticks = page.locator('.workspace-card > .check-label'); await expect(ticks).toHaveCount(2);
+  for (const tick of await ticks.all()) {
+    const { gap, height } = await tick.evaluate(label => ({ gap: label.getBoundingClientRect().top - label.previousElementSibling!.getBoundingClientRect().bottom, height: label.getBoundingClientRect().height }));
+    expect(gap).toBeGreaterThanOrEqual(12); expect(height).toBeGreaterThanOrEqual(44);
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test('an agent opens a receipt inside its own row, and a refunded sale offers no second refund', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, (route, path) => {
@@ -251,7 +263,7 @@ test('an agent opens a receipt inside its own row, and a refunded sale offers no
   await expect(rows.nth(1).getByRole('button', { name: 'Request refund' })).toBeVisible();
   await rows.nth(1).getByRole('button', { name: 'View receipt' }).click();
   await expect(rows.nth(1).getByRole('heading', { name: 'Customer’s receipt', exact: true })).toBeFocused();
-  await expect(rows.nth(1).getByText('Not used yet. Give this only to the customer for this sale.', { exact: true })).toBeVisible();
+  await expect(rows.nth(1).getByText('Not used yet. Give it only to the person who paid.', { exact: true })).toBeVisible();
   await expect(page.locator('.private-receipt')).toHaveCount(1);
   await rows.nth(1).getByRole('button', { name: 'SMS status' }).click();
   await expect(rows.nth(1).getByRole('heading', { name: 'Voucher by SMS', exact: true })).toBeFocused(); await expect(page.locator('.private-receipt')).toHaveCount(0);
@@ -289,7 +301,7 @@ test('an agent’s refund request comes back from the sign-in check with the nam
   await expect(named).toBeVisible(); await expect(page.getByLabel('Or enter its sale reference')).toHaveCount(0);
   await expect(page.getByLabel('Refund reason')).toHaveValue('Customer chose the wrong bundle'); await expect(tick).not.toBeChecked();
   await tick.check(); await submit.click();
-  await expect(page.getByText('Sent to an administrator. Don’t return any cash until it is approved here.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sent to an administrator. Don’t return cash until it is approved here.', { exact: true })).toBeVisible();
   expect(sent).toEqual([{ saleId, reason: 'Customer chose the wrong bundle' }]);
 });
 
@@ -328,7 +340,7 @@ test('a first printer whose answer was lost is added once, with the same request
   await go(page, 'Printers'); await page.getByLabel('Printer name').fill('Shop printer');
   const add = page.getByRole('button', { name: 'Add printer' });
   await add.click(); await expect(page.getByText('Shop printer · Default')).toBeVisible();
-  await add.click(); await expect(page.getByText('Printer added to this site.', { exact: true })).toBeVisible();
+  await add.click(); await expect(page.getByText('Printer added.', { exact: true })).toBeVisible();
   expect(posts).toHaveLength(2); expect(posts[1]).toEqual(posts[0]); expect(posts[0].body.isDefault).toBe(true);
 });
 
@@ -368,7 +380,7 @@ test('a decision keeps what the page knew about the sign-in of a person', async 
   await reason(page).fill('Away until January'); await save.click();
   await expect(page.getByText('Saved. Tendai cannot use PasoFi Staff.', { exact: true })).toBeVisible(); await expect(row).toContainText('disabled'); await expect(row).toContainText('Verified sign-in');
   await row.getByRole('button', { name: 'Review access' }).click(); await reason(page).fill('Back at work');
-  await expect(page.getByText('This person must complete authenticator setup before approval.')).toHaveCount(0); await expect(save).toBeEnabled(); await save.click();
+  await expect(page.getByText('This person must set up their authenticator first.')).toHaveCount(0); await expect(save).toBeEnabled(); await save.click();
   await expect(page.getByText('Saved. Tendai can work as an agent after signing in again.', { exact: true })).toBeVisible(); expect(version).toBe(3);
 });
 

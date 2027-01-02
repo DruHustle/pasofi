@@ -34,7 +34,7 @@ async function fixture(page: Page) {
   });
   await page.goto('/');
   await expect(page.locator('.pf-service-status')).toHaveAttribute('data-status', 'unavailable');
-  await expect(page.locator('.pf-service-status')).toContainText('Purchases and connection status cannot be confirmed.');
+  await expect(page.locator('.pf-service-status')).toContainText('PasoFi could not be reached.');
   return { state, releaseCapability };
 }
 
@@ -69,12 +69,12 @@ test('Sign in stays on the staff page when the sign-in check fails, and works on
   await expect(signIn).toBeEnabled();
   await expect(staff.locator('input[type="password"]')).toHaveCount(0);
   await signIn.click();
-  await expect(staff.getByRole('status')).toHaveText('Staff sign-in is unavailable right now. Please try again in a moment.');
+  await expect(staff.getByRole('status')).toHaveText('Staff sign-in is unavailable right now. Try again in a moment.');
   await expect(signIn).toBeEnabled();
   expect(state.mutations).toEqual([]);
   recovered = true;
   await signIn.click();
-  await expect(page).toHaveURL('https://pasofi-staff.example.invalid/admin');
+  await expect(page).toHaveURL('https://pasofi-staff.example.invalid/admin#sign-in');
   expect(state.mutations).toEqual([]);
 });
 
@@ -89,7 +89,7 @@ test('Sign in does not wait for a slow check, and the first press counts', async
   await staff.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(staff.getByRole('button', { name: 'Opening…', exact: true })).toBeDisabled();
   release();
-  await expect(page).toHaveURL('https://pasofi-staff.example.invalid/admin');
+  await expect(page).toHaveURL('https://pasofi-staff.example.invalid/admin#sign-in');
   expect(state.mutations).toEqual([]);
 });
 
@@ -102,12 +102,11 @@ test('continued service failure remains visible while Staff sign-in is checked s
   await expect.poll(() => state.capabilityReads).toBe(previousReads + 3);
   const status = page.locator('.pf-service-status');
   await expect(status).toHaveAttribute('data-status', 'unavailable');
-  await expect(status).toContainText('SERVICE STATUS UNAVAILABLE');
-  await expect(status).toContainText('Service availability could not be checked. Staff sign-in is checked separately. Retry to check availability.');
-  await expect(status.getByRole('button', { name: 'Retry service status', exact: true })).toBeVisible();
+  await expect(status).toContainText('PasoFi could not be reached. You can still sign in.');
+  await expect(status.getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Close staff workspace', exact: true }).click();
   await expect(page).toHaveURL(/#home$/);
-  await expect(status).toContainText('Purchases and connection status cannot be confirmed. Retry to check availability.');
+  await expect(status).toContainText('PasoFi could not be reached.');
   expect(state.capabilityReads).toBe(previousReads + 3);
   expect(state.mutations).toEqual([]);
 });
@@ -117,7 +116,7 @@ test('Staff entry does not duplicate a service check already in flight or start 
   const previousReads = state.capabilityReads;
   state.mode = 'held';
   try {
-    await page.getByRole('button', { name: 'Retry service status', exact: true }).click();
+    await page.locator('.pf-service-status').getByRole('button', { name: 'Try again', exact: true }).click();
     await expect.poll(() => state.capabilityReads).toBe(previousReads + 1);
     await page.locator('footer').getByRole('button', { name: 'Staff sign-in', exact: true }).click();
     await expectStaffSignIn(page);
@@ -152,7 +151,7 @@ test('a failed service check repeats by itself, quietly, and one at a time', asy
   state.mode = 'held'; reads = state.capabilityReads;
   await page.evaluate(() => window.dispatchEvent(new Event('online'))); await expect.poll(() => state.capabilityReads).toBe(reads + 1);
   await page.evaluate(() => window.dispatchEvent(new Event('online'))); await visible(false);
-  await expect(status.getByRole('button', { name: 'Retry service status', exact: true })).toBeVisible();
+  await expect(status.getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
   releaseCapability();
   await expect(status).toHaveCount(0); expect(state.capabilityReads).toBe(reads + 1);
   // All is well, so nothing repeats any more.
@@ -164,7 +163,7 @@ test('Account and the bundles open by themselves once the service answers again'
   const { state } = await fixture(page);
   let bundles = 0; page.on('request', request => { if (new URL(request.url()).pathname === '/api/bundles') bundles++; });
   await page.goto('/#account');
-  await expect(page.getByRole('button', { name: 'Retry account connection', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeVisible();
   state.mode = 'available';
   await page.clock.runFor(31_000);
   await expect(page.getByRole('region', { name: 'Your account', exact: true }).getByRole('button', { name: /^Sign/ }).first()).toBeVisible();
@@ -189,7 +188,7 @@ test('Sign in is offered while the check of an earlier sign-in hangs, and its la
   await expect(staff.getByRole('button', { name: 'Opening…', exact: true })).toBeDisabled();
   await expect(staff.getByRole('button', { name: 'Retry staff connection' })).toHaveCount(0);
   open();
-  await expect(page).toHaveURL('https://pasofi-staff.example.invalid/admin');
+  await expect(page).toHaveURL('https://pasofi-staff.example.invalid/admin#sign-in');
 });
 
 test('after a failed check Sign in comes first, and the two buttons do not touch', async ({ page }) => {

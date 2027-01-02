@@ -53,7 +53,7 @@ test('Sell starts at the only open shift with a walk-in voucher and one site cho
   await cashTick(page).check();
   await sellingAt(page).selectOption(kuwadzana.id);
   await expect(cashTick(page)).not.toBeChecked();
-  await expect(page.getByText('You have no open shift at Kuwadzana.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Open a shift at Kuwadzana before you take cash.', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Open a shift', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Site', exact: true })).toHaveValue(kuwadzana.id);
   await expect(page.getByRole('button', { name: 'Open shift', exact: true })).toBeDisabled();
@@ -119,7 +119,7 @@ test('refreshing after the sign-in ended explains it and keeps the open section'
   // An approved agent has one Refresh on each page, and no second one beside their name.
   await expect(page.getByRole('button', { name: 'Refresh staff access' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Refresh shifts' }).click();
-  await expect(page.getByRole('alert')).toContainText('Your staff sign-in has ended');
+  await expect(page.getByRole('alert')).toContainText('Your sign-in has ended.');
   await expect(page.getByRole('button', { name: 'Sign in again' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Refresh shifts' })).toBeVisible();
 });
@@ -174,17 +174,32 @@ test('a refund starts from its sale and a refused request never blocks the next 
   await page.getByRole('button', { name: 'Choose another sale', exact: true }).click();
   await expect(page.locator('.admin-page-head h3')).toHaveText('Recent sales');
   await page.reload(); await openAgentSection(page, 'Refunds');
-  const tick = page.getByRole('checkbox', { name: 'I have checked this sale and confirm the recorded reason.' });
+  const tick = page.getByRole('checkbox', { name: 'I have checked this sale and the reason.' });
   const submit = page.getByRole('button', { name: 'Submit refund for approval' });
   await reference.fill('9999'); await page.getByLabel('Refund reason').fill('Customer returned the unused voucher.');
   await tick.check(); await submit.click();
-  await expect(page.getByText('Enter the full sale reference.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Enter the full sale reference, or', { exact: false })).toBeVisible();
   expect(bodies).toEqual([]);
   await reference.fill(saleId); await tick.check(); await submit.click();
-  await expect(page.getByText('No cash sale of yours matches that reference.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You have no cash sale with that reference.', { exact: false })).toBeVisible();
   expect(bodies).toEqual([{ saleId, reason: 'Customer returned the unused voucher.' }]);
   expect(await savedOperations(page)).toEqual([]);
   await expect(reference).toBeEnabled(); await expect(page.getByText('One refund step has no answer yet')).toHaveCount(0);
+});
+
+test('what the service said about a refund is gone when the shift page is shown or read again', async ({ page }) => {
+  await agentPage(page, (route, path) => path === `/api/staff/cash-shifts/${shiftId}/close` ? answer(route, { error: 'refund_payout_pending' }, 409) : false, { shifts: [shift(goromonzi.id)] });
+  const old = page.getByText('A refund is still waiting in this shift. Return the cash before you close the shift.', { exact: true });
+  const tryToClose = async () => {
+    await page.getByRole('button', { name: 'Count and close' }).click(); await page.getByRole('textbox', { name: 'Counted cash', exact: true }).fill('15.00');
+    await page.getByRole('checkbox', { name: 'I have counted the cash and confirm this amount.' }).check(); await page.getByRole('button', { name: 'Confirm counted cash and close' }).click(); await expect(old).toBeVisible();
+  };
+  await openAgentSection(page, 'Cash shifts'); await tryToClose();
+  // The agent returns the cash under Refunds and comes back.
+  await openAgentSection(page, 'Refunds'); await expect(old).toBeHidden(); await openAgentSection(page, 'Cash shifts');
+  await expect(page.getByRole('button', { name: 'Count and close' })).toBeEnabled(); await expect(old).toHaveCount(0);
+  // Or the list is read again on the spot.
+  await tryToClose(); await page.getByRole('button', { name: 'Refresh shifts' }).click(); await expect(old).toHaveCount(0);
 });
 
 test('failed cash lists say so instead of claiming there are no records', async ({ page }) => {
@@ -194,7 +209,7 @@ test('failed cash lists say so instead of claiming there are no records', async 
   await expect(page.getByText('No cash shifts recorded.', { exact: false })).toHaveCount(0);
   await openAgentSection(page, 'Refunds');
   await expect(page.getByText('Refunds could not be loaded.', { exact: false })).toBeVisible();
-  await expect(page.getByText('No refund requests recorded.')).toHaveCount(0);
+  await expect(page.getByText('No refunds yet.')).toHaveCount(0);
 });
 
 test('the card scanner holds focus and Escape returns to the scan button', async ({ page }) => {

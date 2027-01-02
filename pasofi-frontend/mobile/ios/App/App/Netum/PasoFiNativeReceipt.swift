@@ -122,6 +122,8 @@ struct PasoFiReceiptClaim: Decodable {
             let validitySeconds: Int
             let delivery: String
             let simulation: Bool
+            /// Only a service with several phones per bundle sends the number.
+            let phones: Int?
             let payment: Payment
         }
 
@@ -164,17 +166,20 @@ struct PasoFiReceiptClaim: Decodable {
             throw PasoFiReceiptPrintError.invalidReceipt
         }
         let amount = (Double(receipt.sale.priceMinor) / 100).formatted(.currency(code: receipt.sale.currency))
+        let phones = receipt.sale.phones.flatMap { (2...5).contains($0) ? $0 : nil }
         var rows = [
             "PasoFi",
             bounded(receipt.sale.siteName),
-            bounded(receipt.sale.bundleId) + " · " + duration(receipt.sale.validitySeconds),
-            "Cash paid " + amount,
+            bounded(receipt.sale.bundleId) + " · " + duration(receipt.sale.validitySeconds)
+                + (phones.map { " · \($0) phones at once" } ?? ""),
+            // The line for several phones takes the room of the demo mark, so five copies still fit one raster.
+            "Cash paid " + amount + (phones != nil && receipt.sale.simulation ? " · Demo receipt" : ""),
             "Sale " + receipt.sale.id.uuidString.lowercased(),
             "Sold " + dateLabel(receipt.sale.soldAt),
             "Start by " + dateLabel(receipt.sale.startBy),
         ]
-        if receipt.sale.simulation { rows.append("Demo receipt") }
-        return raster(rows: rows, voucher: (code, qr), height: 480)
+        if receipt.sale.simulation && phones == nil { rows.append("Demo receipt") }
+        return raster(rows: rows, voucher: (code, qr), height: 480, severalPhones: phones != nil)
     }
 
     private func bounded(_ value: String) -> String {
@@ -205,7 +210,8 @@ struct PasoFiReceiptClaim: Decodable {
     }
 
     @MainActor
-    private func raster(rows: [String], voucher: (String, UIImage)?, height: CGFloat) -> UIImage {
+    private func raster(rows: [String], voucher: (String, UIImage)?, height: CGFloat,
+                        severalPhones: Bool = false) -> UIImage {
         let width: CGFloat = 384
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -242,6 +248,9 @@ struct PasoFiReceiptClaim: Decodable {
                     qr.draw(in: CGRect(x: (width - side) / 2, y: y, width: side, height: side))
                     y += side + 4 * scale
                     draw("Scan on PasoFi Wi-Fi to redeem", font: .systemFont(ofSize: 15), lineHeight: 18)
+                    if severalPhones {
+                        draw("Enter the same code on each phone.", font: .systemFont(ofSize: 15), lineHeight: 18)
+                    }
                 }
             }
         }

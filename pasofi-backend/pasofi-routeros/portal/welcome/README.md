@@ -2,51 +2,188 @@
 
 These small RouterOS templates use the vivid blue PasoFi theme, a local
 stylesheet and inline Wi-Fi artwork. They require no Internet assets before
-sign-in. When RouterOS reports an eligible trial, `login.html` automatically
-POSTs the standard trial identity to the exact HTTPS hotspot origin. A button
-works without JavaScript. Login errors stop automatic retries. Device identity
-and paid credentials are never added to external URLs.
+sign-in. Every page works without JavaScript: then the buttons do what the scripts
+do by themselves. Login errors stop automatic attempts. Device identity and paid
+credentials are never added to external URLs.
+
+### What the first page does
+
+`login.html` loads two static scripts: `login.js`, and `place.js` with the pop-up for a used-up bundle and
+the two answers about places on a bundle, for which `login.js` has no room. If `login.js` does not arrive,
+because the router dropped the phone's connections at that moment, the page loads itself once more after a
+second (`/login?1`). If it is missing then too, the page stays and can be used without it. On a first view it asks PasoFi once whether
+this phone has a bundle, and only then starts the free time. The question is an ordinary
+sign-in in the background, `again-<address of the phone>` with an empty password. The
+answer is the text of the refusal, which RouterOS puts into the page:
+
+| Answer | What the customer sees |
+| --- | --- |
+| (waiting) | "Checking for your bundle…" |
+| Accepted | The status page. The phone is online. |
+| `PF:used-up` | The pop-up **Your bundle is used up**, with Buy another bundle, Redeem voucher, Start my free time (if there is some) and Close. Free time does not start by itself. |
+| `PF:next` | "Your next bundle is ready." **Start my next bundle** sends `start-<address>`. |
+| `PF:paused` | "Your bundle is waiting." **Connect** sends `start-<address>`. |
+| `PF:wait` | "Reconnecting your bundle. This can take a minute." Asked again after 6 to 9 seconds, at most 8 times, then "Not connected yet." with **Try again**. Each phone draws its own time, so that phones which wait together do not all ask in the same second. |
+| `PF:phones=3` | "Your bundle is in use on 3 phones." (with 1: "on another phone.") **Move my Wi-Fi to this phone** sends `take-<address>`. |
+| `PF:code` | "Your next bundle is ready. Sign in, or enter the code of that bundle." **Open PasoFi** leads to the customer app: this phone was joined with the code of an earlier bundle. |
+| `PF:review` | "Please call PasoFi." |
+| `PF:none`, a `PF:` text that is not named here, or a refusal without a reason | As before: free time starts, or the page for used-up free time. |
+| No answer from PasoFi ("RADIUS server is not responding" from the router, "PasoFi is not responding" from FreeRADIUS, or nothing at all for 20 seconds) | Free time starts at once. Without free minutes left: "Not connected yet." with **Try again**, because nobody can say now whether this phone has a bundle. |
+
+The router sends this text only from PasoFi's own server. An older server refuses without
+a reason, so these pages work with it, and the [known phones
+settings](../known-phones/README.md) can come before or after them. With those settings a
+known phone is usually online before it opens any page; this page is for the rest.
+
+**When the router is busy.** While one sign-in of a phone is with PasoFi, RouterOS answers every
+other one at once with "already authorizing, retry later": the page was loaded twice, or is open
+in two windows. For a second or two after a connection by address has ended it says
+"configuration error (IP … does not have to log in)". And when it has just forgotten the phone,
+because the line came back, it drops the phone's open connections, or answers with a page that is
+not ours. None of these is an
+answer from PasoFi. So `login.js` keeps the text on the screen and asks again after 2 seconds.
+`flogin.html` is the same page, so a sign-in that ended there with one of these texts asks
+again too.
+
+**Once PasoFi said `PF:wait`,** it knows the phone. Then a silent moment on a weak line, or a
+refusal without PasoFi's own words, counts as "wait" as well, and the customer is never told to
+wait for tomorrow. After 8 repeats together the page says "Not connected yet."
+
+**Taking a place.** `take-<address>` asks PasoFi to end the phone that came online last. It is
+always refused, mostly with `PF:wait`, so no connection ever has that name. The page then goes on
+with `start-<address>` until the other phone is offline. If somebody else was quicker, it shows the
+number again. Free time stays one tap away under **Other ways to connect**.
+
+**While PasoFi cannot be reached,** the page waits about nine seconds for its one question: the
+router asks PasoFi three times, three seconds apart. This cannot be shorter. The router
+refuses the free time of a phone ("already authorizing") as long as its question is open.
+The wait is also what brings a bundle back when the line returns just then: the router's second
+or third try is answered, and the phone is online with its bundle. Before the page opens, the
+router can hold the phone for about ten seconds, because it asks for the phone by itself as well.
+
+**While "Not connected yet." stands there** and PasoFi has not answered, the page goes on asking every 15
+seconds, without changing its text. So the phone is back soon after PasoFi is, and not only when
+the router next forgets its waiting phones (at once and four more times in the first five minutes after the
+line is back). The page also notices a phone that came online without it: then the router answers "Connected" at once and
+leaves the connection as it is. Only PasoFi's own words change the page, and none do after a tap on **Other
+ways to connect**. It always asks with `again-`, which starts no new bundle, ends no pause and takes no
+other phone's place. If every place was taken meanwhile, the page says so and offers the move, and then it
+asks no more. A move that takes longer than the 8 repeats ends here too: the page goes on asking quietly, and
+nobody else is moved.
+
+**Other ways to connect** opens the rest of the page under these words as its heading. "Wait for tomorrow or buy
+a bundle" would be wrong there: whoever sees this button has a bundle, or nobody knows yet.
+
+**A voucher redeemed in another window.** Its bundle has never connected, so neither the router nor PasoFi
+can tell that it belongs to this phone, and the page has to say "Wait for tomorrow or buy a bundle". The same
+sentence therefore goes on with "Voucher already redeemed? Enter its code again." That brings the bundle
+into this window, and nobody pays twice.
+
+**A sign-in from PasoFi's website or an app that is refused** ends on this page. If its refusal is
+one of PasoFi's own words, the page shows that answer at once and asks nothing first: the
+person has just pressed Connect. After `PF:wait` it goes on with `start-<address>`.
+
+Nothing else is sent by itself after a refused sign-in, and not within 15 seconds after an
+accepted one, so the page cannot run in circles when a connection does not hold. Disconnect
+on `logout.html` ends these 15 seconds: the customer ended that connection, so the page asks at
+once and says that the bundle is waiting. One exception: `alogin.html` ended a running connection for a sign-in from the website, and that
+sign-in was then refused. The page asks once with `start-<address>`, so that the phone does
+not stay offline.
+
+**Sent here by the website.** PasoFi's website sometimes does not know at which hotspot a phone is,
+for example after a voucher was opened with the camera. It then opens `/status#connect`. On that
+mark `status.js` (free time is running) and `login.js` (no connection) follow the link **I
+already have a bundle**, which names this hotspot, before they ask or start anything. A
+phone that is online with a bundle just sees its status page.
+
+`login.html` names no number of free minutes as a promise, because RouterOS offers none
+there and the [free time can follow the line](../free-time/README.md): "2 to 10 minutes every
+24 hours." The status page counts down exactly.
 
 When no trial is offered, this device has used its free time, so `login.html`
-says "You have used up your free 10 minutes for today. Wait for tomorrow or buy
-a bundle to continue." and leads with **Sign in or sign up**. It
+says "You have used up your free minutes for today. Wait for tomorrow or buy
+a bundle to continue." and leads with **Sign up or sign in**. After a refused sign-in the second sentence is
+left out: the refusal says nothing about the bundle, for example while a service is being replaced. The button
 opens the customer portal at `/connect#wifi?reconnect=1&via=<HotSpot host>`,
 where a new customer can create an account and a customer with a bundle is
 reconnected after signing in. Both need the gateway to pass the sign-in page
 through after the free time; until then the portal says that sign-in needs
 internet. A bundle bought on the same phone without an account is reconnected by
-this button without signing in. The status and logout pages keep **Reconnect my bundle**. The
-generator substitutes the selected HotSpot hostname and customer-app origin.
-The page itself never redirects, so a refused login cannot loop. See
+this button without signing in. The logout page keeps **Reconnect my bundle**. The
+generator substitutes the selected HotSpot hostname and customer-app origin. See
 [phones that change their Wi-Fi address](../../README.md#phones-that-change-their-wi-fi-address).
 With a configured `nasId`, every link into the app also names the hotspot
 (`#bundles?nas=…`, `#voucher?nas=…`, `…&nas=…` on sign-in and Reconnect). An iPhone opens
 these links in Safari during welcome time, and Safari then preselects this
 hotspot. See [iPhone Wi-Fi flows](../../../../docs/IPHONE_WIFI.md).
 
-`status.html` displays the remaining welcome time reported by RouterOS. Its
-countdown is the static `status.js`, served from the same portal folder; the
+`status.html` displays the remaining free time reported by RouterOS. Its
+countdown is `status.js`, served from the same portal folder; the
 page passes it the time left in the expiry dialog's `data-left` attribute, which
 keeps every page under the 4,000-byte RouterOS write limit. In the last minute
-of welcome time the page says so once. When a timed connection expires, the open
+of free time the page says so once. For a bundle the page shows the data left in
+PasoFi's own units (1 GB = 1,000,000,000 bytes, like the website), the end date and the
+time connected. The end date comes from the server's accept text
+(`PF:ends=2027-01-07T16:40:00Z`). For a bundle that several phones may use at once the number
+follows (`PF:ends=2027-01-07T16:40:00Z;phones=3`). Then the router knows only what this phone has
+used, so instead of the data left the page shows the link **See in PasoFi** to the usage page.
+Without an end date, for example in a connection from before
+the release, the row stays hidden. So any browser on the phone finds the numbers again at
+`login.pasofi.mobile.onesa.eu`, without signing in.
+
+When a connection with a bundle expires, the open
 status page shows an expiry dialog with bundle and voucher links. A backgrounded
-status page shows it on return. Browsers without modal support still show the
+status page shows it on return.
+
+At the end of the **free time** a bundle may take over by itself: PasoFi could not be reached when
+the phone joined, so it got free time, or a voucher was redeemed in another window. So
+`status.js` first says "You have used up your free minutes for today. Checking for your
+bundle…", which is true for everybody, and its buttons stay there to buy or redeem. From two seconds after the
+end it asks the router's `/api` every two seconds. The first answer decides: online leads to the
+status page of the bundle, not online leads to the first page.
+
+- The status page does not say why the phone is not online, because the router does not know.
+  There may be no bundle, or it is paused, or the next one waits for a tap, or the last connection is
+  still closing, which can take up to four minutes after its end was lost. [The first
+  page](#what-the-first-page-does) asks PasoFi and has the words for each of these. A customer
+  without a bundle reads "Wait for tomorrow or buy a bundle to continue." there about 4 to 5
+  seconds after the end.
+- It moves on only after an answer, and after the first page has loaded in the background. The router holds the
+  requests of a phone it has just forgotten until PasoFi has answered, or for about ten seconds if PasoFi
+  is away, and can drop some of them. A browser that opens a page then shows its own error.
+- Not from zero: for up to a second the router can still say "online" because of the
+  free time. Only a request after that second makes it ask PasoFi about the phone. Therefore
+  the page also wakes the bundle of a phone that asks for nothing else.
+- Without any answer 20 seconds after the end the phone has most likely left the Wi-Fi, as iPhones do after
+  the free time. Then the dialog opens: "PasoFi does not answer. Join the Wi-Fi again." The page goes on
+  asking every ten seconds and still moves on with the first answer.
+
+Browsers without modal support still show the
 expiry message and actions on the page. The login and logout pages offer the same links. An unauthenticated
 HTTP probe, status request or logout request goes to that site's fixed HTTPS
 login. RouterOS enforces the trial duration and rate limits.
 
-**When a bundle ends.** A session can end while its bundle still runs (every session
-ends after a day), and data can run out without a countdown. Only PasoFi knows which it
-was, so no router page says it. Instead a paid status page leaves a note (`paid`) in the
-browser. Without a connection, the next visit to `login.html` uses that note once: it
-opens PasoFi's own connect page, which says that the bundle is used up, or connects
-again if it is not. It does this before the free minutes start, because they would hide
-the end of the bundle. The status page asks the router's `/api` when the customer comes
-back to it, and leads the same way 35 seconds after a countdown ends. There is no note
-in a fresh sign-in window or after a refused sign-in; then the page shows its own links.
+**When a bundle ends.** Only PasoFi knows whether a bundle is used up or only the
+connection ended (every connection ends after a day). So the first page asks, as above,
+and shows the pop-up before any free minutes could hide the end. The status page asks the
+router's `/api` when the customer comes back to it, and leads to the first page 35 seconds
+after a countdown ends.
+
+For an older server, which gives no reason, the note from before is kept: a paid status
+page leaves a note (`paid`) in the browser, and the first page uses it once to open PasoFi's own
+connect page, which says that the bundle is used up or connects again. Any answer from PasoFi
+takes the note away. Without an answer it is not followed, because PasoFi's website is then
+out of reach too, and it stays for the next question. There is no note in a fresh sign-in window or after a refused sign-in.
 Disconnect takes the note away on `logout.html`, because that customer chose to stop. The
 website cannot reach the note: after its own Disconnect, the first Reconnect link within an
 hour waits for a tap, in the same browser and on the same address only.
+
+**The page after a sign-in.** PasoFi's website may ask to be shown after it signed a phone in:
+it sends its own address as `dst`, and the customer lands on **Your usage** instead of the
+router's status page. `alogin.html` follows such a wish only to the configured customer-app
+origin. Everything else, also a wish for another site, leads to `/status`. The
+installed apps send no `dst`, so nothing changes for them. Ending the free time first loses
+`dst` at the router, so the window keeps it in `sessionStorage` for that one step.
 
 ### Connecting a bundle during welcome time
 
@@ -62,12 +199,50 @@ RouterOS passes to these pages. When `alogin.html` sees an empty `login-by` and 
 the real sign-in, without the copies, so it cannot loop. RouterOS escapes both
 values, both pages are `no-store`, and each step has a button for a browser
 without JavaScript. An ordinary visit, first sign-in or log out is unchanged.
+After a connection by address (`login-by` is `mac`) `logout.html` waits three seconds first,
+because RouterOS refuses every sign-in of that phone for up to 1.5 seconds.
 
-**I already have a bundle** on the status page opens the customer portal and
+**I have a bundle** on the status page opens the customer portal and
 leaves the free time running, so that signing in never waits for the router.
 
 Release the website before these pages. Either half alone behaves as before,
-except that **I already have a bundle** needs both.
+except that **I have a bundle** needs both.
+
+Checked on 1 January 2027 in Chromium and WebKit against a virtual RouterOS 7.25.1 with a
+stand-in for PasoFi's RADIUS server: every answer in the first table, the limit of eight
+questions, a silent server (free time after 10 seconds), an older server with the note,
+a refused website sign-in, the page wished for with and without free time, wishes for
+five other addresses, no `dst` like the apps, and free time without JavaScript. Also the older
+pages with the known phones settings. And, with these settings: a page loaded twice, two
+windows at once, a server that falls silent or refuses without a reason after `PF:wait`, a
+website sign-in while the page asks and just after the phone came back by its address, the
+same one refused, and `/status#connect` with free time, without a connection and with a
+bundle. Real phones and the real server still need a check
+on site.
+
+The same day in Chromium and WebKit, with PasoFi's real services and FreeRADIUS behind the virtual
+router, the end of the free time: without a bundle (the first page's answer 4 to 6 seconds after the
+end), with a paused and with a next bundle, with a bundle from a second window, and with a bundle whose
+last connection was still closing, when PasoFi came back 20 seconds before the end or 60 seconds after it.
+In the last case the page said "Not connected yet.", and all four phones were online without a tap 45 to 54
+seconds after PasoFi was back. Before the page asked by itself, this took up to 160 seconds. Also a first
+page while the ledger or the RADIUS listener was away: no tap needed when they were back. In Chromium
+a silent server for a phone with the note: free time 9.9 seconds after the page opened, "Not
+connected yet." without free minutes, and the bundle when PasoFi answered again meanwhile.
+
+Later that day, for bundles on several phones: taking a place from the notice to the status page, a
+notice after a refused sign-in, `PF:code`, and the status page with the long and the short answer, in
+Chromium and WebKit 320 pixels wide against made-up answers. The virtual router served
+`place.js` and passed every new word on as it came.
+
+Checked on 2 January 2027 with everything behind it: the same virtual router, FreeRADIUS with the
+production rules, and all services. With `PASOFI_PHONES_PER_BUNDLE=off`: the end of the free time with and
+without a bundle, PasoFi away during a dropout and back later, a paused bundle, a next bundle, a refused
+sign-in, a power cut. With `on`, and bundles for two and three phones: a third phone that reads "in use on 2
+phones" and takes a place in 12 seconds, the phone that lost its place, PasoFi away in the middle of that, free
+time instead, a phone with the code of an older bundle, and a dropout and a power cut with nine phones, which
+all came back by themselves. Once the router dropped `login.js` while a phone joined; since then the page
+loads itself once more.
 
 Checked on 25 December 2026 on a virtual RouterOS 7.25.1 (CHR, arm64) with
 local HotSpot users, in WebKit and Chromium: free time to bundle in about two
@@ -123,8 +298,9 @@ the local login. The phone controls its system captive-portal window. If that
 window closes, reopen **Sign in to network** or open the site's local HTTPS
 `/login` from a normal browser.
 
-The intended owner-requested policy is 10 minutes per device every 24 hours,
-with 1 Mbps upload and 3 Mbps download. Verify each K0/G0 profile uses exactly `trial-uptime-limit=10m` and `trial-uptime-reset=1d`, and that its trial user profile has `session-timeout=10m`, before publishing this copy. A shorter session timeout ends the welcome early whatever the daily limit says. RouterOS trial eligibility is based on
+The policy is 2 to 10 minutes per device every 24 hours, with 1 Mbps upload and 3 Mbps
+download. It starts at 10 minutes; the [free-time scripts](../free-time/README.md) can let it follow
+the line. Verify each K0/G0 profile uses `trial-uptime-limit=10m` (or a whole number of minutes from `2m` to `10m` while those scripts run) and `trial-uptime-reset=1d`, and that its trial user profile has `session-timeout=10m`, before publishing this copy. A shorter session timeout ends the welcome early whatever the daily limit says. RouterOS trial eligibility is based on
 MAC address, not a verified person; it is a small welcome allowance, not paid
 entitlement or a stable hardware identifier. The hotspot sees the address the device presents to the access point. iOS may rotate this address on an open network. Keep the welcome trial anonymous, use the presented address for the 24-hour cooldown, and retain the separate trial rate limit. It must not create a cash sale
 or paid ledger entry. Paid RADIUS accounting needs its own commissioning.
@@ -164,7 +340,8 @@ host and reads its live folder. The new folder is the live folder's base name
 plus `-pasofi-20261221` (a second release on one day adds a letter, such as
 `20261221b`). Nothing changes if the profile is ambiguous, has an HTML override
 or already serves that release. The output directory gets pieces of at most 6 KB,
-`pasofi-pages-RELEASE-partN-of-M.rsc`, for both router models:
+`pasofi-pages-RELEASE-partN-of-M.rsc`, and a folder `single-pages` with the same pages as
+files, for G0:
 
 | Piece | What it does |
 | --- | --- |
@@ -198,12 +375,26 @@ under 20% with at least 7.5 MB free.
 2. For each page this release changes, open the copy in the **new** folder under
    Files and change its Name, for example to `.../alogin-before.html`. RouterOS
    refuses a name that is already taken.
-3. Upload the new page in Files, one at a time, and wait until it is listed at
-   its full size. Then open it and change its Name to `NEW-FOLDER/alogin.html`.
+3. Upload the new page from `single-pages` in Files, one at a time, and wait until it is
+   listed at its full size. Then open it and change its Name to `NEW-FOLDER/alogin.html`.
    An upload straight into a folder is refused (403).
-4. Compare the two folders again: only the changed pages may differ.
+4. Compare the two folders again: only the changed pages may differ, and each has the size
+   of its file on the computer.
 5. Switch with one command, `/ip hotspot profile set PROFILE html-directory=NEW-FOLDER`,
    and read it back. The same command with the old folder is the undo.
+
+For the release with `login.js` (January 2027), steps 2 and 3 are needed for
+`pasofi.css`, `status.js`, `login.html`, `flogin.html`, `status.html`, `alogin.html` and
+`logout.html`.
+`login.js` and `place.js` are new: there is no old copy to rename, so upload them and give them
+their names in the new folder. **Do not switch without `login.js`:** the first page would then start the free
+time no more by itself. Without `place.js` the first page still works, but nobody can take a place on a
+bundle for several phones. The other files only name the stylesheet with its new mark, and can stay.
+
+These pages must be live at **both** sites before the server's switch `PASOFI_PHONES_PER_BUNDLE` is turned
+`on`: an older status page does not understand the longer end date and would hide it.
+
+Then switch in the order of the [known phones steps](../known-phones/README.md#install-on-g0).
 
 Never rename or replace a page in the folder that is **live**: until the new one has
 its name, phones that open the PasoFi page get "404 Not Found". Always work in the
@@ -229,6 +420,17 @@ at a time. Remove the named file and import part 1 again.
 
 The files are new mode-0600 files; existing files are not overwritten.
 
+`place.js`, `login.js` and `status.js` are served without the lines that hold only a comment. That
+keeps them under 4,000 bytes, and phones load less. Put what `login.js` has no room for into `place.js`.
+`login.html` is as full: it leaves out the tags that HTML does not need (`</head><body>` and two
+`</p>`), and with the longest place name it has 4 bytes to spare.
+If only `place.js` does not load, the first page still works: a used-up bundle then shows the page itself
+instead of the pop-up, and nothing starts by itself.
+
+Browsers keep a router's styles and scripts for a year. Each page therefore names them with
+a mark of their contents (`/login.js?v=1a2b3c4d`), which the router ignores and the generator
+renews with every change.
+
 A release changes only page files and the profile's `html-directory`: no DNS,
 firewall, certificate or service settings (the tests enforce this). Keep router
 settings such as the Private Relay DNS block out of page releases, and never add
@@ -252,7 +454,7 @@ placeholders with the inspected values. Only these four fields are accepted:
 | `siteLabel` | Required for `--release`. The actual display name, such as `Lawfield Farm`; 1–80 printable characters. HTML and RouterOS template characters are escaped. |
 | `hotspotOrigin` | The verified HTTPS DNS origin served by that router's trusted HotSpot certificate. Its hostname must match the existing HotSpot profile. |
 | `appOrigin` | The separately qualified HTTPS customer-app origin. For post-welcome access, use the dedicated gateway portal and its reviewed exact-IP policy. |
-| `nasId` | Required for `--release`, optional otherwise: this router's NAS UUID in PasoFi network access (lower case). The **Sign in or sign up** and **Reconnect my bundle** links then name this hotspot, so the customer app picks it even when sites share one sign-in host. Omit it to leave the choice to the customer. |
+| `nasId` | Required for `--release`, optional otherwise: this router's NAS UUID in PasoFi network access (lower case). The **Sign up or sign in** and **Reconnect my bundle** links then name this hotspot, so the customer app picks it even when sites share one sign-in host. Omit it to leave the choice to the customer. |
 
 Use canonical lower-case DNS origins, with an optional final `/`. Credentials,
 explicit ports, path prefixes, queries, fragments, IP literals and matching

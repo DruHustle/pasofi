@@ -5,7 +5,7 @@ import type { Sale } from './AgentWorkspace';
 
 type Delivery = { id?: string; state: string; createdAt?: string; lastError?: string; simulation: boolean; attempts: { id: string; state: string; createdAt: string; deliveredAt: string | null; chargeAmount: string | null; chargeScale: number | null; chargeCurrency: string | null }[] };
 // Opened only for a sale whose voucher was sent by SMS.
-const labels: Record<string, string> = { queued: 'Waiting for the delivery service', awaiting_delivery_details: 'Preparing the message', ready: 'Ready to submit', submitted: 'Submitted; delivery not yet confirmed', unknown: 'Delivery outcome unknown', delivered: 'Provider reports delivered', failed: 'Delivery failed', canceled: 'Delivery canceled' };
+const labels: Record<string, string> = { queued: 'Not sent yet', awaiting_delivery_details: 'Preparing the message', ready: 'Ready to send', submitted: 'Sent, not confirmed yet', unknown: 'Result not known', delivered: 'Delivered', failed: 'Not delivered', canceled: 'Canceled' };
 export default function DeliveryStatus({ staff, sale, enabled, close }: { staff: Staff; sale: Sale; enabled: boolean; close: () => void }) {
   const [delivery, setDelivery] = useState<Delivery | null>(null), [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const [reason, setReason] = useState(''), [confirmed, setConfirmed] = useState(false), [pending, setPending] = useState(false);
@@ -31,17 +31,17 @@ export default function DeliveryStatus({ staff, sale, enabled, close }: { staff:
       await verify(); const payload = { reason: reason.trim() }, key = mutationIntent(owner, operation, payload); setPending(true);
       await api(`/api/staff/sales/${sale.id}/resend`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key }, body: JSON.stringify(payload) });
       finishMutation(owner, operation);
-      if (live.current) { setPending(false); setConfirmed(false); setReason(''); setDelivery(null); setMessage('A resend request is recorded. It may incur another provider charge; delivery has not been confirmed. Refresh the status to follow this attempt.'); }
-    } catch (error) { if (live.current) setMessage(messageFor(error, 'The resend could not be confirmed. Retry the saved request to check the same attempt.')); }
+      if (live.current) { setPending(false); setConfirmed(false); setReason(''); setDelivery(null); setMessage('Another SMS is requested. Refresh the status to see whether it arrived.'); }
+    } catch (error) { if (live.current) setMessage(messageFor(error, 'No answer yet. Send it again. It is counted once.')); }
     finally { if (live.current) setBusy(false); }
   }
   return <section className="workspace-card" aria-label="SMS status"><div className="workspace-section-head"><div><h3 ref={heading} tabIndex={-1}>Voucher by SMS</h3><p>{sale.siteName} · {bundleTerms(sale, sale.validitySeconds)} · {staffDate(sale.soldAt)}</p></div><button className="secondary" onClick={close}>Close SMS status</button></div>
     {message && <p className="feedback" role="status">{message}</p>}
-    {delivery && <><p className="notice"><strong>{delivery.simulation ? 'Simulated SMS: ' : 'SMS: '}{labels[delivery.state] ?? 'Status requires review'}</strong></p><p>A submitted message or accepted sale does not confirm delivery. An unknown outcome must be reconciled before a resend is allowed.</p>
+    {delivery && <><p className="notice"><strong>{delivery.simulation ? 'Simulated SMS: ' : 'SMS: '}{labels[delivery.state] ?? 'Status requires review'}</strong></p>
       {delivery.attempts.length > 0 && <ol className="audit-list">{delivery.attempts.map(attempt => <li key={attempt.id}><strong>{labels[attempt.state] ?? attempt.state.replace(/_/g, ' ')}</strong><small>Submitted {staffDate(attempt.createdAt)}{attempt.deliveredAt ? ` · Delivery reported ${staffDate(attempt.deliveredAt)}` : ''}</small>{attempt.chargeAmount !== null && attempt.chargeScale !== null && <small>Reported provider charge: {(Number(attempt.chargeAmount) / 10 ** attempt.chargeScale).toFixed(Math.min(attempt.chargeScale, 8))} {attempt.chargeCurrency}</small>}</li>)}</ol>}
     </>}
     <button className="secondary" disabled={busy} onClick={load}>Refresh SMS status</button>
-    {mayResend && <form className="form-grid" onSubmit={resend}><h4>Request another SMS</h4><p>Use this only after reviewing the previous outcome and the customer request. Unresolved attempts cannot be resent.</p><label>Resend reason<textarea required minLength={10} maxLength={500} rows={2} disabled={busy || pending} value={reason} onChange={event => setReason(event.target.value)} /></label><label className="check-label"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={busy} />The customer requested another message and I understand a new provider charge may apply.</label><button className="primary" disabled={busy || !confirmed || reason.trim().length < 10 || (!terminal && !pending)}>{pending ? 'Retry saved resend safely' : 'Request SMS resend'}</button></form>}
-    {staff.role === 'support' && <p>Support can review delivery outcomes. An authorized agent or administrator must approve any resend.</p>}
+    {mayResend && <form className="form-grid" onSubmit={resend}><h4>Request another SMS</h4>{!terminal && !pending && <p>The last SMS has no result yet.</p>}<label>Resend reason<textarea required minLength={10} maxLength={500} rows={2} disabled={busy || pending} value={reason} onChange={event => setReason(event.target.value)} /></label><label className="check-label"><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={busy} />The customer asked for it. Another SMS may cost money.</label><button className="primary" disabled={busy || !confirmed || reason.trim().length < 10 || (!terminal && !pending)}>{pending ? 'Send it again' : 'Request SMS resend'}</button></form>}
+    {staff.role === 'support' && <p>An agent or administrator can send another SMS.</p>}
   </section>;
 }

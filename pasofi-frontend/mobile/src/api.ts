@@ -4,7 +4,8 @@ import { NativeApiError, nativeApiResponse, usesNativeCustomerApi } from './nati
 export { usesNativeCustomerApi } from './native-api';
 
 export class ApiError extends Error {
-  constructor(public status: number, public code: string, public retryAfterMs?: number) { super(code); }
+  /** `newerCode`: the customer’s newest code opens all their bundles. `guest`: this was a guest, who has an account now. */
+  constructor(public status: number, public code: string, public retryAfterMs?: number, public newerCode = false, public guest = false) { super(code); }
 }
 export const mobileApiOrigin = (() => {
   const configured = import.meta.env.VITE_PAMOFI_API_BASE_URL?.trim();
@@ -34,9 +35,9 @@ async function request<T>(path: string, init: RequestInit | undefined, read: (re
     if (usesNativeCustomerApi) {
       const response = await nativeApiResponse(mobileApiOrigin, path, init, responseType, controller.signal);
       if (response.status >= 300) {
-        const body = response.data as { error?: unknown } | null;
+        const body = response.data as { error?: unknown; newerCode?: unknown; guest?: unknown } | null;
         const delay = response.retryAfterMs;
-        throw new ApiError(response.status, typeof body?.error === 'string' && /^[a-z][a-z0-9_]{0,79}$/.test(body.error) ? body.error : 'request_failed', typeof delay === 'number' && Number.isFinite(delay) && delay > 0 ? Math.min(delay, 300_000) : undefined);
+        throw new ApiError(response.status, typeof body?.error === 'string' && /^[a-z][a-z0-9_]{0,79}$/.test(body.error) ? body.error : 'request_failed', typeof delay === 'number' && Number.isFinite(delay) && delay > 0 ? Math.min(delay, 300_000) : undefined, body?.newerCode === true, body?.guest === true);
       }
       if (responseType === 'json') return (response.status === 204 ? undefined : response.data) as T;
       if (response.contentType !== 'application/pdf' || typeof response.data !== 'string' || response.data.length > 4 * Math.ceil((2 * 1024 * 1024) / 3) || !/^[A-Za-z0-9+/]*={0,2}$/.test(response.data)) throw new ApiError(502, 'invalid_invoice_pdf');
@@ -50,7 +51,7 @@ async function request<T>(path: string, init: RequestInit | undefined, read: (re
       const body = await response.json().catch(() => null);
       const retryAfter = response.headers.get('Retry-After');
       const delay = retryAfter ? /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now() : NaN;
-      throw new ApiError(response.status, typeof body?.error === 'string' ? body.error : 'request_failed', Number.isFinite(delay) && delay > 0 ? Math.min(delay, 300_000) : undefined);
+      throw new ApiError(response.status, typeof body?.error === 'string' ? body.error : 'request_failed', Number.isFinite(delay) && delay > 0 ? Math.min(delay, 300_000) : undefined, body?.newerCode === true, body?.guest === true);
     }
     return await read(response);
   } catch (error) {
@@ -74,6 +75,10 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 const readRetryDelaysMs = [600, 1_500], readRetryWindowMs = 12_000;
+/** The answer was lost or the service was away for a moment, so the same request may well work later. */
+export const unanswered = (error: unknown) => error instanceof ApiError ? error.status >= 500 : error instanceof TypeError || (error as Error | undefined)?.name === 'AbortError';
+/** Nothing answered this phone at all, as when the line is gone. */
+export const noLine = (error: unknown) => unanswered(error) && !(error instanceof ApiError && error.code !== 'no_connection');
 /**
  * A read that quietly tries again before the customer sees an error. Phones drop
  * single requests while they join Wi-Fi, and a release restarts the service for a
@@ -90,8 +95,7 @@ export async function readPatiently<T>(read: () => Promise<T>, unwanted: () => b
     try { return await read(); }
     catch (error) {
       const wait = readRetryDelaysMs[attempt];
-      const temporary = error instanceof ApiError ? error.status >= 500 : error instanceof TypeError || (error as Error | undefined)?.name === 'AbortError';
-      if (unwanted() || !temporary || wait === undefined || Date.now() - started + wait > readRetryWindowMs) throw error;
+      if (unwanted() || !unanswered(error) || wait === undefined || Date.now() - started + wait > readRetryWindowMs) throw error;
       await new Promise(resolve => setTimeout(resolve, wait));
       if (unwanted()) throw error;
     }

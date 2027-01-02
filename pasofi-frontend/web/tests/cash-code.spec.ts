@@ -133,7 +133,7 @@ test('a code opened with the phone’s camera is checked at the site of the open
 test('a customer’s code opened without a known site waits for the site, and is then checked by itself', async ({ page }) => {
   const state = await agentApi(page, { sites: [kuwadzana, lawfield] });
   await page.goto(link());
-  await expect(page.getByText('The customer’s code is ready. Choose where you’re selling to check it.')).toBeVisible();
+  await expect(page.getByText('Choose where you’re selling to check the code.')).toBeVisible();
   expect(state.lookups).toEqual([]);
   await page.getByRole('combobox', { name: 'Selling at', exact: true }).selectOption(kuwadzana.id);
   await expect(page.locator('.sale-card .summary-tile').getByText('$0.50', { exact: true })).toBeVisible();
@@ -144,7 +144,7 @@ test('a code scanned before signing in waits for the agent, and a second scan re
   let signedIn = false;
   const state = await agentApi(page, { signedIn: () => signedIn });
   await page.goto(link());
-  await expect(page.getByText('PasoFi agents: sign in within five minutes', { exact: false })).toBeVisible();
+  await expect(page.getByText('Agents: sign in within five minutes', { exact: false })).toBeVisible();
   expect(state.lookups).toEqual([]);
   // Sign-in leaves this page and comes back to it.
   signedIn = true; await page.goto('/admin');
@@ -169,7 +169,7 @@ test('an old code is refused, a broken link is ignored, and another role is told
   role = 'support';
   await page.route('**/api/staff/session', route => json(route, { ...agent, role }));
   await page.goto('about:blank'); await page.goto(link());
-  await expect(page.getByText('Only an agent account can complete the sale.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Only an agent can complete the sale.', { exact: false })).toBeVisible();
   expect(state.lookups).toHaveLength(1);
 });
 
@@ -216,7 +216,7 @@ for (const width of [320, 390]) test(`a customer shows a readable QR code with t
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   expect(redeemed).toEqual([]);
   state.status = 'ready';
-  await expect(page.getByText('Payment received. Your bundle is ready;', { exact: false })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Payment received. Your bundle’s time starts when you first connect.', { exact: false })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
   expect(redeemed).toEqual(['ABCDEFGHJKLMNPQR']);
 });
@@ -234,7 +234,7 @@ test('a used-up code no longer shows a QR code, and a failed activation keeps th
   const retry = page.getByRole('button', { name: "Redeem this receipt's voucher" });
   await expect(retry).toBeEnabled();
   state.redeemFails = false; await retry.click();
-  await expect(page.getByText('Payment received. Your bundle is ready;', { exact: false })).toBeVisible();
+  await expect(page.getByText('Payment received. Your bundle’s time starts when you first connect.', { exact: false })).toBeVisible();
   expect(redeemed).toHaveLength(2);
 });
 
@@ -327,7 +327,7 @@ test('an earlier code the agent was just paid for is kept, and its bundle is add
   await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click(); await expect(codeCard(page)).toBeVisible();
   await chooseInCatalogue(page, day); await expect(getCode(page)).toBeEnabled();
   desk.codes[0].status = 'ready'; await getCode(page).click();
-  await expect(page.getByText('Your bundle is ready;', { exact: false })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Your bundle’s time starts when you first connect.', { exact: false })).toBeVisible({ timeout: 15_000 });
   expect(desk.codes).toHaveLength(1); expect(desk.redeemed).toEqual(['ABCDEFGHJKLMNPQR']);
 });
 test('no second code is made while the earlier one could not be cancelled', async ({ page }) => {
@@ -408,7 +408,7 @@ test('a code paid while the customer asks for another bundle is the only one, an
   await page.goto('/'); await chooseInCatalogue(page, cheap); await getCode(page).click(); await expect(codeCard(page)).toBeVisible();
   await chooseInCatalogue(page, day); await expect(getCode(page)).toBeEnabled();
   await tapDuringCheck(page, desk, 'ready');
-  await expect(page.getByText('Your bundle is ready;', { exact: false })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText('Your bundle’s time starts when you first connect.', { exact: false })).toBeVisible({ timeout: 15_000 });
   expect(desk.codes).toHaveLength(1); expect(desk.redeemed).toEqual(['ABCDEFGHJKLMNPQR']);
 });
 for (const first of ['the check', 'the tap'] as const) test(`one tap is enough after a code has run out, when ${first} is answered first`, async ({ page }) => {
@@ -484,11 +484,11 @@ for (const name of ['before the page is opened again', 'a little later', 'while 
     state.status = 'ready'; await page.clock.runFor(65_000);
   }
   if (name === 'while the service is down' || name === 'but the answer is lost') {
-    const waiting = page.getByText('Your payment has arrived, but your bundle could not be added yet. Do not pay again; PasoFi keeps trying.', { exact: true });
+    const waiting = page.getByText('Your payment has arrived. Your bundle will follow. Do not pay again.', { exact: true });
     await expect(waiting).toBeVisible();
     if (name === 'while the service is down') {
       // Until it is added, no screen offers to buy, also after looking at Usage and coming back.
-      const buy = page.getByText('Buy a bundle to get back online.', { exact: false }), sheet = page.locator('.customer-workspace').getByRole('button', { name: /Sign up|Sign in|Browse bundles/ });
+      const buy = page.getByText(/^You have no (data|bundle) left\.$/), sheet = page.locator('.customer-workspace').getByRole('button', { name: /Sign up|Sign in|Browse bundles/ });
       await expect(buy).toHaveCount(0); await expect(sheet).toHaveCount(0);
       await page.evaluate(() => { location.hash = '#usage'; }); await expect(page.getByTestId('live-usage')).toBeVisible(); await expect(waiting).toBeVisible();
       await page.evaluate(() => { location.hash = '#wifi'; }); await expect(page.getByRole('heading', { name: 'Connect to Wi-Fi', exact: true })).toBeVisible();
@@ -499,7 +499,8 @@ for (const name of ['before the page is opened again', 'a little later', 'while 
   await expect(page.getByText('Payment received. Your bundle is ready.', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/#wifi$/);
   await expect(page.getByText('You have no data left.', { exact: false })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
+  // Without the answer the bundle is found in the balance, and nothing tried to connect.
+  await expect(page.getByRole('button', { name: name === 'but the answer is lost' ? 'Connect to Wi-Fi' : 'Connect now', exact: true })).toBeEnabled();
   expect(redeemed).toEqual(['ABCDEFGHJKLMNPQR']); expect(tries).toBe(name === 'while the service is down' ? 2 : 1);
   // With a usable bundle there is nothing more to look for.
   const looked = asked; await page.clock.runFor(130_000); expect(asked).toBe(looked);
@@ -523,13 +524,13 @@ for (const name of ['from the next screen', 'from the page loaded again', 'or le
   if (name === 'from the page loaded again') await page.reload();
   await page.evaluate(() => { location.hash = '#wifi'; });
   // It fails once more. Nothing on this screen may suggest buying again meanwhile.
-  const waiting = page.getByText('Your payment has arrived, but your bundle could not be added yet. Do not pay again; PasoFi keeps trying.', { exact: true });
-  const buy = page.getByText('Buy a bundle to get back online.', { exact: false });
+  const waiting = page.getByText('Your payment has arrived. Your bundle will follow. Do not pay again.', { exact: true });
+  const buy = page.getByText(/^You have no (data|bundle) left\.$/);
   await expect(waiting).toBeVisible(); await expect(buy).toHaveCount(0);
   if (name === 'or let go once it was refunded') { refunded = true; await page.clock.runFor(65_000); await expect(waiting).toHaveCount(0); await expect(buy).toBeVisible(); return; }
   reachable = true; await page.clock.runFor(65_000);
   await expect(page.getByText('Payment received. Your bundle is ready.', { exact: true })).toBeVisible(); await expect(waiting).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Connect now', exact: true })).toBeVisible();
   expect(redeemed).toEqual(['ABCDEFGHJKLMNPQR']); expect(tries).toBe(3);
   await expect(page.getByText('Your cash purchase is waiting', { exact: false })).toHaveCount(0);
 });
@@ -542,10 +543,10 @@ test('a paid bundle is found while new cash sales are paused', async ({ page }) 
   await page.route(url => url.pathname === '/api/customer/invoices', route => json(route, { customerId, invoices: [{ id: saleId, saleId, ...(redeemed.length ? {} : { pairingId }) }], hasMore: false, nextOffset: null }));
   await page.route('**/api/vouchers/redeem', route => open ? route.fallback() : json(route, { error: 'service_unavailable' }, 503));
   await page.goto('/#wifi');
-  await expect(page.getByText('Your payment has arrived, but your bundle could not be added yet. Do not pay again; PasoFi keeps trying.', { exact: true })).toBeVisible();
-  await expect(page.getByText('Buy a bundle to get back online.', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('Your payment has arrived. Your bundle will follow. Do not pay again.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/^You have no (data|bundle) left\.$/)).toHaveCount(0);
   open = true; await page.reload(); await expect.poll(() => redeemed).toEqual(['ABCDEFGHJKLMNPQR']);
-  await expect(page.getByText('Buy a bundle to get back online.', { exact: false })).toHaveCount(0);
+  await expect(page.getByText(/^You have no (data|bundle) left\.$/)).toHaveCount(0);
 });
 
 for (const moment of ['while the purchases are looked up', 'while the bundle is added'] as const) test(`a paid bundle found by itself never takes the customer away from another screen (${moment})`, async ({ page }) => {
@@ -578,7 +579,7 @@ test('a dropped connection says the cash code still works, and only until it doe
   const state = { status: 'pending' }, redeemed = await customerApi(page, state);
   await page.clock.install(); await page.goto('/#receipt?bundle=mini');
   await page.getByRole('button', { name: 'Get a code for the agent' }).click();
-  const shown = page.locator('.pairing-card').getByText(code, { exact: true }), lost = page.getByText('Connection lost. Your code is still valid; we will keep checking.', { exact: true });
+  const shown = page.locator('.pairing-card').getByText(code, { exact: true }), lost = page.getByText('Connection lost. Your code is still valid.', { exact: true });
   await expect(shown).toBeVisible();
   let reply: (route: Route) => Promise<void> = route => route.abort('internetdisconnected');
   await page.route(url => url.pathname === `/api/receipt-pairings/${pairingId}`, route => reply(route));
@@ -587,7 +588,7 @@ test('a dropped connection says the cash code still works, and only until it doe
   reply = route => route.fallback(); await page.clock.runFor(10_000);
   await expect(lost).toHaveCount(0); await expect(shown).toBeVisible();
   // Any other answer keeps its own words, and also goes once a check works again.
-  const slow = page.getByText('Too many attempts. Wait a minute before trying again.', { exact: true });
+  const slow = page.getByText('Too many tries. Wait a minute, then try again.', { exact: true });
   reply = route => json(route, { error: 'rate_limited' }, 429); await page.clock.runFor(5_000);
   await expect(slow).toBeVisible(); await expect(lost).toHaveCount(0);
   reply = route => route.fallback(); await page.clock.runFor(10_000); await expect(slow).toHaveCount(0);

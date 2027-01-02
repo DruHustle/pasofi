@@ -46,6 +46,7 @@ async function fixture({stock=2,runtimeGrants=false,priceMinor=100,minimumUsdMin
    if(req.url==='/internal/v1/session'&&payload.scope==='identity:resolve'){
     if(!cookie.startsWith('customer=')){res.writeHead(401);res.end('{}');return;}
     result={customerId:cookie==='customer=other'?otherCustomer:customer,guest:false};
+   }else if(req.url==='/internal/v1/guest-sessions/end-others'&&payload.scope==='identity:end-others'&&cookie.startsWith('customer=')){result={ended:0};
    }else if(req.url==='/internal/v1/staff/session'&&payload.scope==='staff:resolve'){
     result=staff[cookie.replace('staff=','')];
     if(!result){res.writeHead(401);res.end('{}');return;}
@@ -160,6 +161,17 @@ test('merchant USD minimum still permits Flex and fulfills its signed agent chec
   assert.equal((await f.pool.query('SELECT id FROM purchase_entitlements WHERE order_id=$1',[order.id])).rowCount,1);
   assert.equal((await f.pool.query('SELECT id FROM paid_invoices WHERE order_id=$1',[order.id])).rowCount,1);
   assert.equal(await f.quantity(),0);assert.equal((await f.status(offer)).commission.state,'earned');
+ }finally{await f.cleanup();}
+});
+
+test('a payment page that an agent hands over keeps the number of phones it was offered with',{skip:!database},async()=>{
+ const f=await fixture({stock:1}),phones=number=>f.pool.query('UPDATE bundle_versions SET phones=$2 WHERE id=$1',[f.bundle,number]);try{
+  await phones(4);const offer=await f.offer();
+  // The offer gets smaller before the customer opens the page, and bigger than that before the payment arrives.
+  await phones(1);const order=await f.claim(offer),started=f.expectCode(await f.start(order),200),ref=await f.reference(started.attemptId);
+  await phones(2);f.stripe.succeed(ref);await f.deliver(ref);assert.equal((await f.reconcile(ref)).state,'fulfilled');
+  const row=(await f.pool.query('SELECT o.phones AS ordered,e.phones AS bought FROM purchase_orders o JOIN purchase_entitlements e ON e.order_id=o.id WHERE o.id=$1',[order.id])).rows[0];
+  assert.deepEqual(row,{ordered:4,bought:4});
  }finally{await f.cleanup();}
 });
 

@@ -30,7 +30,7 @@ export default function BundleEnded({ bundle, close, buy, redeem, connect }: { b
     <h2 id="bundle-ended-heading" ref={heading} tabIndex={-1}>Your bundle is used up</h2>
     <div id="bundle-ended-text">
       <p>{bundle.reason === 'data' ? 'You have used all the data of' : 'The time is over for'} <strong>{terms}</strong>.</p>
-      <p>{next ? 'Your next bundle is ready.' : redeem ? 'Buy another bundle or redeem a voucher to get back online.' : 'Buy another bundle to get back online.'}</p>
+      {next && <p>Your next bundle is ready.</p>}
     </div>
     {next ? <button type="button" className="bundle-ended-go" onClick={act(next)}>Connect to Wi-Fi</button> : <button type="button" className="bundle-ended-go" onClick={act(buy)}>Buy another bundle</button>}
     {!next && redeem && <button type="button" className="bundle-ended-redeem" onClick={act(redeem)}>Redeem voucher</button>}

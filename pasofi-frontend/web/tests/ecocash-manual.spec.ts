@@ -80,7 +80,7 @@ test('a customer sends EcoCash, enters the code and gets the bundle once it is c
   await expect(page.getByRole('button', { name: /Cancel/ })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('ecocash-checking-320.png'), fullPage: true });
   f.manual.state = 'confirmed'; await confirmPayment(page);
-  await expect(page.getByText('Your bundle is ready', { exact: false })).toBeVisible();
+  await expect(page.getByText('Simulated payment received. Your bundle’s time starts when you first connect.', { exact: true })).toBeVisible();
   await expect(page.getByText('We are checking your payment.')).toHaveCount(0);
 });
 
@@ -89,7 +89,7 @@ test('a code that was not found can be corrected, and a smaller amount goes to s
   await page.getByLabel('Approval code').fill('PP261226.1327.P50038'); await page.getByRole('button', { name: 'Send code' }).click();
   await expect(page.getByText('We are checking your payment.')).toBeVisible();
   Object.assign(f.manual, { state: 'not_found', reason: 'code_not_found' }); await page.getByRole('button', { name: 'Check payment now' }).click();
-  await expect(page.getByText('We could not find a payment with this code.')).toBeVisible();
+  await expect(page.getByText('No payment was found with this code.')).toBeVisible();
   await expect(page.getByLabel('Approval code')).toHaveValue('PP261226.1327.P50038');
   await expect(page.getByText('+263 715 092 221', { exact: false }).first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('ecocash-not-found.png'), fullPage: true });
@@ -217,7 +217,7 @@ test('support can reject a code but cannot reverse, and agents never see the pag
 test('a lost answer is sent again with the same key, and a refused one is cleared', async ({ page }) => {
   const f = await staffPage(page, 'support'); f.failNext('lost');
   await page.getByRole('button', { name: 'Found it' }).click(); await page.getByLabel('Amount in the EcoCash history (USD)').fill('1.00'); await page.getByRole('button', { name: 'Confirm payment' }).click();
-  await expect(page.getByText(`PasoFi has not confirmed your decision on ${code} yet.`, { exact: false })).toBeVisible();
+  await expect(page.getByText(`No answer yet for ${code}.`, { exact: false })).toBeVisible();
   await page.reload(); await page.getByRole('button', { name: 'Send again' }).click();
   await expect(page.getByText(`${code} is confirmed.`, { exact: false })).toBeVisible(); expect(f.decisions).toHaveLength(2); expect(f.decisions[1].key).toBe(f.decisions[0].key);
   f.set([payment({ submission: 2 })]); await page.getByRole('button', { name: 'Refresh payments' }).click(); f.failNext('ecocash_code_changed');

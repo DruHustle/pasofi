@@ -3,6 +3,8 @@ import { currentCustomerScreen, customerSignInAvailability, registrationUrl, rem
 import { hotspotPortal } from './api';
 import { signInProblem } from './signin-reachability';
 import { iphoneSignInWindow } from './hotspot-hint';
+import { guestHasBundle, guestSharesCode } from './guest-purchases';
+import { codeEnds } from './return-code';
 import { captiveBrowser } from './reconnect';
 import { usePageRestored } from './page-restored';
 import { accountKnown, inspectBrowserSession, onSessionChange } from './session';
@@ -18,9 +20,11 @@ import './onesa-customer-sign-in.css';
 // availability is checked. Other callers keep rendering nothing until it is known.
 // A new account always gets what a guest bought here; nobody has to choose it.
 // `otherwise` is shown in its place on the Wi-Fi portal when nobody can sign in there.
-// `lead` says what signing in does on Connect to Wi-Fi; it goes away with the box.
+// `connecting`: on Connect to Wi-Fi, where the hotspot's own window shows nothing that was bought in another one.
 // `keep` is the reminder after a purchase, with the screen to come back to: it appears only when it can be acted on.
-export default function OnesaCustomerSignIn({ prominent = false, compact = false, keep, guest = false, reserve = false, account: accountScreen = false, lead, otherwise = null }: { prominent?: boolean; compact?: boolean; keep?: '/#wifi' | '/#usage'; guest?: boolean; reserve?: boolean; account?: boolean; lead?: string; otherwise?: ReactNode }) {
+// `sharesCode`: this guest's code is for several phones and ends with the sign-up. Left out where the screen does not know it.
+// `otherPhones`: that bundle is for several phones, and only an account brings it to the others.
+export default function OnesaCustomerSignIn({ prominent = false, compact = false, keep, guest = false, reserve = false, account: accountScreen = false, connecting = false, otherPhones = false, sharesCode, otherwise = null }: { prominent?: boolean; compact?: boolean; keep?: '/#wifi' | '/#usage'; guest?: boolean; reserve?: boolean; account?: boolean; connecting?: boolean; otherPhones?: boolean; sharesCode?: boolean; otherwise?: ReactNode }) {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [signupAvailable, setSignupAvailable] = useState(false);
   const [busy, setBusy] = useState<'sign-in' | 'sign-up' | null>(null), [error, setError] = useState('');
@@ -50,6 +54,21 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     return () => controller.abort();
   }, [availabilityAttempt]);
 
+  // Only somebody who has a bundle here reads that an account keeps it.
+  const asksWhatIsHere = accountScreen && account === 'guest' && !connecting, [bought, setBought] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController(); setBought(false);
+    if (asksWhatIsHere) void guestHasBundle(controller.signal).then(value => { if (!controller.signal.aborted) setBought(value); });
+    return () => controller.abort();
+  }, [asksWhatIsHere]);
+
+  const asksForCode = !keep && !compact && !connecting && account === 'guest' && sharesCode === undefined, [shares, setShares] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController(); setShares(false);
+    if (asksForCode) void guestSharesCode(controller.signal).then(value => { if (!controller.signal.aborted) setShares(value); });
+    return () => controller.abort();
+  }, [asksForCode]);
+
   async function signIn(signup = false, returnTo: string | (() => string) = currentCustomerScreen) {
     if (busy) return;
     setBusy(signup ? 'sign-up' : 'sign-in'); setError('');
@@ -57,7 +76,7 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     try {
       const session = await inspectBrowserSession().catch(() => null);
       if (!await startProductSignIn(false, returnTo, retryAccount, session?.guest === true, signup, left)) setBusy(null);
-    } catch (problem) { setError(signInProblem(problem, `${signup ? 'Sign-up' : 'Sign-in'} is temporarily unavailable. Please try again.`, account === 'guest')); setBusy(null); }
+    } catch (problem) { setError(signInProblem(problem, `${signup ? 'Sign-up' : 'Sign-in'} is temporarily unavailable. Try again.`, account === 'guest')); setBusy(null); }
   }
 
   if (account === 'member' && !retryAccount) return null;
@@ -67,9 +86,9 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     // Only this browser holds the bundle, and the hotspot's own window is another one. A new account takes it along; one that exists cannot.
     const website = signupAvailable && !hotspotPortal && !captiveBrowser(), known = website && accountKnown();
     return <aside className="notice customer-recovery-reminder">
-      {website ? <p>{known ? 'This bundle works only here, where you bought it. Next time, sign in before you buy.' : 'Sign up now, so this bundle also works at the hotspot when your free minutes are over.'}</p>
+      {otherPhones && signupAvailable ? <p>For your other phones, sign up here, then sign in there.</p> : website ? <p>Without an account, this bundle stays in this browser.</p>
         : <strong>{captiveBrowser() ? 'Keep your bundle if this window closes.' : 'Keep your bundle on any device.'}</strong>}
-      <button type="button" className={known ? 'text-button' : 'secondary'} disabled={!!busy} onClick={() => signIn(signupAvailable, keep)}>{busy ? opening : signupAvailable ? 'Sign up' : 'Sign in'}</button>
+      <button type="button" className={known && !otherPhones ? 'text-button' : 'secondary'} disabled={!!busy} onClick={() => signIn(signupAvailable, keep)}>{busy ? opening : signupAvailable ? 'Sign up' : 'Sign in'}</button>
       {error && <p role="alert">{error}</p>}
     </aside>;
   }
@@ -85,16 +104,19 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     <button type="button" className="text-button" onClick={() => setAvailabilityAttempt(attempt => attempt + 1)}>Retry sign-in</button>
   </div>;
 
+  // With an account known here the button signs in instead, and what this guest has stays with the code.
+  const codeStops = (sharesCode || shares) && account === 'guest' && !pending && signupAvailable && !accountKnown();
   const primary = prominent || hotspotPortal, both = signupAvailable && !retryAccount;
   const label = busy ? opening : retryAccount ? 'Sign in with a different account' : both || pending ? 'Sign up or sign in' : 'Sign in';
   const enter = () => signIn(both && !accountKnown());
   // A compact entry sits beside another task, such as voucher redemption.
   if (compact) return <div className="pf-onesa-sign-in pf-onesa-sign-in-compact" aria-busy={!!busy || pending}>
+    {codeStops && <p>{codeEnds()}</p>}
     <button type="button" className="text-button" disabled={!!busy || pending} onClick={enter}>{label}</button>
     {error && <p role="alert">{error}</p>}
   </div>;
   return <div className={`pf-onesa-sign-in${primary ? ' pf-onesa-sign-in-prominent' : ''}`} aria-busy={!!busy || pending}>
-    {lead && <p className="pf-onesa-sign-in-lead">{lead}</p>}
+    {codeStops && <p className="pf-onesa-sign-in-kept">{codeEnds(bought)}</p>}
     <button type="button" className={primary ? 'pf-button pf-button-primary' : 'text-button'} disabled={!!busy || pending} onClick={enter}>{label}</button>
     {/* Captive registration must stay within the product's permitted Auth0
         flow, so the hotspot never links to the central registration. */}
@@ -104,10 +126,10 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     }}>Sign up</a>.</p>}
     {/* The password is reset on the sign-in page itself, under the password field. */}
     {accountScreen && <button type="button" className="text-button pf-onesa-sign-in-forgot" disabled={!!busy || pending} onClick={() => signIn()}>Forgot password?</button>}
-    {accountScreen && account === 'guest' && !lead && <p className="pf-onesa-sign-in-kept">If you bought something here, sign up to keep it.</p>}
+    {bought && !codeStops && <p className="pf-onesa-sign-in-kept">Sign up to keep what you bought here.</p>}
     {/* What was bought without an account stays where it was bought, and this window is a different place.
         In the iPhone's Wi-Fi window the Safari card below has its own, shorter way back from the website. */}
-    {lead && hotspotPortal && signupAvailable && <p className="pf-onesa-sign-in-hint">Bought {iphoneSignInWindow() ? '' : 'on the website or '}in the app without an account? Turn on mobile data, open it there and sign up. Then turn mobile data off and sign in here.</p>}
+    {connecting && hotspotPortal && signupAvailable && <p className="pf-onesa-sign-in-hint">Bought {iphoneSignInWindow() ? '' : 'on the website or '}in the app? Sign up there, then sign in here.</p>}
     {error && <p role="alert">{error}</p>}
   </div>;
 }

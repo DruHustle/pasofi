@@ -14,3 +14,6 @@
   .pf-app .pf-catalogue:not(.pf-catalogue--preview,.pf-catalogue--compact,.pf-catalogue--hotspot) .pf-bundle-panel .pf-timed-row>li.pf-timed-card{grid-template-areas:"data data" "price action";grid-template-rows:1fr auto}
   .pf-app .pf-catalogue .pf-timed-card>.pf-timed-coming-soon{align-self:end;width:88px}
 }
+/* How many phones may use the bundle at once, in the same cell as its data or time. */
+.pf-bundle-data{grid-area:data;min-width:0;align-self:center;justify-self:start}
+.pf-bundle-phones{margin:5px 0 0;color:#43586b;font-size:13px;font-weight:600;line-height:1.35}

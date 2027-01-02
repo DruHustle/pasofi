@@ -32,7 +32,15 @@ public class ReceiptRendererTest {
     }
 
     @Test public void aPaidReceiptRendersAs384DotsWithTextAndAScannableVoucher() throws Exception {
-        ReceiptLayout layout = ReceiptLayout.of(ReceiptClaim.parse(CLAIM, Locale.US, TimeZone.getTimeZone("UTC")));
+        rendersWhole(CLAIM);
+    }
+
+    @Test public void aReceiptForSeveralPhonesKeepsTheSameLength() throws Exception {
+        rendersWhole(CLAIM.replace("\"simulation\":false", "\"simulation\":true,\"phones\":5"));
+    }
+
+    private static void rendersWhole(String claim) throws Exception {
+        ReceiptLayout layout = ReceiptLayout.of(ReceiptClaim.parse(claim, Locale.US, TimeZone.getTimeZone("UTC")));
         MonoImage image = ReceiptRenderer.render(layout);
         assertEquals(384, image.width);
         assertEquals(480, image.height);

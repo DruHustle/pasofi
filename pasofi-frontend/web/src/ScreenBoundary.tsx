@@ -21,9 +21,9 @@ export default class ScreenBoundary extends Component<{
   render() {
     if (!this.state.failed) return this.props.children;
     return <section className="pf-empty pf-screen-error" aria-labelledby="screen-error-heading">
-      <h1 id="screen-error-heading" tabIndex={-1} ref={this.heading}>Let’s get you back on track.</h1>
-      <p role="alert">This screen could not be loaded. Check your connection, then reload the page or return to the bundles.</p>
-      <p>If a purchase was in progress, check its status before starting another payment.</p>
+      <h1 id="screen-error-heading" tabIndex={-1} ref={this.heading}>This screen could not be loaded</h1>
+      <p role="alert">Check your connection, then reload.</p>
+      <p>Were you paying? Check the purchase before you pay again.</p>
       <div className="purchase-actions">
         <button className="pf-button pf-button-primary" onClick={() => window.location.reload()}>Reload this page</button>
         <button className="pf-button pf-button-secondary" onClick={this.props.onBrowse}>Return to bundles</button>

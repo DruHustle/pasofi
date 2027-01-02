@@ -125,7 +125,7 @@ for (const width of [320, 390]) test('native guest AI keeps bounded conversation
   });
   const chat = await openHelp(page, configuredBaseURL), input = chat.getByRole('textbox', { name: 'Your PasoFi question', exact: true });
   await expect(input).toBeEnabled();
-  await expect(chat).toContainText('No sign-in is needed.');
+  await expect(chat).toContainText('The AI assistant cannot see your account.');
   await expect(chat).toContainText('Messages are sent to Onesa AI.');
   await viewportEvidence(page, chat.locator('.help-chat-header'), [chat.getByRole('heading', { name: 'Ask PasoFi', exact: true }), chat.locator('.help-chat-intro'), chat.locator('.help-chat-privacy')], testInfo.outputPath('ai-help-native-intro-' + width + '.png'));
   await chat.getByRole('button', { name: 'How do I use a voucher?', exact: true }).click();
@@ -163,7 +163,7 @@ test('native unavailable chat offers an explicit check and never manufactures an
   const state = await nativeBridge(page, request => request.path === '/api/help/chat/availability' ? available === null ? reply({ error: 'unavailable' }, 503) : reply({ version: 1, available })
     : request.path === '/api/help/chat' ? reply({ error: 'help_chat_unavailable' }, 503) : defaultReply(request));
   const chat = await openHelp(page, configuredBaseURL);
-  await expect(chat.getByText('AI chat is unavailable right now. You can still use the FAQs or contact PasoFi on WhatsApp.', { exact: true })).toBeVisible();
+  await expect(chat.getByText('The AI assistant is not available right now.', { exact: true })).toBeVisible();
   await expect(chat.getByRole('textbox')).toHaveCount(0);
   await expect(chat.getByRole('link', { name: 'Chat on WhatsApp', exact: true })).toBeVisible();
   expect(state.requests.filter(request => request.method !== 'GET')).toHaveLength(0);
@@ -171,7 +171,7 @@ test('native unavailable chat offers an explicit check and never manufactures an
   await chat.getByRole('button', { name: 'Check AI availability', exact: true }).click();
   await chat.getByRole('textbox').fill('How can I use a voucher?');
   await chat.getByRole('button', { name: 'Send question', exact: true }).click();
-  await expect(chat.getByRole('alert')).toContainText('The AI assistant is unavailable right now.');
+  await expect(chat.getByRole('alert')).toContainText('The AI assistant is not available right now.');
   await expect(chat.locator('.help-chat-message-assistant')).toHaveCount(0);
   await expect(chat.getByRole('button', { name: 'Retry question', exact: true })).toBeDisabled();
   expect(state.requests.filter(request => request.method !== 'GET').map(request => request.path)).toEqual(['/api/help/chat']);
@@ -193,7 +193,7 @@ test('native rate limit stays visible after Clear and does not send an automatic
   await chat.getByRole('button', { name: 'Clear chat', exact: true }).click();
   await expect(chat.getByRole('log')).toHaveCount(0);
   await chat.getByRole('textbox').fill('How do vouchers work?');
-  await expect(chat.getByText(/Please wait before sending another question/)).toBeVisible();
+  await expect(chat.getByText(/Too many questions/)).toBeVisible();
   await expect(chat.getByRole('button', { name: 'Send question', exact: true })).toBeDisabled();
   limited = false; await page.clock.fastForward(2100);
   await expect(chat.getByRole('button', { name: 'Send question', exact: true })).toBeEnabled();
@@ -255,7 +255,7 @@ test('native chat uses 30 seconds while availability keeps the existing 10 secon
     await page.getByRole('banner').getByRole('button', { name: 'Help', exact: true }).click();
     await expect.poll(() => pending.some(item => item.request.path === '/api/help/chat/availability')).toBe(true);
     await page.clock.fastForward(10_100);
-    await expect(chat.getByText('AI chat is unavailable right now. You can still use the FAQs or contact PasoFi on WhatsApp.', { exact: true })).toBeVisible();
+    await expect(chat.getByText('The AI assistant is not available right now.', { exact: true })).toBeVisible();
     expect(state.requests.filter(request => request.path === '/api/help/chat')).toHaveLength(1);
   } finally { for (const item of pending) item.resolve(reply(item.request.path === '/api/help/chat' ? answer() : { version: 1, available: true })); }
 });

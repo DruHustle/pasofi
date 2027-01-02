@@ -32,15 +32,16 @@ const secretKey = syntheticKey('sk', 'test');
 const webhookSecret = syntheticKey('whsec');
 const identity = createServer(async (req, res) => {
   try {
-    assert.equal(req.url, '/internal/v1/session');
+    const paying = req.url === '/internal/v1/guest-sessions/end-others';
+    assert(paying || req.url === '/internal/v1/session');
     const { payload } = await jwtVerify(req.headers.authorization?.replace(/^Bearer /, ''), new TextEncoder().encode(identitySecret), {
       issuer: 'prepaid-access', subject: 'prepaid-access', audience: 'identity', algorithms: ['HS256'],
     });
-    assert.equal(payload.scope, 'identity:resolve');
+    assert.equal(payload.scope, paying ? 'identity:end-others' : 'identity:resolve');
     const account = new Map([['customer=owner', customerId], ['customer=other', foreignId]]).get(req.headers.cookie);
     assert(account);
     res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ customerId: account }));
+    res.end(JSON.stringify(paying ? { ended: 0 } : { customerId: account }));
   } catch {
     res.writeHead(401);
     res.end('{}');

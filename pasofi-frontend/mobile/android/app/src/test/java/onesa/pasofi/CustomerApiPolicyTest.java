@@ -209,6 +209,26 @@ public class CustomerApiPolicyTest {
         assertNull(CustomerApiPolicy.cookieUpdate(Collections.<String>emptyList(), request("GET", "/api/session"), 200, NOW));
     }
 
+    @Test public void aVoucherCodeMayBringTheCustomerCookieOnItsTwoAddressesOnly() {
+        for (String path : new String[]{"/api/vouchers/redeem", "/api/v2/vouchers/redeem"}) {
+            CustomerApiPolicy.Options redeem = request("POST", path);
+            assertTrue(redeem.redeemsVoucher()); assertFalse(redeem.changesIdentity()); assertFalse(redeem.publicRead());
+            CustomerApiPolicy.CookieUpdate value = CustomerApiPolicy.cookieUpdate(Collections.singletonList(COOKIE), redeem, 200, NOW);
+            assertEquals(TOKEN, value.token); assertEquals(NOW + 2_592_000_000L, value.expiresAt);
+            assertNull(CustomerApiPolicy.cookieUpdate(Collections.<String>emptyList(), redeem, 200, NOW));
+            for (int status : new int[]{201, 202, 401, 409, 503}) rejectsCookie(COOKIE, redeem, status);
+            for (String cookie : new String[]{COOKIE.replace("__Host-pamofi_session", "__Host-pamofi_staff_session"), COOKIE + "; Domain=api.pasofi.test", COOKIE.replace("; HttpOnly", ""),
+                COOKIE.replace("; Secure", ""), COOKIE.replace("2592000", "2592001"), COOKIE.replace(TOKEN, "short"), COOKIE.replace(TOKEN, "").replace("2592000", "0")}) rejectsCookie(cookie, redeem, 200);
+            try { CustomerApiPolicy.cookieUpdate(Arrays.asList(COOKIE, COOKIE), redeem, 200, NOW); fail("Expected duplicate-cookie refusal"); }
+            catch (IllegalArgumentException expected) { assertEquals("invalid_cookie", expected.getMessage()); }
+            assertNull(CustomerApiPolicy.parse(ID, path, "GET", null, null, "json")); assertNull(CustomerApiPolicy.parse(ID, path, "DELETE", null, null, "json"));
+            assertNull(CustomerApiPolicy.parse(ID, path + "?reopen=true", "POST", null, null, "json")); assertNull(CustomerApiPolicy.parse(ID, path + "/", "POST", null, null, "json"));
+        }
+        for (String path : new String[]{"/api/orders", "/api/v2/orders", "/api/receipt-pairings", "/api/v2/receipt-pairings", "/api/network/credentials", "/api/v2/network/credentials", "/api/network/disconnect",
+            "/api/handoff", "/api/recovery/setup", "/api/onesa/close-account"}) { assertFalse(request("POST", path).redeemsVoucher()); rejectsCookie(COOKIE, request("POST", path), 200); }
+        for (String path : new String[]{"/api/staff/vouchers/redeem", "/api/v3/vouchers/redeem", "/api/staff/session"}) assertNull(CustomerApiPolicy.parse(ID, path, "POST", null, null, "json"));
+    }
+
     @Test public void rejectsForeignDuplicateCrossDomainInsecureAndOverscopedCookies() {
         CustomerApiPolicy.Options create = request("POST", "/api/session");
         for (String cookie : new String[]{COOKIE.replace("__Host-pamofi_session", "__Host-pamofi_staff_session"), COOKIE + "; Domain=api.pasofi.test",

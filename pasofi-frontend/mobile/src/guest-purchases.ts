@@ -1,4 +1,4 @@
-import { apiRead } from './api';
+import { api, apiRead } from './api';
 import { cashReferenceSaved } from './cash-reference';
 import { purchaseUnderWay } from './purchase-notes';
 import type { UsageSnapshot } from './usage-contract';
@@ -7,6 +7,17 @@ type Placed = { id: string; status: string; ecocash_manual_state?: string | null
 type Attempt = { state: string; createdAt?: string };
 // On a dead line, ask the customer rather than keep them waiting.
 const patienceMs = 8_000;
+
+// The server decides what still works, so a wrong clock on the phone changes nothing.
+const usable = (balance: UsageSnapshot) => balance.totals.remainingBytes !== '0' || !!balance.timeOnly?.active.length || !!balance.timeOnly?.queued.length;
+
+/** Whether this guest has a bundle or a paid voucher that an account would keep. Asked once; without an answer the page says nothing about it. */
+export async function guestHasBundle(signal: AbortSignal): Promise<boolean> {
+  try {
+    return usable(await api<UsageSnapshot>('/api/usage', { signal }))
+      || (await api<{ invoices: { pairingId?: string }[] }>('/api/customer/invoices?limit=100', { signal })).invoices.some(invoice => invoice.pairingId);
+  } catch { return false; }
+}
 
 /**
  * Whether signing in to an account that already exists would cost this guest
@@ -23,9 +34,7 @@ export async function guestHoldsPurchases(): Promise<boolean> {
       apiRead<UsageSnapshot>('/api/usage', signal), apiRead<{ orders: Placed[] }>('/api/orders', signal),
       apiRead<{ invoices: { pairingId?: string }[] }>('/api/customer/invoices?limit=100', signal),
     ]);
-    // The server decides what still works, so a wrong clock on the phone changes nothing.
-    if (balance.totals.remainingBytes !== '0' || balance.timeOnly?.active.length || balance.timeOnly?.queued.length) return true;
-    if (paid.invoices.some(invoice => invoice.pairingId)) return true;
+    if (usable(balance) || paid.invoices.some(invoice => invoice.pairingId)) return true;
     const hourAgo = Date.parse(balance.asOf) - 3_600_000;
     const waiting = await Promise.all(placed.orders.filter(order => order.status === 'awaiting_payment').map(async order => {
       // Staff may still be checking a payment sent by phone days ago.

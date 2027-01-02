@@ -54,7 +54,7 @@ async function prepareCardCheckout(page: Page) {
   await page.getByRole('button', { name: /^Continue to pay/ }).click();
 }
 const savedPurchase = (page: Page) => page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('pamofi.operation:')));
-const notCreated = 'The secure card form couldn’t load. Check your internet connection and try again, or buy a voucher from a PasoFi agent. No order was created and nothing was charged.';
+const notCreated = 'The card form could not load. Check your connection, or pay cash with an agent. Nothing was charged.';
 
 test('the Stripe check loads the same script as @stripe/stripe-js', () => {
   const library = readFileSync(new URL('../node_modules/@stripe/stripe-js/dist/pure.mjs', import.meta.url), 'utf8');
@@ -112,13 +112,13 @@ test('a saved card checkout stays saved when Stripe cannot load', async ({ page 
   let reachable = true;
   await page.route(stripeHost, route => reachable ? route.fulfill({ contentType: 'application/javascript', body: 'window.Stripe = function () { throw Error("synthetic"); };' }) : route.abort('failed'));
   await prepareCardCheckout(page);
-  await expect(page.getByText('The secure payment form is unavailable. Retry this saved checkout.', { exact: true })).toBeVisible();
+  await expect(page.getByText('The payment form is not available. Try again.', { exact: true })).toBeVisible();
   expect(calls.orders).toBe(1);
   reachable = false;
   await page.reload();
 
   await page.getByRole('button', { name: 'Continue saved checkout' }).click();
-  await expect(page.getByText('The secure card form couldn’t load. Check your internet connection and try again, or buy a voucher from a PasoFi agent. Your saved checkout is unchanged.', { exact: true })).toBeVisible();
+  await expect(page.getByText('The card form could not load. Check your connection, or pay cash with an agent. Your saved checkout is unchanged.', { exact: true })).toBeVisible();
   expect(calls.orders).toBe(1);
   expect((await savedPurchase(page)).some(key => key.endsWith(':purchase-details'))).toBe(true);
 });
@@ -147,7 +147,7 @@ test('the mobile app shows the same customer messages for the new codes', () => 
 
 const accessPoint = (nasId: string, name: string) => ({ nasId, siteId, siteName: 'Synthetic site', name, loginUrl: 'https://hotspot.example.test/login' });
 for (const [code, text] of [
-  ['time_only_unavailable', 'Unlimited bundles aren’t available at this hotspot yet. Any Unlimited bundle you already have is safe; use it at a hotspot that offers Unlimited.'],
+  ['time_only_unavailable', 'Unlimited bundles don’t work at this hotspot yet. Use yours at a hotspot that offers Unlimited.'],
   ['nas_selection_required', 'Choose the PasoFi hotspot you’re at, then connect.'],
 ] as const) test(`connecting explains ${code}`, async ({ page }) => {
   let attempts = 0;
@@ -168,7 +168,7 @@ for (const [code, text] of [
   await expect(page.getByRole('heading', { name: 'Connection', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
   await expect(page.getByText(text, { exact: true })).toBeVisible();
-  await expect(page.getByText('Connection details could not be verified.', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('We could not connect you yet.', { exact: false })).toHaveCount(0);
   expect(attempts).toBe(1);
 });
 
@@ -217,7 +217,7 @@ test('a site that is not accepted for cash releases the refused sale', async ({ 
   await page.getByLabel('Customer delivery').selectOption('paper');
   await page.getByRole('checkbox', { name: /received .*1\.00 in cash/i }).check();
   await page.getByRole('button', { name: 'Confirm cash and issue voucher' }).click();
-  await expect(page.getByText(`This site has not passed live customer-access acceptance. Do not collect cash here until it is approved. ${notRecorded}`, { exact: true })).toBeVisible();
+  await expect(page.getByText(`Cash sales are not open at this site yet. Do not take cash. ${notRecorded}`, { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Check this sale' })).toHaveCount(0);
   expect(await savedSale(page)).toBeNull();
   expect(keys).toHaveLength(1);
@@ -277,7 +277,7 @@ test('an SMS outage on a retried sale keeps it saved, since the first try may st
   reply = { status: 503, error: 'sms_delivery_unavailable' };
   await page.getByRole('checkbox', { name: 'I will not take cash again for this sale.' }).check();
   await page.getByRole('button', { name: 'Check this sale' }).click();
-  await expect(page.getByText('SMS delivery isn’t working right now. An earlier try of this sale may still be finishing. Check it again in a minute; don’t take cash again.', { exact: true })).toBeVisible();
+  await expect(page.getByText('SMS isn’t working right now. Check this sale again in a minute; don’t take cash again.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Check this sale' })).toBeVisible();
   expect(await savedSale(page)).not.toBeNull();
   expect(keys).toHaveLength(2); expect(new Set(keys).size).toBe(1);

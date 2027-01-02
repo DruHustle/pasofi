@@ -9,6 +9,7 @@ import { jwtVerify } from 'jose';
 import { registerStaffRoutes } from './staff.js';
 import type { StaffResetDelivery } from './staff-reset-mail.js';
 import { registerHandoffRoutes } from './handoff.js';
+import { registerInternalSessions } from './internal-sessions.js';
 import { trustedProxies } from './trusted-proxies.js';
 import { publicOrigins } from './public-origins.js';
 import { bodyField, credentialKey, firstKey, opaqueKey, SITE_CEILING, siteRateLimit } from './client-rate-limits.js';
@@ -71,11 +72,14 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
       LIMIT 1`, [tokenHash(token), customerId]);
     return classification.rows[0]?.guest ?? null;
   }
-  async function previousOnesaSession(token: string | undefined) {
-    return !!token && /^[A-Za-z0-9_-]{43}$/.test(token) && !!(await pool!.query(
-      'SELECT 1 FROM customer_onesa_sessions WHERE token_hash=$1 UNION ALL SELECT 1 FROM customer_sessions s JOIN customer_onesa_identities i ON i.customer_id=s.customer_id WHERE s.token_hash=$1',
+  /** Whether this browser's session belongs to an account now, and whether it was a guest's until that account was made. */
+  async function previousOnesaSession(token: string | undefined): Promise<'member' | 'guest' | null> {
+    if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
+    const { rows } = await pool!.query(
+      'SELECT false AS guest FROM customer_onesa_sessions WHERE token_hash=$1 UNION ALL SELECT NOT s.recovered FROM customer_sessions s JOIN customer_onesa_identities i ON i.customer_id=s.customer_id WHERE s.token_hash=$1',
       [tokenHash(token)],
-    )).rowCount;
+    );
+    return rows.length ? rows.every(row => row.guest) ? 'guest' : 'member' : null;
   }
   // Only the prepaid service may resolve its forwarded customer cookie. The
   // browser never supplies a customer ID to select the account.
@@ -117,7 +121,8 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
       // An optional check (restore=1) answers "no session" without an error.
       // A member whose Onesa sign-in lapsed still needs to sign in again.
       if (!previous && request.query.restore === '1') return reply.code(204).send();
-      return reply.code(401).send({error: previous ? 'onesa_sign_in_required' : 'not_authenticated'});
+      // A guest has never signed in. The page then says where the bundle is, and not that a sign-in has ended.
+      return reply.code(401).send(previous ? { error: 'onesa_sign_in_required', ...(previous === 'guest' ? { guest: true } : {}) } : { error: 'not_authenticated' });
     }
     catch { return reply.code(503).send({ error: 'identity_unavailable' }); }
   });
@@ -153,9 +158,10 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
   // whoever holds the key alone can neither replace it nor make another.
   // Nor before the email is confirmed: a key outlives the days allowed for that,
   // and it would still open the account after the address's owner took it over.
-  async function keyOwner(request: FastifyRequest, { customerId, emailUnconfirmed }: CustomerSession): Promise<'guest' | 'member' | 'onesa_sign_in_required' | 'email_confirmation_required'> {
+  // A window opened with a voucher code gets none either: a key opens more than the code does.
+  async function keyOwner(request: FastifyRequest, { customerId, emailUnconfirmed }: CustomerSession): Promise<'guest' | 'member' | 'opened_by_voucher' | 'onesa_sign_in_required' | 'email_confirmation_required'> {
     const linked = (await pool!.query('SELECT issuer FROM customer_onesa_identities WHERE customer_id=$1', [customerId])).rows[0];
-    if (!linked) return 'guest';
+    if (!linked) return (await pool!.query('SELECT 1 FROM customer_sessions WHERE token_hash=$1 AND opened_by_voucher', [tokenHash(request.cookies[cookieName]!)])).rowCount ? 'opened_by_voucher' : 'guest';
     if (!onesaCustomer?.allowsRecoveryKey(linked.issuer) || !await signedInWithPassword(request, customerId)) return 'onesa_sign_in_required';
     return emailUnconfirmed ? 'email_confirmation_required' : 'member';
   }
@@ -330,6 +336,7 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
   registerCustomerOnesa(app, pool, demo, onesaCustomer);
   registerStaffRoutes(app, { pool, demo, origin, validOrigin, originAllowed, resetDelivery: options.staffResetDelivery, resetJobs: staffResetJobs });
   registerHandoffRoutes(app, { pool, demo, validOrigin, originAllowed, onesa: onesaCustomer });
+  registerInternalSessions(app, { pool, demo });
   });
   return app;
 }

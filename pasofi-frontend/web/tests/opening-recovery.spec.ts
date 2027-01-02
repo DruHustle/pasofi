@@ -87,10 +87,10 @@ for (const screen of ['wifi', 'usage', 'history', 'account', 'voucher']) test(`$
   await expect(notice).toHaveCount(0);
   await expect(signIn(page)).toHaveCount(0);
   if (screen === 'wifi') await expect(main.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
-  if (screen === 'usage') { await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB'); await expect(page.locator(`[data-entitlement-id="${entitlementId}"]`)).toBeVisible(); }
+  if (screen === 'usage') { await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB'); await expect(page.locator('.usage-note')).toContainText(/Expires|Start by/); }
   if (screen === 'history') await expect(sections(page).getByRole('button', { name: 'Purchases', exact: true })).toBeVisible();
   if (screen === 'account') await expect(main.getByText('customer@example.invalid')).toBeVisible();
-  if (screen === 'voucher') await expect(main.getByText('The bundle goes on your account', { exact: false })).toBeVisible();
+  if (screen === 'voucher') await expect(main.getByText('Keep your code private.', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`#${screen}$`));
   // Open once: the account is not asked for again and again.
   const opened = sessions(); await page.clock.runFor(60_000); expect(sessions() - opened).toBeLessThanOrEqual(1);
@@ -119,12 +119,12 @@ test('too many requests pause the repeated account check for as long as the serv
   const { state, sessions } = await service(page, { lost: [] }); let busy = true;
   await page.route('**/api/session', route => { if (!busy) return route.fallback(); state.asked['/api/session'] = sessions() + 1; return route.fulfill({ status: 429, headers: { 'retry-after': '90' }, json: { error: 'rate_limited' } }); });
   await page.goto('/#wifi');
-  await expect(page.getByText(/Too many attempts/)).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(/Too many tries/)).toBeVisible({ timeout: 15_000 });
   await page.clock.runFor(20_000); await page.waitForTimeout(300);
   const before = sessions(); await page.clock.runFor(60_000); await page.waitForTimeout(300);
   expect(sessions()).toBe(before);
   busy = false; await page.clock.runFor(60_000);
-  await expect(page.getByText(/Too many attempts/)).toHaveCount(0);
+  await expect(page.getByText(/Too many tries/)).toHaveCount(0);
   await expect(page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
 });
 
@@ -187,7 +187,7 @@ test('a voucher code and the cursor in it survive the late opening', async ({ pa
   const typed = await field.inputValue();
   state.lost.clear(); await page.clock.runFor(20_000);
   await expect(unanswered(page)).toHaveCount(0);
-  await expect(page.getByText('The bundle goes on your account', { exact: false })).toBeVisible();
+  await expect(page.getByText('Keep your code private.', { exact: true })).toBeVisible();
   await expect(field).toBeFocused(); await expect(field).toHaveValue(typed);
   await page.keyboard.type('F'); await expect(field).not.toHaveValue(typed);
 });

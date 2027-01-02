@@ -137,7 +137,7 @@ test('real services settle direct and agent card, Apple Pay and Google Pay trans
     await expect.poll(()=>page.evaluate(()=>(window as any).expressOptions?.paymentMethods)).toMatchObject({applePay:'auto',googlePay:'auto',link:'never'});
     const before=await (await page.request.get(new URL('/api/access',baseURL).href)).json();expect(before.entitlements).toHaveLength(0);
     await page.getByRole('button',{name:choice==='card'?'Pay $1.00':choice==='apple_pay'?'Apple Pay':'Google Pay',exact:true}).click();
-    await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
+    await expect(page.getByText('Confirming your payment. Do not pay again.',{exact:true})).toBeVisible();
     expect(await page.evaluate(()=>[(window as any).paymentTransport,(window as any).paymentConfirmations])).toEqual([choice,1]);
     expect((await (await page.request.get(new URL('/api/access',baseURL).href)).json()).entitlements).toHaveLength(0);
     if(checkoutId){

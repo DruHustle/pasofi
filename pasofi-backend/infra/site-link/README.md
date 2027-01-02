@@ -72,9 +72,9 @@ it must match the protected FreeRADIUS client entry and the network NAS registry
 
 | Direction | Allowed inner traffic |
 | --- | --- |
-| MikroTik → Oracle | RADIUS authentication/accounting UDP1812/1813; established HTTPS management replies; diagnostic echo |
-| Oracle → MikroTik | HTTPS management TCP443; established RADIUS replies from UDP1812/1813; diagnostic echo |
-| Customer/home LAN ↔ VPN | Denied in both directions before existing RouterOS accepts/FastTrack |
+| MikroTik → Oracle | RADIUS authentication/accounting UDP1812/1813; free-time question TCP 8110; established HTTPS management replies; diagnostic echo |
+| Oracle → MikroTik | HTTPS management TCP443; established RADIUS replies from UDP1812/1813; established replies from TCP 8110; diagnostic echo |
+| Customer/home LAN ↔ VPN | Denied in both directions before existing RouterOS accepts/FastTrack. Signed-in guests cannot use the HotSpot's own proxy either, which would ask with the router's address |
 | Inner IPv6 / other ports / other peers | Denied |
 
 The router input guard explicitly permits established RADIUS replies before its
@@ -82,6 +82,11 @@ deny rule. Without that exception an owner-only management plan would block
 accounting/authentication responses. HTTPS still requires a trusted RouterOS
 certificate and restricted per-device service credentials; no TCP management
 port is opened on the public internet by this plan.
+
+The free-time question is the router asking the [speed server](../free-time/README.md) how
+many free minutes the line is good for. That service runs on the Oracle host itself and not in
+a container, so unlike RADIUS its packets also pass the host's input policy. The guard scripts
+below open exactly this one question there.
 
 Docker port publication performs destination NAT before ordinary host input
 filtering. The Oracle review file therefore checks incoming inner traffic
@@ -109,8 +114,9 @@ host: `enp0s6`, the existing `ONESA_WORKER_INPUT` chain, UDP 51821, interface
 `pfi-site01`, and the reviewed nft batch for `10.77.254.1` and `10.77.254.2`.
 It refuses a modified, symlinked, non-root-owned or writable batch, an existing
 site interface, an existing guard table, or a duplicate transport rule. It
-adds only its own nft table and exact tagged input rule; it does not replace or
-save the shared firewall. Removal refuses while the site interface exists and
+adds only its own nft table and two exact tagged input rules (the WireGuard
+transport, and TCP 8110 from the router's tunnel address to the server's); it
+does not replace or save the shared firewall. Removal refuses while the site interface exists and
 also refuses if interface inventory cannot be read. It closes its transport
 rule before removing its table. A partially installed or
 unexpected state requires operator inspection rather than automatic adoption.
@@ -126,12 +132,95 @@ enable or start the service. Inspect the current host and cloud state again,
 verify the actual site/peer and off-host key recovery, then follow a reviewed
 installation and rollback procedure before activation.
 
+`site02-firewall.sh` is the same guard for `pfi-site02`, UDP 51823, `10.77.254.4` and
+`10.77.254.5`. Both scripts take one word:
+
+| Word | When | What it does |
+| --- | --- | --- |
+| `start` | By the guard service, before the tunnel comes up | Table and both input rules. Refuses while the interface or the table exists. |
+| `stop` | By the guard service, after the tunnel is down | Removes them. Refuses while the interface exists. |
+| `reconcile` | By `zz-pasofi-site01-transport.conf` and `zz-pasofi-site02-transport.conf`, after Docker or `onesa-worker-firewall` has started | That start empties the shared chain. Puts this site's two input rules back, nothing else. |
+| `update` | By hand, while the tunnel is in use | Replaces the running table by a newer reviewed batch. |
+
+## Update a running guard
+
+`start` and `stop` cannot be used while a tunnel is up, and stopping a tunnel would cut
+RADIUS. `update` replaces the table **in one step**: nft removes the old table and creates
+the new one in a single transaction. No packet meets a moment without the guard, known
+connections go on, and if anything in the batch is wrong the old table stays. RADIUS and
+HTTPS management are not interrupted; `test-site-guards-live.sh` proves that with an open
+connection. Run this on the server from the reviewed checkout, **site 01 first, then 02**:
+
+```sh
+cd pasofi-backend/infra/site-link
+site=01                                        # the second time: site=02
+work=$HOME/guard-$site-$(date +%Y%m%d-%H%M); mkdir -m 700 "$work"
+
+# 1. Keep what runs now.
+sudo nft list table inet pfi_site$site > "$work/table-before.nft"
+sudo cp /etc/pamofi/site$site/guard.nft "$work/guard-before.nft"
+sudo cp /usr/local/lib/pamofi/site$site-firewall.sh "$work/firewall-before.sh"
+sudo iptables -S ONESA_WORKER_INPUT > "$work/input-before.txt"
+
+# 2. What will change? Nothing is changed by this.
+node guard-batch.mjs $site > "$work/guard.nft"
+sudo unshare --net sh -c "nft -f '$work/guard.nft' && nft list table inet pfi_site$site" |
+  diff "$work/table-before.nft" -
+```
+
+The comparison shows exactly the new lines. For the free-time question these are three lines
+with `>`, all with `8110`. **Stop if there is anything else**, above all a line with `<`: then
+somebody changed the running table, and the update would undo that.
+
+```sh
+# 3. Nothing else may be pinned to the old files. This must name only the site's own script.
+sudo grep -rlF -e "$(sha256sum < "$work/guard-before.nft" | cut -c1-64)" \
+  -e "$(sha256sum < "$work/firewall-before.sh" | cut -c1-64)" /etc /usr/local
+
+# 4. Put it live.
+sudo install -o root -g root -m 0644 "$work/guard.nft" /etc/pamofi/site$site/guard.nft
+sudo install -o root -g root -m 0755 site$site-firewall.sh /usr/local/lib/pamofi/site$site-firewall.sh
+sudo /usr/local/lib/pamofi/site$site-firewall.sh update
+
+# 5. Keep the rules after Docker restarts.
+for unit in docker.service onesa-worker-firewall.service; do
+  sudo install -D -o root -g root -m 0644 zz-pasofi-site$site-transport.conf \
+    /etc/systemd/system/$unit.d/zz-pasofi-site$site-transport.conf
+done
+sudo systemctl daemon-reload                    # restarts nothing
+
+# 6. Check: two rules of this site, and tunnel, ping and RADIUS as before.
+sudo iptables -S ONESA_WORKER_INPUT | grep "pamofi-site$site-"
+sudo systemctl start pasofi-site-health@site$site.service
+sudo journalctl -u pasofi-site-health@site$site.service -n 2 --no-pager -o cat
+```
+
+It is live when `update` ends with `PamoFi site-01 guard updated in one step.` and the health
+check says `PasoFi site01 checks passed.`
+
+**Back**, also in one step and without cutting anything. Do both sites separately, in the same
+terminal or with `site` and `work` set again:
+
+```sh
+{ echo "delete table inet pfi_site$site"; cat "$work/table-before.nft"; } | sudo nft -f -
+sudo iptables -S ONESA_WORKER_INPUT | grep "pamofi-site$site-speed-question" | sed 's/^-A/-D/' |
+  while read -r rule; do sudo iptables $rule; done
+sudo install -o root -g root -m 0644 "$work/guard-before.nft" /etc/pamofi/site$site/guard.nft
+sudo install -o root -g root -m 0755 "$work/firewall-before.sh" /usr/local/lib/pamofi/site$site-firewall.sh
+```
+
+Site 01 had no `zz-pasofi-site01-transport.conf` before; with the old script it does nothing,
+and may stay or be removed. The router's side is undone at the router
+([free time](../../pasofi-routeros/portal/free-time/README.md#undo)).
+
 ## Qualification
 
 ```sh
 node --test pasofi-backend/infra/site-link/plan.test.mjs
 sh pasofi-backend/infra/site-link/check-nft.sh
 sudo bash pasofi-backend/infra/site-link/test-site01-firewall.sh
+sudo bash pasofi-backend/infra/site-link/test-site02-firewall.sh
+sudo bash pasofi-backend/infra/site-link/test-site-guards-live.sh
 ```
 
 The second command requires Linux `nft`, `unshare`, and root or passwordless sudo
@@ -156,10 +245,15 @@ Linux syntax validation execute RouterOS or establish a live tunnel.
 Use the [production RADIUS authentication contract](../radius-production/README.md#hotspot-authentication-contract)
 for HTTPS login/PAP qualification and actual upload/download accounting checks.
 
-The site-01 host guard test also creates a disposable network namespace. It
-checks the actual digest-pinned batch, rejection of altered files and existing
+The host guard tests also create disposable network namespaces. They check the
+actual digest-pinned batches, rejection of altered files and existing
 interfaces, duplicate-start refusal, refusal to remove a live interface's guard,
-and preservation of an existing drop rule. It never modifies the host firewall.
+rules restored after the shared chain was rebuilt, and preservation of an
+existing drop rule. `test-site-guards-live.sh` sends real packets through both
+sites' guards: the router's question on TCP 8110 and RADIUS pass; another port,
+another address in the tunnel, the public side and the server itself do not. It
+updates the guard and goes back while an HTTPS connection to the router stays
+open. None of them modifies the host firewall.
 
 References: [Starlink IP policy](https://starlink.com/support/article/1192f3ef-2a17-31d9-261a-a59d215629f4),
 [Starlink VPN support](https://starlink.com/support/article/e5dc0b86-09b4-084b-918b-3fa181e5fb5d),

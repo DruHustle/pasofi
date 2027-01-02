@@ -36,7 +36,31 @@ export function notePurchase(path: string, method: string, requestKey: string | 
   });
 }
 /** Call only once the service has closed this code. Until then an agent can still take money for it. */
-export const forgetCashCode = (requestKey: string) => attempt(() => localStorage.removeItem(cashCodePrefix + requestKey));
+export const forgetCashCode = (requestKey: string) => { attempt(() => localStorage.removeItem(cashCodePrefix + requestKey)); forgetOpenCashCode(requestKey); };
+// A cash code is kept in the tab that asked for it. This note brings it back after that tab was closed, so that
+// Buy shows the code an agent may be selling already, not a second one. It never holds the code itself.
+const openCodeKey = 'pasofi.openCashCode', openCodeMs = 5 * 60_000;
+export type OpenCashCode = { customerId: string; bundleId: string; pairingId: string; key: string; payload: string };
+type NotedCashCode = OpenCashCode & { at: number };
+function notedCashCode(): NotedCashCode | null {
+  try {
+    const note = JSON.parse(localStorage.getItem(openCodeKey) ?? 'null') as NotedCashCode | null;
+    return note && [note.customerId, note.bundleId, note.pairingId, note.key, note.payload].every(value => typeof value === 'string') && Math.abs(Date.now() - note.at) < openCodeMs ? note : null;
+  } catch { return null; }
+}
+export function noteOpenCashCode(code: OpenCashCode) {
+  // Showing the code again does not make it last longer.
+  if (notedCashCode()?.key !== code.key) attempt(() => localStorage.setItem(openCodeKey, JSON.stringify({ ...code, at: Date.now() })));
+}
+/** The code this customer asked for in the last five minutes, if it was for this bundle. */
+export function openCashCode(customerId: string, bundleId: string): OpenCashCode | null {
+  const note = notedCashCode();
+  return note && note.customerId === customerId && note.bundleId === bundleId ? note : null;
+}
+/** By its request key or its pairing. Without either: whichever there is, for somebody else may use this browser next. */
+export function forgetOpenCashCode(which?: string) {
+  attempt(() => { const note = which ? notedCashCode() : null; if (!which || note?.key === which || note?.pairingId === which) localStorage.removeItem(openCodeKey); });
+}
 function anyRecent(prefix: string, ms: number) {
   let recent = false;
   for (const key of Object.keys(localStorage)) if (key.startsWith(prefix)) {

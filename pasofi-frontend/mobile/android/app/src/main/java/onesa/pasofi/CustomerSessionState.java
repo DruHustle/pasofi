@@ -36,7 +36,7 @@ final class CustomerSessionState {
             if (next == null || expires <= now) throw new IllegalStateException("session_unconfirmed");
             return new CustomerSessionState(next, expires, creationRetry, customerId, false);
         }
-        if (!options.recovery() || update == null || update.token == null || update.expiresAt <= now) throw new IllegalStateException("session_unconfirmed");
+        if (!(options.recovery() || options.redeemsVoucher()) || update == null || update.token == null || update.expiresAt <= now) throw new IllegalStateException("session_unconfirmed");
         return new CustomerSessionState(update.token, update.expiresAt, null, null, false);
     }
     CustomerSessionState confirmed(String customerId, long now) {

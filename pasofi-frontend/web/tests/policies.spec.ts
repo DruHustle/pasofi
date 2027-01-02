@@ -17,7 +17,7 @@ for (const width of [320, 390, 1280]) {
     await expect(policy.getByRole('heading', { name: 'Service terms', exact: true })).toBeVisible();
     await expect(policy.getByText('Operated by Onesa', { exact: true })).toBeVisible();
     await expect(policy.getByText('3964 98th Crescent Kuwadzana 5', { exact: true })).toBeVisible();
-    await expect(policy.getByText('Version 1.3 · Updated 26 December 2026', { exact: true })).toBeVisible();
+    await expect(policy.getByText('Version 1.5 · Updated 2 January 2027', { exact: true })).toBeVisible();
     const refund = policy.locator('summary').filter({ hasText: 'Refunds, failed connections and complaints' });
     await refund.focus(); await page.keyboard.press('Enter');
     await expect(policy.getByText('A request is not automatic approval', { exact: false })).toBeVisible();
@@ -28,6 +28,8 @@ for (const width of [320, 390, 1280]) {
     await expect(policy.getByRole('link', { name: 'Submit a POTRAZ complaint (opens a new tab)', exact: true })).toHaveAttribute('href', 'https://www.potraz.gov.zw/?page_id=987');
     await expect(policy).not.toContainText('finalized before service launch');
     await expect(policy.getByText('Sign in with the same account to use it on another device', { exact: false })).toHaveCount(1);
+    await expect(policy.getByText('Each bundle says how many phones can be online at once. Where it says nothing, it is one. A laptop or tablet counts as a phone.', { exact: false })).toHaveCount(1);
+    await expect(policy).not.toContainText(/one (active )?(hotspot )?connection/i);
     await expect(policy).not.toContainText(/recovery key|account reference|recovery details/i);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`terms-${width}.png`), fullPage: true });
@@ -40,6 +42,10 @@ for (const width of [320, 390, 1280]) {
     await expect(policy.getByText('Sign in to keep your purchases.', { exact: false })).toHaveCount(1);
     await expect(policy.getByText('sign-in and device records', { exact: false })).toHaveCount(1);
     await expect(policy.getByText('while your account or purchases remain active', { exact: false })).toHaveCount(1);
+    await expect(policy.getByText('only to bring your own bundle back online by itself and to count how many phones use it at once. It cannot open your account or buy anything. We delete it 30 days after the phone’s last connection. It also stops when you sign out on that phone, when you take your other phones offline, when nobody is signed in with that bundle any more, or when you delete your account. A connection that is running then ends by itself within 24 hours. After you tap Disconnect, the phone does not come back by itself; it stays offline until someone taps Connect on it.', { exact: false })).toHaveCount(1);
+    // Another window or phone can still be signed in with the same bundle, so signing out here promises nothing about this phone.
+    await expect(policy.getByText('Signing out ends the current session; it does not erase your account, purchases or usage history.', { exact: false })).toHaveCount(1);
+    await expect(policy).not.toContainText(/no longer recognises this phone|stops working when you sign out/);
     await expect(policy).not.toContainText(/recovery key|account reference|recovery details/i);
     await page.reload();
     await expect(policy.getByRole('heading', { name: 'Privacy information', exact: true })).toBeVisible();
@@ -102,10 +108,19 @@ test('help retains a local policy and complaint route when help articles fail', 
   await expect(notice.getByRole('link', { name: '+263 715 092 221', exact: true })).toHaveAttribute('href', 'tel:+263715092221');
 });
 
+test('Help tells customers who showed an agent their own code where the voucher code is', async ({ page }) => {
+  await page.route('**/api/**', route => json(route, { error: 'unavailable' }, 503));
+  await page.goto('/#help');
+  await page.getByLabel('Find a quick answer').fill('usage page');
+  const faq = page.locator('.pf-faq');
+  await faq.getByText('I lost the connection, or my bundle is gone from my phone. How do I get it back?', { exact: true }).click();
+  await expect(faq.getByText('If an agent used a code from your phone to sell you the bundle, your voucher code is on your Usage page, and the agent can show it to you from your receipt.', { exact: false })).toBeVisible();
+});
+
 test('iPhone Wi-Fi answers stay in help when help articles fail', async ({ page }) => {
   await page.route('**/api/**', route => json(route, { error: 'unavailable' }, 503));
   await page.goto('/#help');
-  await expect(page.getByText('Policy and iPhone Wi-Fi answers are available below.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Help is temporarily unavailable.', { exact: true })).toBeVisible();
   const faq = page.locator('.pf-faq');
   await page.getByLabel('Find a quick answer').fill('private relay');
   await faq.getByText('Connect now does not open on my iPhone, or it mentions iCloud Private Relay. What do I do?', { exact: true }).click();

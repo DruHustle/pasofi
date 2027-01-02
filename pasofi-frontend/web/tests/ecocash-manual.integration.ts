@@ -53,7 +53,7 @@ test('real services add the bundle only after a checker finds the EcoCash paymen
   const card=(value:string)=>adminPage.getByRole('listitem').filter({hasText:value});
   await card(wrong).getByRole('button',{name:'Not found',exact:true}).click();await adminPage.getByLabel('No payment with this code').check();await adminPage.getByRole('button',{name:'Tell the customer'}).click();
   await expect(adminPage.getByText(`The customer has been told that ${wrong} was not accepted.`)).toBeVisible();
-  await first.getByRole('button',{name:'Check payment now'}).click();await expect(first.getByText('We could not find a payment with this code.')).toBeVisible();
+  await first.getByRole('button',{name:'Check payment now'}).click();await expect(first.getByText('No payment was found with this code.')).toBeVisible();
   // The customer pastes the whole message; only its code is sent.
   const request=first.waitForRequest(r=>r.url().endsWith('/ecocash-code'));await sendCode(first,`You sent USD ${price}. Approval Code: ${code}. New wallet balance: USD 3.10`);expect((await request).postDataJSON()).toEqual({code});
 
@@ -72,7 +72,7 @@ test('real services add the bundle only after a checker finds the EcoCash paymen
   await adminPage.getByRole('button',{name:'Refresh payments'}).click();await card(code).getByRole('button',{name:'Found it',exact:true}).click();
   await adminPage.getByLabel('Amount in the EcoCash history (USD)').fill(price);await adminPage.getByRole('button',{name:'Confirm payment'}).click();
   await expect(adminPage.getByText(`${code} is confirmed. The customer has the bundle.`)).toBeVisible();
-  await first.getByRole('button',{name:'Check payment now'}).click();await expect(first.getByText('Your bundle is ready',{exact:false})).toBeVisible();
+  await first.getByRole('button',{name:'Check payment now'}).click();await expect(first.getByText(/payment received\. Your bundle’s time starts/i)).toBeVisible();
   expect(await access(first)).toHaveLength(1);
 
   // The same code, typed with a look-alike letter, never pays twice.

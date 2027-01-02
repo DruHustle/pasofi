@@ -27,7 +27,9 @@ physical hotspot or establish commercial readiness.
 - The authority uses only the network database **runtime** role and a scoped
   service token over the existing private HTTPS connection to prepaid. It has
   no direct prepaid database access and no migration credential.
-- Authentication remains unavailable when the authority fails; an accounting
+- Authentication remains unavailable when the authority fails. Only the question of
+  the router's first page by Wi-Fi address then gets words with its refusal,
+  `PasoFi is not responding`, so that the page does not say "no bundle". An accounting
   response is sent only after the authority acknowledges the request. Actual
   durable ledger behavior remains the responsibility of the existing network/
   prepaid services and their full integration tests.
@@ -234,6 +236,17 @@ encrypted WireGuard link. RouterOS's default CHAP login flow cannot be assumed
 to satisfy this contract. CHAP, EAP and MSCHAP are not implemented here and must
 be rejected; do not enable a plaintext HTTP-PAP fallback or a trial/MAC/cookie
 bypass to make a failed login appear successful.
+
+The one exception is the sign-in by Wi-Fi address for phones that already signed
+in with a bundle, described under [Known phones](../../services/network-service/README.md#known-phones).
+It is off by default: set `PASOFI_KNOWN_PHONES` for the first site and
+`PASOFI_RADIUS_SITE02_KNOWN_PHONES` for the second to `learn`, and some days later to `on`, and
+recreate `radius-api` or `radius-api-site02` each time, in a quiet hour: see [the one order of the
+release](../../local-tools/manual%20deployment/RELEASE_DEPLOY.md#one-order-for-the-release-of-january-2027), which also
+says [how the listeners get a new version](../../local-tools/manual%20deployment/RELEASE_DEPLOY.md#the-radius-listeners). RouterOS sends a CHAP pair with these
+questions. It proves nothing and is not checked; `default.conf` removes its raw
+octets, which are not valid JSON, before the request leaves FreeRADIUS. The router
+must keep `require-message-auth`, and its own report of the address is the proof.
 
 Physical acceptance must inspect actual RADIUS attributes and verify that a
 valid credential succeeds, expired/wrong/NAS-mismatched credentials fail, and

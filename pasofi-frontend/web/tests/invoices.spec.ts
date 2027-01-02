@@ -63,10 +63,10 @@ test('invoice delivery values normalize only new requests and reject invalid inv
   expect(() => parseInvoicePage({ ...invoicePage, invoices: [{ ...invoice, totalMinor: 1.1 }] })).toThrow();
   expect(() => parseInvoicePage({ ...invoicePage, hasMore: true, nextOffset: null })).toThrow();
   expect(invoiceFilename('../../private?token=secret')).not.toContain('/');
-  expect(invoiceStatusText('email', { state: 'submitted' })).toBe('Email submitted. Delivery is not confirmed.');
-  expect(invoiceStatusText('email', { state: 'delivered' })).toContain('unavailable');
-  expect(invoiceStatusText('email', { state: 'delivered', deliveredAt: '2026-11-05T12:00:00Z' })).toBe('Mail server confirmed delivery.');
-  expect(invoiceStatusText('sms', { state: 'delivered', deliveredAt: '2026-11-05T12:00:00Z', channel: 'email' })).toContain('unavailable');
+  expect(invoiceStatusText('email', { state: 'submitted' })).toBe('Email sent, not confirmed yet.');
+  expect(invoiceStatusText('email', { state: 'delivered' })).toBe('Delivery status is not available.');
+  expect(invoiceStatusText('email', { state: 'delivered', deliveredAt: '2026-11-05T12:00:00Z' })).toBe('Email delivered.');
+  expect(invoiceStatusText('sms', { state: 'delivered', deliveredAt: '2026-11-05T12:00:00Z', channel: 'email' })).toBe('Delivery status is not available.');
 });
 
 for (const voucherAvailable of [true, false]) {
@@ -92,7 +92,7 @@ for (const voucherAvailable of [true, false]) {
     await page.locator('.invoice-history summary').click();
     const redeem = page.getByRole('button', {name: 'Redeem paid voucher'});
     await redeem.click();
-    await expect(page.getByText(voucherAvailable ? 'Voucher redeemed.' : 'This paid voucher is unavailable.', {exact:false})).toBeVisible();
+    await expect(page.getByText(voucherAvailable ? 'Voucher redeemed.' : 'This voucher is not available.', {exact:false})).toBeVisible();
     expect(redemptionCount).toBe(voucherAvailable ? 1 : 0);
     expect(await page.evaluate(() => JSON.stringify({...sessionStorage}))).not.toContain(code);
   });
@@ -109,7 +109,7 @@ test('trying a paid voucher again after its answer was lost confirms it without 
   });
   await customer(page, 'History'); await page.locator('.invoice-history summary').click();
   await page.getByRole('button', {name: 'Redeem paid voucher'}).click();
-  await expect(page.getByText('The voucher response could not be confirmed. Retrying the same voucher is safe and cannot create a second bundle.')).toBeVisible();
+  await expect(page.getByText('PasoFi did not answer. Try the same code again; it only counts once.')).toBeVisible();
   await expect(page.locator('.feedback-failed')).toHaveCount(0);
   await page.getByRole('button', {name: 'Redeem paid voucher'}).click();
   await expect(page.getByText('This voucher was already redeemed into your account.')).toBeVisible();
@@ -167,7 +167,7 @@ test('cash sale and invoice recovery reuse the original request after a lost res
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   await page.setViewportSize({ width: 320, height: 844 });
-  await page.getByRole('checkbox', { name: /simulated sale/ }).check();
+  await page.getByRole('checkbox', { name: /This demo sale/ }).check();
   await page.getByRole('button', { name: 'Confirm demo sale' }).click();
   await expect(page.getByRole('button', { name: 'Check this sale' })).toBeVisible();
   await expect(page.getByLabel('Invoice email', { exact: true })).toBeDisabled();
@@ -214,14 +214,14 @@ test('checkout preserves the chosen invoice recipient through an unresolved orde
   await page.getByLabel('Invoice mobile number', { exact: true }).fill('+263 77 123 4567');
 
   await page.getByRole('button', { name: /^Continue to pay/ }).click();
-  await expect(page.getByText('We could not confirm this checkout.', { exact: false })).toBeVisible();
+  await expect(page.getByText('PasoFi did not answer. Continue the saved checkout; you will not be charged twice.', { exact: false })).toBeVisible();
   await page.reload();
   // The found order owns the checkout now, so its invoice choice can no longer be edited.
   await expect(page.getByText('Your saved checkout is open again.', { exact: false })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Continue saved checkout' }).click();
-  await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Test checkout. No real payment.', { exact: false })).toBeVisible();
   expect(writes).toHaveLength(2); expect(writes[1]).toEqual(writes[0]);
   expect(writes[0].body).toEqual({ bundleId: product.id, mode: 'checkout', invoiceDelivery: { channel: 'sms', recipient: '263771234567' } });
 });
@@ -249,9 +249,9 @@ test('paid invoice history stays compact and usable while purchase and delivery 
   await page.setViewportSize({ width: 320, height: 844 });
   expect(statusReads).toBe(0);
   await history.getByRole('button', { name: 'Delivery status for invoice PF-000001' }).click();
-  await expect(history).toContainText('Email submitted. Delivery is not confirmed.');
+  await expect(history).toContainText('Email sent, not confirmed yet.');
   delivered = true; await history.getByRole('button', { name: 'Delivery status for invoice PF-000001' }).click();
-  await expect(history).toContainText('Mail server confirmed delivery.'); await expect(history).toContainText('Confirmed at'); expect(statusReads).toBe(2);
+  await expect(history).toContainText('Email delivered.'); await expect(history).toContainText('Confirmed at'); expect(statusReads).toBe(2);
   const file = page.waitForEvent('download'); await history.getByRole('button', { name: 'Download invoice PF-000001' }).click();
   expect((await file).suggestedFilename()).toBe('PasoFi-PF-000001.pdf');
 });
@@ -266,7 +266,7 @@ test('older deployments hide invoice preferences and missing invoice routes degr
   await customer(page, 'Online payment'); await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toHaveCount(0);
   supported = true; await customer(page, 'History');
   await page.locator('.invoice-history > summary').click();
-  await expect(page.getByText('Invoice PDFs are not available here yet.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Invoices are not available here yet.', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toBeVisible();
 });
 
@@ -300,5 +300,5 @@ test('expired invoice links and invalid PDF responses never report a successful 
   await link.getByRole('button', { name: 'Download PDF', exact: true }).click();
   await expect(link).toContainText('expired or is unavailable'); await expect(link).not.toContainText('download started');
   expired = false; await link.getByRole('button', { name: 'Download PDF', exact: true }).click();
-  await expect(link).toContainText('service is temporarily unavailable'); await expect(link).not.toContainText('download started');
+  await expect(link).toContainText('PasoFi did not answer.'); await expect(link).not.toContainText('download started');
 });

@@ -12,7 +12,7 @@ NETUM lists a version 201 SDK for Android on its [NT-1809/8003 SDK page](https:/
 | Raster, in bands of up to 128 rows | `GS v 0 0 xL xH yL yH` followed by 1 bit per dot, most significant bit first |
 | Feed past the tear bar | `ESC d 4` |
 
-A raster is at most 384 dots (48 bytes) wide and 2400 rows tall. `EscPos.text` also offers a plain ASCII text mode. The receipt screen sends a raster with the same content as the iPhone receipt: outlet, bundle and duration, cash paid, sale reference, sale and start-by dates, a **Duplicate copy** mark on reprints, the grouped voucher code and a QR code (error correction M) for `https://hotspot.pasofi.mobile.onesa.eu/connect#voucher?code=…`. ZXing core 3.5.3 (Apache-2.0) builds the QR modules, which are painted straight into the 1-bit raster so they stay sharp.
+A raster is at most 384 dots (48 bytes) wide and 2400 rows tall. `EscPos.text` also offers a plain ASCII text mode. The receipt screen sends a raster with the same content as the iPhone receipt: outlet, bundle and duration, cash paid, sale reference, sale and start-by dates, a **Duplicate copy** mark on reprints, `3 phones at once` and the line `Enter the same code on each phone.` for a bundle for several phones, the grouped voucher code and a QR code (error correction M) for `https://hotspot.pasofi.mobile.onesa.eu/connect#voucher?code=…`. ZXing core 3.5.3 (Apache-2.0) builds the QR modules, which are painted straight into the 1-bit raster so they stay sharp.
 
 SPP reports no paper status. A completed write means the printer accepted the bytes, not that paper emerged.
 

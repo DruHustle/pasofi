@@ -89,8 +89,7 @@ test('an inactive member session keeps sign-in and explicit guest continuation s
   await page.route('https://auth.example.invalid/**', route => route.fulfill({ body: 'Synthetic provider sign-in' }));
   await page.goto('/#account');
   const notice = page.locator('.customer-session-notice');
-  await expect(notice).toContainText('You are signed out. Sign in to see your purchases, or continue without signing in.');
-  await expect(notice.getByText('You’ll return to Home to choose a bundle.', { exact: true })).toBeVisible();
+  await expect(notice).toHaveText('You are signed out. Continue without signing in');
   await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: savedPurchaseKey, value: savedPurchase });
   expect(mutations).toEqual([]);
 
@@ -150,13 +149,15 @@ test('the account button and Forgot password? on Account keep what a guest bough
     }
     if (path === '/api/onesa/availability') return route.fulfill({ json: { origin: new URL(route.request().url()).origin, signup: true } });
     if (path === '/api/session') return route.fulfill({ json: { customerId: guestId, guest: true } });
+    if (path === '/api/usage') return route.fulfill({ json: metered('0') });
+    if (path === '/api/customer/invoices') return route.fulfill({ json: { invoices: [], hasMore: false, nextOffset: null } });
     if (path === '/api/capabilities') return route.fulfill({ json: paused });
     if (path === '/api/help') return route.fulfill({ json: { articles: [] } });
     return route.fulfill({ json: { products: [], candidate: false } });
   });
   await page.goto('/#account');
   const main = page.getByRole('main'), kept = { returnTo: '/#account', claimGuest: true };
-  await expect(main.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
+  await expect(main.getByText('Sign up to keep what you bought here.', { exact: true })).toBeVisible();
   // Nobody has to choose between a plain sign-in and one that keeps purchases.
   await expect(page.getByRole('button', { name: /keep|recover/i })).toHaveCount(0);
   for (const [name, body] of [['Sign up or sign in', { ...kept, signup: true }], ['Forgot password?', kept]] as const) {
@@ -164,7 +165,7 @@ test('the account button and Forgot password? on Account keep what a guest bough
     const entry = main.getByRole('button', { name, exact: true });
     await entry.click();
     await expect.poll(() => starts).toEqual([body]);
-    await expect(main.getByRole('alert')).toHaveText(`${body.signup ? 'Sign-up' : 'Sign-in'} is temporarily unavailable. Please try again.`);
+    await expect(main.getByRole('alert')).toHaveText(`${body.signup ? 'Sign-up' : 'Sign-in'} is temporarily unavailable. Try again.`);
     await expect(entry).toBeEnabled();
   }
 });
@@ -185,7 +186,7 @@ test('Forgot password? on Account opens the sign-in page for a signed-out custom
   await page.goto('/#account');
   // The line about earlier purchases is only for a browser that holds some.
   await expect(page.getByRole('button', { name: 'Forgot password?', exact: true })).toBeEnabled();
-  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Forgot password?', exact: true }).click();
   await expect(page).toHaveURL(/^https:\/\/auth\.example\.invalid\/authorize/);
   expect(starts).toEqual([{ returnTo: '/#account', leaveGuest: false }]);
@@ -215,7 +216,7 @@ type GuestHolds = { usage?: () => object; invoices?: object[]; entitlements?: ob
 type Reply = (route: Route, path: string, method: string) => Promise<void> | undefined;
 /** The service as this guest sees it, for every tab of the browser. */
 async function guestService(page: Page, holds: GuestHolds, reply?: Reply) {
-  const calls = { starts: [] as unknown[], paths: [] as string[], writes: [] as string[] };
+  const calls = { starts: [] as unknown[], paths: [] as string[], writes: [] as string[], signingIn: false };
   await page.context().route('**/api/**', route => {
     const url = new URL(route.request().url()), path = url.pathname.replace('/api/v2/', '/api/'), method = route.request().method();
     calls.paths.push(url.pathname);
@@ -244,10 +245,13 @@ async function guestService(page: Page, holds: GuestHolds, reply?: Reply) {
 }
 const sharedNote = (page: Page) => page.evaluate(key => localStorage.getItem(key), existingNote);
 /** Signs in from Account and reports what the note tells the return page. */
-async function signInAsGuest(page: Page, calls: { starts: unknown[]; paths: string[] }, v2 = false, patience = 5_000) {
+async function signInAsGuest(page: Page, calls: { starts: unknown[]; paths: string[]; signingIn: boolean }, v2 = false, patience = 5_000) {
   calls.starts.length = calls.paths.length = 0;
   await page.goto('/favicon.svg'); await page.goto('/#account');
   if (v2) await expect.poll(() => calls.paths).toContain('/api/v2/bundles');
+  // Account asks once whether there is a bundle to keep. Only what the button asks is counted.
+  await expect.poll(() => calls.paths.some(path => path.endsWith('/usage'))).toBe(true); await page.waitForLoadState('networkidle');
+  calls.paths.length = 0; calls.signingIn = true;
   await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page).toHaveURL('https://auth.example.invalid/authorize?state=' + guestState, { timeout: patience });
   // The guest is always handed over, whatever it holds.
@@ -323,7 +327,7 @@ for (const [outcome, cases] of [['opens the existing account', nothingLeft], ['a
 for (const fault of ['is answered with an error', 'is dropped'] as const) test(`a check that ${fault} once is repeated and still opens the existing account`, async ({ page }) => {
   const reads = ['/api/usage', '/api/orders', '/api/customer/invoices', `/api/orders/${orderId}/status`], failed = new Set<string>();
   const calls = await guestService(page, { orders: [placed()], attempts: [opened(0.5, 'failed')] }, (route, path) => {
-    if (!reads.includes(path) || failed.has(path)) return undefined;
+    if (!calls.signingIn || !reads.includes(path) || failed.has(path)) return undefined;
     failed.add(path);
     return fault === 'is dropped' ? route.abort('connectionreset') : route.fulfill({ status: 503, json: { error: 'unavailable' } });
   });
@@ -337,7 +341,7 @@ for (const [silent, reads] of [['nothing', ['/api/usage', '/api/orders', '/api/c
     let asked = 0, started = 0;
     const calls = await guestService(page, { orders: [placed()], attempts: [opened(0.5, 'failed')] }, (route, path) => {
       if (path === '/api/onesa/start') started = Date.now();
-      if (!(reads as readonly string[]).includes(path)) return undefined;
+      if (!calls.signingIn || !(reads as readonly string[]).includes(path)) return undefined;
       asked ||= Date.now();
       return new Promise<void>(() => {});
     });
@@ -350,9 +354,9 @@ for (const [silent, reads] of [['nothing', ['/api/usage', '/api/orders', '/api/c
 
 test('a guest whose session could not be checked is still looked for by the service', async ({ page }) => {
   let down = false;
-  const calls = await guestService(page, {}, (route, path) => down && path === '/api/session' ? route.fulfill({ status: 503, json: { error: 'unavailable' } }) : undefined);
+  const calls = await guestService(page, { usage: () => metered('0') }, (route, path) => down && path === '/api/session' ? route.fulfill({ status: 503, json: { error: 'unavailable' } }) : undefined);
   await page.goto('/#account');
-  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toBeVisible();
   await page.evaluate(key => localStorage.setItem(key, 'o'.repeat(43)), existingNote);
   down = true;
   await page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -363,22 +367,39 @@ test('a guest whose session could not be checked is still looked for by the serv
   expect(await sharedNote(page)).toBeNull();
 });
 
+for (const [guest, holds, told] of [
+  ['who bought nothing', {}, false],
+  ['whose bundle is used up', { usage: () => metered('5000000000'), invoices: [receipt()] }, false],
+  ['with data left', { usage: () => metered('4999999999') }, true],
+  ['with a paid voucher that is not redeemed', { invoices: [receipt({ pairingId })] }, true],
+  ['whose balance could not be read', { fails: '/api/usage' }, false],
+] as [string, GuestHolds, boolean][]) test(`Account tells a guest ${guest} ${told ? 'that an account keeps it' : 'nothing about keeping a purchase'}`, async ({ page }) => {
+  const calls = await guestService(page, holds);
+  await page.goto('/#account');
+  await expect(page.getByRole('main').getByRole('button', { name: 'Sign in', exact: true })).toBeEnabled();
+  await expect.poll(() => calls.paths.some(path => path.endsWith('/usage'))).toBe(true); await page.waitForLoadState('networkidle');
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toHaveCount(told ? 1 : 0);
+});
+
 // A shop that sells to this guest in any tab. All replies are synthetic.
-const quoted = { bundleId: 'flex', priceMinor: 500, currency: 'USD', byteLimit: '5000000000', validitySeconds: 604800, siteId: null, siteName: null };
+const quoted = { bundleId: 'flex', priceMinor: 500, currency: 'USD', byteLimit: '5000000000', validitySeconds: 604800, siteId: null, siteName: null }, largePairingId = 'cccccccc-cccc-4ccc-8ccc-dddddddddddd';
 const selling: Reply = (route, path, method) => {
   const site = { id: siteId, name: 'Synthetic payment site' }, json = (body: object, status = 200) => route.fulfill({ status, json: body });
   if (path === '/api/capabilities') return json({ ...paused, paymentMode: 'sandbox', paymentCheckout: true, vouchers: true, receiptPairing: true, agentCashPairing: true, staffSales: true, ecocashManualReview: true });
-  if (path === '/api/bundles') return json({ candidate: false, products: [{ ...bundle, price_minor: 500, validity_seconds: 604800 }] });
+  if (path === '/api/bundles') return json({ candidate: false, products: [{ ...bundle, price_minor: 500, validity_seconds: 604800 }, { ...bundle, id: 'large', price_minor: 500, validity_seconds: 604800 }] });
   if (path === '/api/sites') return json({ sites: [site], purchaseContext: purchaseContext([site]) });
   if (path === '/api/network/session') return json({ customerId: guestId, session: null, purchaseContext: purchaseContext([site]) });
   if (path === '/api/payments/methods') return json({ enabled: true, mode: 'sandbox', simulation: true, methods: [{ code: 'STRIPE_CARD', name: 'Card', currency: 'USD', minMinor: 50, maxMinor: 99999999 }] });
   if (path === '/api/vouchers/redeem' && method === 'POST') return json({ entitlementId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', replayed: false });
   if (path === '/api/orders' && method === 'POST') return json({ order: { ...placed({ created_at: hoursFromNow(0), quote_expires_at: hoursFromNow(0.25) }), purchase_mode: 'checkout' } }, 201);
   if (path === `/api/orders/${orderId}/checkout`) return json({ error: 'payment_unavailable' }, 503);
-  if (path.startsWith('/api/receipt-pairings')) return json({ status: path.endsWith('/cancel') ? 'cancelled' : 'pending', pairing: { id: pairingId, code: 'ABCDEFGHJK', expiresAt: hoursFromNow(5 / 60), status: 'pending', quote: quoted } }, path === '/api/receipt-pairings' ? 201 : 200);
+  if (path.startsWith('/api/receipt-pairings')) {
+    const large = path.includes(largePairingId) || path === '/api/receipt-pairings' && route.request().postDataJSON().bundleId === 'large';
+    return json({ status: path.endsWith('/cancel') ? 'cancelled' : 'pending', pairing: { id: large ? largePairingId : pairingId, code: 'ABCDEFGHJK', expiresAt: hoursFromNow(5 / 60), status: 'pending', quote: { ...quoted, bundleId: large ? 'large' : 'flex' } } }, path === '/api/receipt-pairings' ? 201 : 200);
+  }
 };
-async function askForCashCode(tab: Page) {
-  await tab.goto('/#receipt?bundle=flex');
+async function askForCashCode(tab: Page, bundleId = 'flex') {
+  await tab.goto(`/#receipt?bundle=${bundleId}`);
   await tab.getByRole('button', { name: 'Get a code for the agent', exact: true }).click();
   await expect(tab.getByRole('button', { name: 'Cancel this code', exact: true })).toBeEnabled();
 }
@@ -390,32 +411,40 @@ test('a cash code shown in another tab is not given up, until it is cancelled th
   // Only the shared note told this tab about the code.
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':receipt-pairing')))).toEqual([]);
   await other.getByRole('button', { name: 'Cancel this code', exact: true }).click();
-  await expect(other.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+  await expect(other.getByText('Your code was cancelled.', { exact: true })).toBeVisible();
   expect(calls.writes).toEqual(['POST /api/receipt-pairings', `POST /api/receipt-pairings/${pairingId}/cancel`]);
   expect(await signInAsGuest(page, calls)).toBe('opens the existing account');
 });
 
 test('cancelling a code in one tab does not hide the open code of another', async ({ page }) => {
   const calls = await guestService(page, {}, selling), first = await page.context().newPage(), second = await page.context().newPage();
-  await askForCashCode(first); await askForCashCode(second);
+  await askForCashCode(first); await askForCashCode(second, 'large');
   for (const [tab, outcome] of [[first, 'asks first'], [second, 'opens the existing account']] as const) {
     await tab.getByRole('button', { name: 'Cancel this code', exact: true }).click();
-    await expect(tab.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+    await expect(tab.getByText('Your code was cancelled.', { exact: true })).toBeVisible();
     expect(await signInAsGuest(page, calls)).toBe(outcome);
   }
+});
+
+test('a second tab shows the open code for the same bundle, and cancelling it there gives it up for both', async ({ page }) => {
+  const calls = await guestService(page, {}, selling), first = await page.context().newPage(), second = await page.context().newPage();
+  await askForCashCode(first); await second.goto('/#receipt?bundle=flex');
+  await second.getByRole('button', { name: 'Cancel this code', exact: true }).click();
+  await expect(second.getByText('Your code was cancelled.', { exact: true })).toBeVisible();
+  expect(await signInAsGuest(page, calls)).toBe('opens the existing account');
 });
 
 test('cancelling a code does not hide the open code of a duplicated tab', async ({ page }) => {
   const calls = await guestService(page, {}, selling), first = await page.context().newPage();
   await askForCashCode(first);
   await first.getByRole('button', { name: 'Cancel this code', exact: true }).click();
-  await expect(first.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+  await expect(first.getByText('Your code was cancelled.', { exact: true })).toBeVisible();
   // Like Duplicate in the browser, this copies the tab's own storage.
   const [second] = await Promise.all([page.context().waitForEvent('page'), first.evaluate(() => { window.open(location.href); })]);
-  await askForCashCode(second); await askForCashCode(first);
+  await askForCashCode(second); await askForCashCode(first, 'large');
   for (const [tab, outcome] of [[first, 'asks first'], [second, 'opens the existing account']] as const) {
     await tab.getByRole('button', { name: 'Cancel this code', exact: true }).click();
-    await expect(tab.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+    await expect(tab.getByText('Your code was cancelled.', { exact: true })).toBeVisible();
     expect(await signInAsGuest(page, calls)).toBe(outcome);
   }
 });
@@ -468,7 +497,7 @@ test('a cash code that could not be cancelled is not given up', async ({ page })
   expect(await signInAsGuest(page, calls)).toBe('asks first');
   failing = false;
   await other.getByRole('button', { name: 'Cancel this code', exact: true }).click();
-  await expect(other.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+  await expect(other.getByText('Your code was cancelled.', { exact: true })).toBeVisible();
   expect(calls.writes).toEqual(['POST /api/receipt-pairings', cancel, cancel]);
   expect(await signInAsGuest(page, calls)).toBe('opens the existing account');
 });
@@ -507,7 +536,7 @@ async function readyToRedeem(tab: Page) {
   await (await voucherField(tab)).fill('ABCD-EFGH-JKLM-NPQR');
   const redeem = tab.getByRole('button', { name: 'Redeem voucher', exact: true });
   await expect(redeem).toBeEnabled();
-  return { redeem, redeemed: () => expect(tab.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible() };
+  return { redeem, redeemed: () => expect(tab.getByText('Voucher redeemed.', { exact: false })).toBeVisible() };
 }
 /** The service at the end of a sign-in whose login already has an account. */
 function existingAccount(completions: unknown[]): Reply {
@@ -538,7 +567,7 @@ for (const from of ['Account', 'the account menu'] as const) test(`a sign-in sta
   const answered = page.waitForResponse(response => response.url().endsWith('/onesa/start'));
   start.release(); await answered;
   await page.waitForTimeout(700);
-  await expect(page).toHaveURL(/#bundles$/); await expect(page.locator('.pf-bundle-card')).toHaveCount(1);
+  await expect(page).toHaveURL(/#bundles$/); await expect(page.locator('.pf-bundle-card')).toHaveCount(2);
   expect(await sharedNote(page)).toBeNull();
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('pasofi-onesa-flow:')))).toEqual([]);
   // Asking again on Account works as usual.
@@ -581,7 +610,7 @@ for (const answer of ['after the sign-in page has opened', 'only after the retur
 // The customer leaves the sign-in page open and does something else in PasoFi meanwhile.
 const meanwhile: [string, string[], (tab: Page) => Promise<unknown>][] = [
   ['only looks at bundles, orders and History', [], async tab => {
-    await tab.goto('/#bundles'); await expect(tab.locator('.pf-bundle-card')).toHaveCount(1);
+    await tab.goto('/#bundles'); await expect(tab.locator('.pf-bundle-card')).toHaveCount(2);
     const looked = tab.waitForResponse(response => new URL(response.url()).pathname === '/api/orders');
     await tab.goto('/#usage'); await looked;
     await tab.goto('/#history'); await expect(tab.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
@@ -589,7 +618,7 @@ const meanwhile: [string, string[], (tab: Page) => Promise<unknown>][] = [
   ['redeems a voucher', ['POST /api/vouchers/redeem'], async tab => {
     await tab.goto('/#voucher'); await (await voucherField(tab)).fill('ABCD-EFGH-JKLM-NPQR');
     await tab.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-    await expect(tab.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
+    await expect(tab.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
   }],
   ['places an order', ['POST /api/orders', `POST /api/orders/${orderId}/checkout`], async tab => {
     await tab.route('https://js.stripe.com/**', route => route.fulfill({ contentType: 'application/javascript', body: 'window.Stripe = function () { return {}; };' }));
@@ -681,7 +710,7 @@ test('customer entry and staff access remain fail-closed when Identity is unavai
     else await expect(scope.locator('a[href*="account.onesa.eu/register"]')).toHaveCount(0);
     if (hash.startsWith('#staff')) {
       await scope.getByRole('button',{name:'Sign in',exact:true}).click();
-      await expect(scope.getByText('Staff sign-in is unavailable right now. Please try again in a moment.')).toBeVisible();
+      await expect(scope.getByText('Staff sign-in is unavailable right now. Try again in a moment.')).toBeVisible();
       await expect(scope.getByRole('link',{name:'Sign in to Company Portal'})).toHaveCount(0);
     } else {
       await expect(scope.getByRole('button',{name:'Retry sign-in'})).toBeVisible();
@@ -794,7 +823,7 @@ for (const width of [320, 1280]) test(`a guest with a purchase left chooses betw
   await page.setViewportSize({ width, height: 760 });
   await page.goto('/onesa-callback.html?code=fixture&state=' + state);
   await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
-  await expect(page.getByRole('status')).toHaveText('You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
+  await expect(page.getByRole('status')).toHaveText('What you bought here without signing in cannot move to that account. If you sign in now, you lose it.');
   // The page asked before opening the account: the server was told nothing about giving the purchase up.
   expect(completions).toEqual([{ code: 'fixture', state }]);
   // Going back to the purchase comes first. Signing in anyway is the second choice.
@@ -808,7 +837,7 @@ for (const width of [320, 1280]) test(`a guest with a purchase left chooses betw
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   // A failed start keeps the page usable and points to the ordinary sign-in.
   await open.click();
-  await expect(page.getByText('Your account could not be opened from here. Return to PasoFi and choose Sign in.')).toBeVisible();
+  await expect(page.getByText('Your account did not open. Try again.')).toBeVisible();
   await open.click();
   await expect(page).toHaveURL(authorize);
   // The server keeps a live guest unless it is told otherwise, so this sign-in says that it leaves it.

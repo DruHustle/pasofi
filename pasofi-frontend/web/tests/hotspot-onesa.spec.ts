@@ -14,7 +14,7 @@ const canonical = 'https://pasofi.example.invalid';
 const state = 'h'.repeat(43);
 const authorize = 'https://auth.onesa.eu/authorize?state=' + state;
 const signInCheck = 'https://auth.onesa.eu/test';
-const guestNeedsInternet = 'Sign-in needs internet, and this phone isn’t online yet. Connect first, then sign in here to keep what you bought.';
+const guestNeedsInternet = 'Sign-in needs internet. Connect first, then sign in here.';
 const customerId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const capabilities = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: true,
   receiptPairing: false, staffSales: false, deliverySms: false, networkAccess: false, mobileCookies: false };
@@ -240,7 +240,7 @@ async function guestPortal(page: Page, { left = '0', signIn = true } = {}) {
 }
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
 
-// "Sign in or sign up" on the router page after the free minutes. The router lets the
+// "Sign up or sign in" on the router page after the free minutes. The router lets the
 // phone reach the sign-in page then, but nothing else.
 const routerLogin = 'https://login.pasofi.mobile.onesa.eu/login', nasId = '11111111-1111-4111-8111-111111111111', siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const routerLink = captive + '/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu&nas=' + nasId;
@@ -284,7 +284,6 @@ for (const viewport of [{ width: 414, height: 896 }, { width: 360, height: 740 }
   await page.goto(routerLink);
   await expect(page).toHaveURL(captive + '/connect#wifi');
   await expect(entry(page)).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText('Sign up if you are new, or sign in to use your bundle on this phone.', { exact: true })).toBeVisible();
   expect(await fits(page)).toBe(true);
   await entry(page).click();
   // Only the hotspot is remembered in this tab for the way back.
@@ -320,8 +319,7 @@ test('a guest with nothing left finds one way in behind the router page’s butt
   const calls = await afterFreeTime(page, { guest: true, left: '5000000000' });
   await page.goto(routerLink);
   await expect(entry(page)).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText('Sign up if you are new, or sign in to use your bundle on this phone.', { exact: true })).toBeVisible();
-  await expect(page.getByText('Buy a bundle to get back online.', { exact: false })).toBeVisible();
+  await expect(page.getByText(/^You have no (data|bundle) left\.$/)).toBeVisible();
   // The guest has nothing to connect with, so nothing is tried and the hotspot keeps waiting.
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
   expect(calls).toEqual({ starts: [], credentials: [], router: [] });
@@ -411,7 +409,7 @@ test('the saved hotspot waits while the list of hotspots cannot be loaded, and c
   await page.goto(routerLink);
   await entry(page).click();
   await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
-  await expect(page.getByRole('alert')).toHaveText('Hotspot locations could not be loaded. Try again to choose where to connect.');
+  await expect(page.getByRole('alert')).toHaveText('Hotspot locations could not be loaded.');
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
   expect(await pending(page)).toContain(nasId);
   // The button asks at once, and the page goes on asking by itself.
@@ -483,7 +481,7 @@ test('a guest on the Wi-Fi portal opens an existing account only when no bundle 
   // An unused bundle: the return page asks, and going back opens that bundle on the portal.
   await signIn();
   await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
-  await expect(page.getByRole('status')).toHaveText('You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
+  await expect(page.getByRole('status')).toHaveText('What you bought here without signing in cannot move to that account. If you sign in now, you lose it.');
   await expect(page.getByRole('main').getByRole('link')).toHaveText(['Back to my purchase', 'Sign in anyway']);
   await expect(page.getByRole('link', { name: 'Back to my purchase', exact: true })).toHaveAttribute('href', '/connect#wifi');
   expect(await fits(page)).toBe(true);
@@ -493,7 +491,8 @@ test('a guest on the Wi-Fi portal opens an existing account only when no bundle 
   await page.evaluate(() => { location.hash = '#usage'; });
   await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('1.000 GB');
-  await expect(page.locator('[data-entitlement-id="' + entitlementId + '"]')).toBeVisible();
+  // One bundle stands once on this page.
+  await expect(page.locator('.customer-bundle-list')).toHaveCount(0);
   expect(portal.signedIn).toBe(false);
 
   await signIn();
@@ -566,7 +565,7 @@ test('a guest who redeems on the Wi-Fi portal can keep the bundle by signing up,
   online = false;
   await page.goto(captive + '/#account');
   const account = page.getByRole('main');
-  await expect(account.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
+  await expect(account.getByText('Sign up to keep what you bought here.', { exact: true })).toBeVisible();
   await expect(page.locator('.customer-recovery-reminder')).toHaveCount(0);
   for (const name of ['Sign up or sign in', 'Forgot password?']) {
     await account.getByRole('button', { name, exact: true }).click();
@@ -591,7 +590,8 @@ test('signing up from the reminder on the Wi-Fi portal returns to the balance wi
   await expect(page).toHaveURL(captive + '/#usage');
   await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('1.000 GB');
-  await expect(page.locator('[data-entitlement-id="' + entitlementId + '"]')).toBeVisible();
+  // One bundle stands once on this page.
+  await expect(page.locator('.customer-bundle-list')).toHaveCount(0);
   // The bundle is safe in the account now, so nothing asks to keep it.
   await expect(reminder).toHaveCount(0);
   expect(await fits(page)).toBe(true);
@@ -618,7 +618,7 @@ test('signing up from Account on the Wi-Fi portal returns to Account', async ({ 
 test('the reminder stays away on the Wi-Fi portal when nobody can sign in there', async ({ page }) => {
   await redeem(page, await guestPortal(page, { signIn: false }));
   // The bundle can be used, and nothing asks for a sign-in that cannot happen.
-  await expect(page.getByText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Voucher redeemed. Its time starts when you first connect.', { exact: true })).toBeVisible();
   await expect(page.locator('.customer-recovery-reminder')).toHaveCount(0);
   await expect(page.getByText('Keep your bundle', { exact: false })).toHaveCount(0);
   await expect(page.getByText('Sign-in unavailable', { exact: true })).toHaveCount(0);
@@ -650,7 +650,7 @@ async function signedOutPortal(page: Page, headers: Record<string, string> = {},
   return calls;
 }
 // For somebody who bought nothing here. A guest reads the other message: the purchase is in this window.
-const needsInternet = 'Sign-in needs internet, and this phone isn’t online yet. Turn off Wi-Fi, open hotspot.pasofi.example.invalid in your browser with mobile data and sign in, then join PasoFi again. Vouchers work here without signing in.';
+const needsInternet = 'Sign-in needs internet. Turn off Wi-Fi, open hotspot.pasofi.example.invalid with mobile data and sign in. Then turn off mobile data and join PasoFi again.';
 
 test('the account button stays on PasoFi with a way forward while the router blocks the sign-in page', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -677,13 +677,23 @@ test('Sign in for staff can be pressed again when the staff page cannot be opene
   await page.route(captive + '/portal-api/staff/onesa/availability', route => route.fulfill({ json: { origin: canonical } }));
   let tries = 0;
   // The browser gives up and stays where it is, like a sign-in window that refuses the address.
-  await page.route(canonical + '/admin', route => { tries++; return route.abort('aborted'); });
+  await page.route(url => url.origin === canonical && url.pathname === '/admin', route => { tries++; return route.abort('aborted'); });
   await page.goto(captive + '/connect');
   await page.locator('footer').getByRole('button', { name: 'Staff sign-in', exact: true }).click();
   const staff = page.getByRole('region', { name: 'Staff workspace' }), signIn = staff.getByRole('button', { name: 'Sign in', exact: true });
   await signIn.click(); await expect.poll(() => tries).toBe(1);
   await expect(signIn).toBeEnabled({ timeout: 8_000 });
   await signIn.click(); await expect.poll(() => tries).toBe(2);
+});
+
+test('Sign in for staff on the Wi-Fi page hands the wish over, so that it is pressed only once', async ({ page }) => {
+  await signedOutPortal(page);
+  await page.route(captive + '/portal-api/staff/onesa/availability', route => route.fulfill({ json: { origin: canonical } }));
+  await page.route(url => url.origin === canonical && url.pathname === '/admin', route => route.fulfill({ contentType: 'text/html', body: '<h1>Synthetic staff page</h1>' }));
+  await page.goto(captive + '/connect#staff');
+  await page.getByRole('region', { name: 'Staff workspace' }).getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Synthetic staff page' })).toBeVisible();
+  expect(page.url()).toBe(canonical + '/admin#sign-in');
 });
 
 test('a slow sign-in host or an older security policy never stops sign-in', async ({ page }) => {
@@ -713,7 +723,7 @@ test('Account on the Wi-Fi portal shows a signed-out visitor only how customers 
   await expect(account.getByRole('button')).toHaveText(['Sign up or sign in', 'Forgot password?', 'Staff sign-in']);
   await expect(account.getByRole('link')).toHaveCount(0);
   await expect(page.getByRole('navigation', { name: 'More from your account' })).toHaveCount(0);
-  await expect(account.getByText('If you bought something here, sign up to keep it.', { exact: true })).toHaveCount(0);
+  await expect(account.getByText('Sign up to keep what you bought here.', { exact: true })).toHaveCount(0);
   expect(await fits(page)).toBe(true);
   // The rest is one tap away in the menu and at the foot of every page.
   await page.locator('.pf-footer').getByRole('link', { name: 'Privacy', exact: true }).click();

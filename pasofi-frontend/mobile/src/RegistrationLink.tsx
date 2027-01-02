@@ -49,7 +49,7 @@ export default function RegistrationLink({tab}:{tab:CustomerTab}) {
     if(!platform)return;
     event.preventDefault();
     void open();
-  }}>Sign up</a>{failed&&<span role="status">Sign-up could not open. Please try again.</span>}</>;
+  }}>Sign up</a>{failed&&<span role="status">Sign-up could not open. Try again.</span>}</>;
 }
 
 export function AccountClosureLink() {
@@ -62,6 +62,6 @@ export function AccountClosureLink() {
       setFailed(false);
       void Browser.open({url: href}).catch(() => setFailed(true));
     }}>Delete account</a>
-    {failed && <span role="status">The account closure page could not open. Please try again.</span>}
+    {failed && <span role="status">The account closure page could not open. Try again.</span>}
   </>;
 }

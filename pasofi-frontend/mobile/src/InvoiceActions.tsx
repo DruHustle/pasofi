@@ -8,16 +8,12 @@ import './invoices.css';
 type InvoiceScope = 'customer' | 'staff';
 type Verify = () => Promise<unknown>;
 const invoiceFailure = (error: unknown) => error instanceof ApiError && [404, 405, 501].includes(error.status)
-  ? 'Invoice PDFs are not available here yet.' : messageFor(error, 'The invoice PDF could not be loaded. Please try again.');
+  ? 'Invoices are not available here yet.' : messageFor(error, 'The invoice PDF could not be loaded. Try again.');
 
-export function InvoiceDeliveryFields({ value, onChange, disabled = false, emailEnabled = false, smsEnabled = false, downloadText }: {
+export function InvoiceDeliveryFields({ value, onChange, disabled = false, emailEnabled = false, smsEnabled = false }: {
   value: InvoiceDelivery; onChange: (value: InvoiceDelivery) => void; disabled?: boolean; emailEnabled?: boolean; smsEnabled?: boolean;
-  /** Replaces the promise of a copy in History, which only an account has. */
-  downloadText?: string;
 }) {
-  if (!emailEnabled && !smsEnabled && value.channel === 'download') {
-    return <p>{downloadText ?? 'Your paid invoice will be available in History.'}</p>;
-  }
+  if (!emailEnabled && !smsEnabled && value.channel === 'download') return null;
   return <div className="invoice-preference">
     <label>Invoice copy<select value={value.channel} disabled={disabled} onChange={event => onChange({ channel: event.target.value as InvoiceDelivery['channel'] })}>
       <option value="download">Download PDF</option>
@@ -30,7 +26,7 @@ export function InvoiceDeliveryFields({ value, onChange, disabled = false, email
       value={value.recipient ?? ''} placeholder={value.channel === 'email' ? 'you@example.com' : '+263…'}
       onChange={event => onChange({ ...value, recipient: event.target.value })}
     /></label>}
-    <small>{value.channel === 'download' ? downloadText ?? 'Your paid invoice stays in History. Download or share the PDF there.' : value.channel === 'email' ? 'Email PDF requested after payment. A copy stays with your receipt.' : 'Private SMS link requested after payment; valid for 7 days.'}</small>
+    {value.channel === 'sms' && <small>The link works for 7 days.</small>}
   </div>;
 }
 
@@ -71,7 +67,7 @@ export function InvoiceDownload({ scope, ownerKey, verify, invoice, saleId, orde
           method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': resendKey.current }, body: '{}', signal: controller.signal,
         });
         if (receipt.state !== 'queued') throw new Error('invalid_invoice_response');
-        if (current()) { setCanResend(false); resendKey.current = null; setMessage('Invoice resend queued to the original recipient.'); }
+        if (current()) { setCanResend(false); resendKey.current = null; setMessage('Invoice sent again.'); }
         return;
       }
       if (next === 'status') {
@@ -88,8 +84,8 @@ export function InvoiceDownload({ scope, ownerKey, verify, invoice, saleId, orde
       const blob = await apiPdf(`/api/${scope}/invoices/${found.id}/pdf`, { signal: controller.signal });
       await verify(); if (!current()) return;
       const result = await exportInvoicePdf(blob, invoiceFilename(found.number), controller.signal);
-      if (current()) setMessage(result === 'canceled' ? '' : result === 'shared' ? 'PDF opened in your device’s share controls.' : 'PDF download started.');
-    } catch (error) { if (current()) setMessage(next === 'status' && !(error instanceof ApiError && [401, 403].includes(error.status)) ? 'Delivery status is unavailable. The PDF is still available.' : next === 'resend' ? messageFor(error, 'Could not queue the invoice resend. Try again or download the PDF.') : invoiceFailure(error)); }
+      if (current()) setMessage(result === 'canceled' ? '' : result === 'shared' ? 'PDF opened.' : 'PDF download started.');
+    } catch (error) { if (current()) setMessage(next === 'status' && !(error instanceof ApiError && [401, 403].includes(error.status)) ? 'Delivery status is not available.' : next === 'resend' ? messageFor(error, 'The invoice could not be sent again. Try again or download it.') : invoiceFailure(error)); }
     finally { if (current()) { active.current = null; setAction(null); } }
   }
   return <span className="invoice-action"><button type="button" className="secondary invoice-button" disabled={disabled || busy} onClick={() => perform('pdf')} aria-label={invoice ? `${exportAction} invoice ${invoice.number}` : undefined}>{action === 'pdf' ? 'Loading PDF…' : exportAction === 'Save or share' ? 'Save or share PDF' : invoice ? 'PDF' : 'Invoice PDF'}</button>{(!invoice || invoice.requestedChannel !== 'download') && <button type="button" className="text-button invoice-status-button" disabled={disabled || busy} onClick={() => perform('status')} aria-label={invoice ? `Delivery status for invoice ${invoice.number}` : 'Invoice delivery status'}>{action === 'status' ? 'Checking…' : 'Delivery status'}</button>}{canResend && <button type="button" className="text-button" disabled={disabled || busy} onClick={() => perform('resend')}>Resend invoice</button>}{message && <small className="invoice-status" role="status">{message}</small>}</span>;
@@ -127,7 +123,7 @@ export function InvoiceHistory({ scope, ownerKey, verify, onRedeem, onViewReceip
     <div className="invoice-history-content">
       {message && <p className="invoice-status" role="status">{message}</p>}
       {busy && <p className="invoice-status" role="status">Loading invoices…</p>}
-      {loaded && invoices.length === 0 && <p className="invoice-status">No paid invoices are available for this account yet.</p>}
+      {loaded && invoices.length === 0 && <p className="invoice-status">No invoices yet.</p>}
       {invoices.length > 0 && <ul className="invoice-list">{invoices.map(item => <li key={item.id}>
         <div><strong>{item.number} · {money(item.totalMinor, item.currency)}</strong><small>{localDate(item.paidAt)}{item.simulation ? ' · Demo' : ''} · {invoiceDeliveryLabel(item.requestedChannel)}</small></div>
         {onViewReceipt && item.pairingId && item.saleId && <button type="button" className="secondary" disabled={redeeming} onClick={() => onViewReceipt(item.saleId!, item.pairingId!)}>View paid receipt</button>}
@@ -168,7 +164,7 @@ export function InvoiceLink() {
       const blob = await apiPdf('/api/invoice-downloads', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: link.token }), signal: controller.signal });
       if (!current()) return;
       const result = await exportInvoicePdf(blob, 'PasoFi-paid-invoice.pdf', controller.signal);
-      if (current()) setMessage(result === 'canceled' ? '' : result === 'shared' ? 'PDF opened in your device’s share controls.' : 'PDF download started. Keep your invoice private.');
+      if (current()) setMessage(result === 'canceled' ? '' : result === 'shared' ? 'PDF opened.' : 'PDF download started.');
     } catch (error) {
       if (current()) setMessage(error instanceof ApiError && [400, 404, 410].includes(error.status) ? 'This invoice link has expired or is unavailable. Ask the sender for a new copy.' : invoiceFailure(error));
     } finally { if (current()) { active.current = null; setBusy(false); } }

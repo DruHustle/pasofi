@@ -122,11 +122,11 @@ for (const back of [false, true]) test(`${back ? 'taking back' : 'giving'} witho
   }));
   await openAdminPage(page, 'Agent stock'); if (back) await takeBack(page); await agent(page).selectOption(tendai.staffId); await number(page, week).fill('10'); await number(page, back ? old : month).fill('2'); await reason(page).fill('Counted with the agent');
   await (back ? take(page) : give(page)).click();
-  await expect(result(page)).toHaveText('No answer yet. Send it again to see the result. It is counted once.');
+  await expect(result(page)).toHaveText('No answer yet. Send it again. It is counted once.');
   // Only the same request can follow, whatever page is opened in between.
   const notice = page.getByText(`No answer yet: ${back ? 'taking back ' : ''}10 of 5 GB · 7 days and 2 of ${back ? '3 GB · 7 days from' : '20 GB · 30 days for'} Tendai`, { exact: true });
   await expect(notice).toBeVisible(); await expect(agent(page)).toHaveCount(0); await expect(page.getByRole('radio', { name: 'Give stock' })).toBeDisabled(); expect(await savedOperations(page)).toHaveLength(1);
-  await again(page).click(); await expect(result(page)).toContainText('The service is temporarily unavailable.'); await expect(again(page)).toBeEnabled();
+  await again(page).click(); await expect(result(page)).toContainText('PasoFi did not answer.'); await expect(again(page)).toBeEnabled();
   await page.reload(); await openAdminPage(page, 'Overview'); await page.getByRole('listitem').filter({ hasText: 'One stock request has no answer yet' }).getByRole('button').click();
   await expect(notice).toBeVisible(); await again(page).click();
   await expect(result(page)).toHaveText(back ? 'Tendai now has: 20 of 5 GB · 7 days (10 taken back) 2 of 3 GB · 7 days (2 taken back)' : 'Tendai now has: 40 of 5 GB · 7 days (10 added) 2 of 20 GB · 30 days (2 added)');
@@ -184,10 +184,10 @@ test('without a connection nothing is sent or saved, and an ended access says so
   });
   await openAdminPage(page, 'Agent stock'); await agent(page).selectOption(tendai.staffId); await number(page, week).fill('10'); await reason(page).fill('Vouchers for the weekend');
   session = 'offline'; await give(page).click(); await expect(result(page)).toHaveText('Nothing was sent. Check your connection, then try again.'); await expect(number(page, week)).toHaveValue('10');
-  session = 403; await give(page).click(); await expect(page.locator('.admin-panel > .feedback')).toContainText('Your account is not allowed to do this.'); await expect(page.locator('.stock-form')).toHaveCount(0);
+  session = 403; await give(page).click(); await expect(page.locator('.admin-panel > .feedback')).toContainText('This account is not allowed to do this.'); await expect(page.locator('.stock-form')).toHaveCount(0);
   // What was typed is still there once the access is back.
   session = 'open'; await page.getByRole('button', { name: 'Refresh administration' }).click(); await expect(number(page, week)).toHaveValue('10');
-  session = 401; await give(page).click(); await expect(page.locator('.admin-panel > .feedback')).toContainText('Your session or verification has expired.');
+  session = 401; await give(page).click(); await expect(page.locator('.admin-panel > .feedback')).toContainText('Your sign-in has ended.');
   expect(stock.sent).toEqual([]); expect(await savedOperations(page)).toEqual([]);
 });
 

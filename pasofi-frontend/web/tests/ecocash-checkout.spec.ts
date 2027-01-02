@@ -40,7 +40,6 @@ test('EcoCash checkout sends the normalized payer number once and waits for serv
  await expect(number).toBeVisible();
  await expect(page.getByText('PasoFi never asks for your EcoCash PIN',{exact:false})).toBeVisible();
  await expect(page.getByLabel(/pin/i)).toHaveCount(0);
- await expect(page.getByRole('region',{name:'Two ways to pay with EcoCash'}).getByText('Available: choose EcoCash',{exact:false})).toBeVisible();
 
  await number.fill('12345');await page.getByRole('button',{ name: /^Continue to pay/ }).click();
  await expect(page.getByText('Enter the EcoCash number that will approve this payment',{exact:false})).toBeVisible();

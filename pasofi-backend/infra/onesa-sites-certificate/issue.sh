@@ -172,7 +172,8 @@ find_gateway() {
   gateway=$(docker ps --filter label=com.docker.compose.project=pamofi-production --filter label=com.docker.compose.service=gateway --format '{{.ID}}')
   case "$gateway" in ''|*[!0-9a-f]*) fail 'Expected exactly one running PasoFi gateway; its certificates stay as they are.';; esac
 }
-known_path() { case "$1" in /var/lib/onesa/pasofi-release-*|/home/ubuntu/pamofi/releases/*|/home/ubuntu/pamofi/production|/home/ubuntu/pamofi/production/*) [ ! -L "$1" ];; *) return 1;; esac; }
+# The release tool keeps its own settings file of a release in the home folder of root.
+known_path() { case "$1" in /var/lib/onesa/pasofi-release-*|/root/.local/share/pasofi-releases/*|/home/ubuntu/pamofi/releases/*|/home/ubuntu/pamofi/production|/home/ubuntu/pamofi/production/*) [ ! -L "$1" ];; *) return 1;; esac; }
 # The same rules as the renewal of the PasoFi certificate: the gateway is replaced only by an
 # identical one, from the files it was started with, and never during a release.
 prepare_compose() {

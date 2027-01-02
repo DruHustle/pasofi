@@ -2,8 +2,8 @@ import { notePurchase } from './purchase-notes';
 import type { DeviceProof } from './staff/staff-passkey';
 import { allowanceApiPath, allowanceContractVersion, decodeAllowanceResponse, isAllowanceRoute, observeAllowanceCapabilities } from './allowance-contract';
 export class ApiError extends Error {
-  /** `bundleId` names the bundle a stock request was refused for. */
-  constructor(public status: number, public code: string, public retryAfterMs?: number, public bundleId?: string) { super(code); }
+  /** `bundleId` names the bundle a stock request was refused for. `newerCode`: the customer’s newest code opens all their bundles. `guest`: this was a guest, who has an account now. */
+  constructor(public status: number, public code: string, public retryAfterMs?: number, public bundleId?: string, public newerCode = false, public guest = false) { super(code); }
 }
 
 export const hotspotPortal = import.meta.env.VITE_PASOFI_HOTSPOT_PORTAL === '1';
@@ -31,7 +31,7 @@ async function request<T>(path: string, init: RequestInit | undefined, read: (re
       const body = await response.json().catch(() => null);
       const retryAfter = response.headers.get('Retry-After');
       const delay = retryAfter ? /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now() : NaN;
-      throw new ApiError(response.status, typeof body?.error === 'string' ? body.error : 'request_failed', Number.isFinite(delay) && delay > 0 ? Math.min(delay, 300_000) : undefined, typeof body?.bundleId === 'string' ? body.bundleId : undefined);
+      throw new ApiError(response.status, typeof body?.error === 'string' ? body.error : 'request_failed', Number.isFinite(delay) && delay > 0 ? Math.min(delay, 300_000) : undefined, typeof body?.bundleId === 'string' ? body.bundleId : undefined, body?.newerCode === true, body?.guest === true);
     }
     return await read(response);
   } finally {
@@ -78,6 +78,8 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   catch { throw new ApiError(502, 'invalid_allowance_contract'); }
 }
 
+/** The answer was lost or the service was away for a moment, so the same request may well work later. */
+export const unanswered = (error: unknown) => error instanceof ApiError ? error.status >= 500 : error instanceof TypeError || (error as Error | undefined)?.name === 'AbortError';
 const readRetryDelaysMs = [600, 1_500], readRetryWindowMs = 12_000;
 /**
  * A read that quietly tries again before the customer sees an error. Phones drop
@@ -95,8 +97,7 @@ export async function readPatiently<T>(read: () => Promise<T>, unwanted: () => b
     try { return await read(); }
     catch (error) {
       const wait = readRetryDelaysMs[attempt];
-      const temporary = error instanceof ApiError ? error.status >= 500 : error instanceof TypeError || (error as Error | undefined)?.name === 'AbortError';
-      if (unwanted() || !temporary || wait === undefined || Date.now() - started + wait > readRetryWindowMs) throw error;
+      if (unwanted() || !unanswered(error) || wait === undefined || Date.now() - started + wait > readRetryWindowMs) throw error;
       await new Promise(resolve => setTimeout(resolve, wait));
       if (unwanted()) throw error;
     }

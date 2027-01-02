@@ -1,6 +1,6 @@
 /* Compact voucher redemption: one card, the code field first, no decorative ticket. */
 .customer-workspace .customer-voucher-card { display: block; max-width: 640px; padding: 18px 20px; }
-.customer-workspace .customer-voucher-form { display: grid; gap: 6px; }
+.customer-workspace .customer-voucher-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .customer-workspace .customer-voucher-form > label { font-size: 13px; font-weight: 700; line-height: 1.4; color: #103c35; }
 .customer-workspace .customer-voucher-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .customer-workspace .customer-voucher-input {
@@ -10,19 +10,21 @@
 }
 .customer-workspace .customer-voucher-input::placeholder { color: #8a9c94; font-weight: 500; letter-spacing: .5px; }
 .customer-workspace .customer-voucher-input:focus { outline: 2px solid #0070f2; outline-offset: 1px; border-color: #0070f2; }
-.customer-workspace .customer-voucher-row > .primary { flex: 0 0 auto; min-height: 48px; padding: 10px 18px; font-size: 14px; }
-/* Scanning comes first; the code is typed only where that is not possible. */
-.customer-workspace .customer-voucher-scan { display: grid; gap: 10px; }
-.customer-workspace .customer-voucher-scan > .primary { width: 100%; min-height: 52px; font-size: 16px; }
-.customer-workspace :is(.customer-voucher-scan, .customer-voucher-form) > .text-button { justify-self: start; min-height: 44px; }
-.customer-workspace .customer-voucher-help { margin: 2px 0 0; font-size: 13px; line-height: 1.5; color: #5c716a; }
+.customer-workspace .customer-voucher-row > button { flex: 0 0 auto; min-height: 48px; padding: 10px 18px; font-size: 14px; }
+/* Scanning comes first and its button keeps its place; the field for the code opens below it. */
+.customer-workspace .customer-voucher-scan { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.customer-workspace .customer-voucher-scan > :is(.primary, .secondary) { width: 100%; min-height: 52px; font-size: 16px; }
+.customer-workspace .customer-voucher-scan > .text-button { justify-self: start; min-height: 44px; }
+.customer-workspace .customer-voucher-no-camera { border-radius: 6px; }
+.customer-workspace .customer-voucher-no-camera h3 { margin: 0 0 4px; font-size: 16px; letter-spacing: 0; }
+.customer-workspace .customer-voucher-no-camera p { margin: 0; font-size: 14px; line-height: 1.5; color: #43614d; }
 .customer-workspace .customer-voucher-account { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin-top: 12px; padding-top: 8px; border-top: 1px solid #eef2ee; font-size: 13px; color: #43614d; }
 .customer-workspace .customer-voucher-card .customer-private-note { margin: 8px 0 0; font-size: 12px; }
 .customer-workspace .customer-voucher-paused { display: grid; gap: 12px; justify-items: start; }
 .customer-workspace .customer-voucher-paused .notice { margin: 0; }
 @media (max-width: 420px) {
   .customer-workspace .customer-voucher-card { padding: 16px; }
-  .customer-workspace .customer-voucher-row > .primary { flex-basis: 100%; }
+  .customer-workspace .customer-voucher-row > button { flex-basis: 100%; }
 }
 
 /* Section links wrap on wider screens instead of hiding the last items. */

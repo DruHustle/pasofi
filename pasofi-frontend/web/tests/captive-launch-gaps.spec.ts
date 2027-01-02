@@ -118,7 +118,7 @@ test('the voucher screen drops its account prompt when hotspot sign-in is unavai
   await answered;
   await expect(await voucherField(page)).toBeVisible();
   await expectNoSignInBox(page);
-  await expect(page.getByText('Want it on all your devices? Use an account before you redeem.', { exact: true })).toBeHidden();
+  await expect(page.getByText('Have an account? Sign in first.', { exact: true })).toBeHidden();
 });
 
 test('the sign-in box still shows on the hotspot once it is available', async ({ page }) => {
@@ -126,7 +126,7 @@ test('the sign-in box still shows on the hotspot once it is available', async ({
   await page.goto(origin + '/connect');
   await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
   await page.goto(origin + '/connect#voucher');
-  await expect(page.getByText('Want it on all your devices? Use an account before you redeem.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Have an account? Sign in first.', { exact: true })).toBeVisible();
   await expect(page.locator('.customer-voucher-account').getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
 });
 
@@ -174,7 +174,7 @@ test('card checkout on the hotspot explains it needs internet and creates no ord
   await page.goto(origin + '/connect#checkout?bundle=flex');
 
   await page.getByRole('button', { name: /^Continue to pay/ }).click();
-  await expect(page.getByText('Card payment needs internet access. Pay during your free welcome time, switch to mobile data, or buy a voucher from a PasoFi agent. No order was created and nothing was charged.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Card payment needs internet. Pay during your free minutes, with mobile data, or in cash with an agent. Nothing was charged.', { exact: true })).toBeVisible();
   expect(calls.orders).toBe(0);
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('pamofi.operation:')))).toEqual([]);
 });
@@ -202,7 +202,7 @@ test('the hotspot says how to bring a bundle that was bought elsewhere without a
   await page.goto(origin + '/connect#wifi');
   const box = page.locator('.pf-onesa-sign-in');
   await expect(box.getByRole('button', { name: 'Sign up or sign in', exact: true })).toBeEnabled();
-  await expect(box.getByText('Bought on the website or in the app without an account? Turn on mobile data, open it there and sign up. Then turn mobile data off and sign in here.', { exact: true })).toBeVisible();
+  await expect(box.getByText('Bought on the website or in the app? Sign up there, then sign in here.', { exact: true })).toBeVisible();
   await page.goto(origin + '/#account');
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
   await expect(page.getByText('Bought on the website or in the app', { exact: false })).toHaveCount(0);
@@ -213,7 +213,7 @@ test('the iPhone Wi-Fi window gives one way back to a bundle bought in Safari', 
   await portal(page, { handle: (route, path) => path === '/api/onesa/availability' ? json(route, { origin: null, hotspotOrigin: origin, signup: true }) : undefined });
   await page.goto(origin + '/connect#wifi');
   await expect(page.getByRole('button', { name: 'Copy link for Safari', exact: true })).toBeVisible();
-  await expect(page.locator('.pf-onesa-sign-in').getByText('Bought in the app without an account? Turn on mobile data, open it there and sign up. Then turn mobile data off and sign in here.', { exact: true })).toBeVisible();
+  await expect(page.locator('.pf-onesa-sign-in').getByText('Bought in the app? Sign up there, then sign in here.', { exact: true })).toBeVisible();
   await expect(page.getByText('Bought on the website', { exact: false })).toHaveCount(0);
   await context.close();
 });

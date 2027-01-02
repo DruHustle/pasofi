@@ -230,6 +230,7 @@ try{
     checkAccounting(result, `time-only ${status}`, {recorded});
   }
   const events = await readEvents();
+  assert.ok(!events.some(e=>e.result==='raw-octets'),'Raw octets must not reach the authority');
   assert.ok(events.some(e=>e.result==='pin-rejected'));assert.ok(events.some(e=>e.result==='received'&&e.nas==='nas_b'));assert.ok(events.some(e=>e.result==='received'&&e.nas==='nas_a'&&e.path==='/radius/accounting'));
   const timedEvents = events.filter(event => event.result === 'timed-accounting');
   assert.deepEqual(timedEvents, timedFrames.map(frame => ({result: 'timed-accounting', ...frame})));

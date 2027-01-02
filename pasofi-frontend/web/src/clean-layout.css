@@ -58,7 +58,7 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 
 /* Local switch (account sections, payment choice). Never scrolls sideways. */
 .pf-app .pf-segmented{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;width:100%;max-width:460px;margin:0 0 20px;padding:4px;background:#eaf0f6;border-radius:14px}
-.pf-app .pf-segmented button{min-width:0;min-height:42px;padding:8px 10px;border:0;border-radius:10px;background:transparent;color:#4a5d70;font-size:13px;font-weight:600;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.pf-app .pf-segmented button{min-width:0;min-height:42px;padding:8px 10px;border:0;border-radius:10px;background:transparent;color:#4a5d70;font-size:13px;font-weight:600;line-height:1.2;overflow-wrap:break-word;cursor:pointer}
 .pf-app .pf-segmented button:hover{color:#001a33}
 .pf-app .pf-segmented button[aria-current=page]{background:#fff;color:#001a33;box-shadow:0 1px 3px #001a3329}
 .pf-app .pf-segmented button:focus-visible{outline:2px solid #0070f2;outline-offset:2px}
@@ -100,8 +100,11 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 }
 
 
-/* Smallest phones: keep the brand line on one line. */
-@media (max-width:359px){.pf-app .pf-brand small{font-size:9px;white-space:nowrap}}
+/* Where only the letters grow, the line is shown whole or not at all: without room it wraps out of its own height. */
+.pf-app .pf-brand,.pf-app .pf-brand>span:last-child{min-width:0}
+.pf-app .pf-brand small{display:flex;flex-wrap:wrap;height:1.2em;line-height:1.2;overflow:hidden;white-space:nowrap}
+.pf-app .pf-brand small::before{content:'';width:1px;height:1.2em;margin-right:-1px}
+@media (max-width:359px){.pf-app .pf-brand small{font-size:9px}}
 /* Large text makes a phone's page this narrow: the account button matters more than the line. */
 @media (max-width:309px){.pf-app .pf-brand small{display:none}}
 
@@ -165,7 +168,6 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 .pf-app .customer-workspace fieldset + .primary{margin-top:16px}
 /* Readable hero and shortcut text on phones (nothing under 12px). */
 @media (max-width:599px){
-  .pf-app .pasofi-home-kicker{font-size:11px;letter-spacing:.08em}
   .pf-app .pasofi-home-hero .pf-button{font-size:14px;min-height:44px;padding:10px 16px}
   .pf-app :is(.pf-home,.pf-captive) .pf-quick-actions>button strong{font-size:12px;line-height:1.25}
 }
@@ -177,10 +179,7 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 .pf-app .pasofi-home-hero-photo{height:100%;min-height:0}
 .pf-app .pasofi-home-hero-photo img{object-position:center 30%}
 .pf-app .pasofi-home-hero-photo::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,#0a162800 25%,#0a1628b3 62%,#0a1628f2 100%)}
-.pf-app .pasofi-home-photo-note{display:none}
 .pf-app .pasofi-home-hero-copy{z-index:1;align-self:end;justify-content:flex-end;padding:20px 18px 18px;background:none}
-/* Small label as a solid pill (like Vodacom's offer tags): readable on any part of the photo. */
-.pf-app .pasofi-home-hero-copy .pasofi-home-kicker{display:inline-block;width:max-content;margin-bottom:10px;padding:5px 11px;border-radius:999px;background:#0070f2;color:#fff;font-size:11px;font-weight:800;letter-spacing:.08em;line-height:1.2;box-shadow:0 1px 2px #0a162840}
 .pf-app .pasofi-home-hero h1{font-size:38px;line-height:1.02;letter-spacing:-.035em;font-weight:800;margin:0 0 14px}
 .pf-app .pasofi-home-hero h1 em{color:#fff}
 .pf-app .pasofi-home-hero-copy>.pf-button{align-self:stretch;justify-content:center;min-height:50px;padding:12px 20px;border:0;border-radius:999px;background:#0070f2;color:#fff;font-size:16px;font-weight:700}
@@ -209,7 +208,7 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 :root{--pf-header-height:64px}
 .pf-app .pf-header{height:var(--pf-header-height);padding-top:0;padding-bottom:0;border-bottom:0;max-width:none}
 .pf-app .pf-brand{font-size:22px}
-.pf-app .pf-brand-mark{width:36px;height:36px;border-radius:11px;background:#0070f2;color:#fff}
+.pf-app .pf-brand-mark{flex:none;width:36px;height:36px;border-radius:11px;background:#0070f2;color:#fff}
 .pf-app .pf-header-tagline{display:none}
 @media (min-width:600px){:root{--pf-header-height:64px}.pf-app .pf-header{padding-left:24px;padding-right:24px}}
 /* The phone bar keeps its dark focus indicator on its light background even
@@ -224,7 +223,7 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
   .pf-app .pf-navigation>button{flex-direction:row;min-height:44px;padding:8px 18px;border-radius:999px;background:transparent;color:#e6ecf5;font-size:15px;font-weight:600}
   .pf-app .pf-navigation>button:hover{background:#ffffff1a;color:#fff}
   .pf-app .pf-navigation>button[aria-current=page]{background:#0070f2;color:#fff}
-  .pf-app .pf-navigation :is(.pf-nav-icon,.pf-nav-dot),.pf-app .pf-nav-title,.pf-app .pf-nav-note{display:none}
+  .pf-app .pf-navigation :is(.pf-nav-icon,.pf-nav-dot),.pf-app .pf-nav-title{display:none}
   .pf-app .pf-main{width:100%;max-width:1200px;margin-left:auto;margin-right:auto;padding:28px 32px 48px}
   .pf-app .pf-header{background:#0a1628}
 }
@@ -232,15 +231,11 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 /* Help in the header shows when it is the current screen. */
 .pf-app .pf-icon-button[aria-current=page]{background:#0070f2;color:#fff;border-radius:999px}
 
-/* "How paying with cash works": details tucked under the action. */
-.pf-app .customer-how{margin:14px 0 4px;border-top:1px solid #e1e7ef;padding-top:10px}
-.pf-app .customer-how>summary{display:flex;align-items:center;min-height:44px;color:#0057d9;font-weight:700;cursor:pointer}
-.pf-app .customer-how[open]>summary{margin-bottom:6px}
-/* The EcoCash notice follows the payment action with clear separation. */
-.pf-app .customer-payment-card .customer-ecocash-journeys{margin-top:28px;padding-top:20px;border-top:1px solid #e1e7ef}
 
 /* Keep the purchase action centered beside the stacked validity and allowance. */
 @media(max-width:699px){
   .pf-app .pf-catalogue:not(.pf-catalogue--preview,.pf-catalogue--compact,.pf-catalogue--hotspot) .pf-bundle-card:not(.pf-timed-card){grid-template-areas:"name price action" "data price action"}
   .pf-app .pf-catalogue--preview{--pf-bundle-card-height:196px}
 }
+/* On a wide screen the one button of the waiting bundle keeps the size of a button. */
+@media(min-width:760px){.pf-main .ready-bundle button{flex:0 1 280px}}

@@ -40,10 +40,10 @@ export default function EcoCashPay({ payment, busy, submit, copy, support }: {
       <button className="primary" disabled={busy}>{busy ? 'Sending…' : 'Send code'}</button>
     </div>
     {problem && <p className="ecocash-problem" role="alert">{problem}</p>}
-    <small id="ecocash-code-help">Type the code, or paste the whole message: only the code is sent. PasoFi never asks for your PIN.</small>
+    <small id="ecocash-code-help">You can paste the whole message. PasoFi never asks for your PIN.</small>
   </form>;
   if (payment.state === 'to_check') return <div className="ecocash-pay" role="status">
-    <p><strong>We are checking your payment.</strong> Your bundle is added here by itself. You can leave this page and come back.</p>
+    <p><strong>We are checking your payment.</strong></p>
     <p className="ecocash-sent"><span>Approval code</span><strong>{payment.code}</strong>{payment.submittedAt && <small>Sent {localDate(payment.submittedAt)}</small>}</p>
     <small>{checked} Keep your EcoCash message until your bundle is added.</small>
   </div>;
@@ -51,7 +51,7 @@ export default function EcoCashPay({ payment, busy, submit, copy, support }: {
   if (payment.state === 'not_found') return <div className="ecocash-pay">
     <p role="status">{payment.reason === 'wrong_amount' ? <><strong>The payment we found was less than {amount}.</strong> Do not pay again; contact us and we will sort it out.</>
       : payment.reason === 'code_used' ? <><strong>This code was already used for another bundle.</strong> Check the code in your EcoCash message.</>
-      : <><strong>We could not find a payment with this code.</strong> Check the code in your EcoCash message.</>}</p>
+      : <><strong>No payment was found with this code.</strong> Check the code in your EcoCash message.</>}</p>
     {payment.reason !== 'wrong_amount' && (payment.submissionsLeft > 0 ? form : <p>You have used all your tries for this order.</p>)}
     {contact}
   </div>;

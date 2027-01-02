@@ -120,7 +120,7 @@ for (const at of ['the hotspot', 'no hotspot'] as const) test(`its Connect butto
   if (at === 'the hotspot') await page.addInitScript(nas => localStorage.setItem('pasofi.hotspotLinked.v1', JSON.stringify({ nas, at: Date.now() })), point.nasId);
   await page.goto('/#history'); await popUp(page).getByRole('button', { name: 'Connect to Wi-Fi' }).click();
   if (at === 'the hotspot') { await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 20_000 }); expect(asked).toEqual([point.nasId]); return; }
-  await expect(page).toHaveURL(/#wifi$/); await expect(page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
+  await expect(page).toHaveURL(/#wifi$/); await expect(page.getByRole('main').getByRole('button', { name: 'Connect now', exact: true })).toBeEnabled({ timeout: 15_000 });
   await page.waitForTimeout(1_000); expect(asked).toEqual([]); await expect(page.locator('.network-automatic, .feedback')).toHaveCount(0);
 });
 
@@ -129,7 +129,7 @@ test('an end held back while the customer connects is not told once the next bun
   await page.goto('/#wifi'); await settled(page, state); await expect(popUp(page)).toBeHidden();
   const now = new Date().toISOString(), later = new Date(Date.now() + 86400_000).toISOString(); state.end = { running: true, ended: null };
   await page.route('**/api/usage*', route => json(route, { ...usageSnapshot('0'), connectivity: 'recent_accounting', session: { grantId: '33333333-3333-4333-8333-333333333333', entitlementId, siteId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', nasId: null, state: 'active', connected: true, issuedAt: now, deadline: later, lastAccountingAt: now, reservedBytes: '0', chargedBytes: '0', reservationOutstandingBytes: '0', disconnectRequested: false, accountingAnomaly: false, accountingStale: false } }));
-  await page.getByRole('button', { name: 'Check connection' }).click(); await expect(page.locator('.connection-state')).toHaveText('Connected');
+  await page.getByRole('button', { name: 'Check connection' }).click(); await expect(page.locator('.connection-state')).toHaveText('Your bundle is in use');
   // Nothing asks the service on the way to Home, so only the balance can have taken the news back.
   const asked = state.asked; await page.evaluate(() => { location.hash = 'home'; }); await expect(page.locator('.connection-state')).toHaveCount(0);
   await expect(popUp(page)).toBeHidden(); expect(state.asked).toBe(asked);
@@ -195,7 +195,7 @@ test('visitors and staff are never asked about, and a refusal stays silent', asy
 
 test('paused vouchers are not offered', async ({ page }) => {
   await service(page, { running: false, ended: ended() }, { vouchers: false });
-  await page.goto('/'); await expect(popUp(page)).toContainText('Buy another bundle to get back online.');
+  await page.goto('/'); await expect(popUp(page).getByRole('button', { name: 'Buy another bundle' })).toBeVisible();
   await expect(popUp(page).getByRole('button', { name: 'Redeem voucher' })).toHaveCount(0);
 });
 

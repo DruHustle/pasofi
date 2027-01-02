@@ -55,7 +55,7 @@ export default function UseRecoveryKey({ opened, close }: { opened: () => void; 
         : reason.status === 429 ? 'Too many tries. Wait a minute, then try again.'
         : reason.code === 'onesa_sign_in_required' ? 'This key cannot open the account. Open Account and sign in with your email and password.'
         : reason.status === 400 || reason.status === 401 ? 'The reference and key do not match. Check both and try again.'
-        : 'Your account could not be opened right now. Nothing was changed. Please try again.');
+        : 'Your account could not be opened right now. Nothing was changed. Try again.');
     } finally { if (mounted.current) setBusy(false); }
   }
   const submit = (event: FormEvent) => { event.preventDefault(); if (!busy) void open(false); };
@@ -63,13 +63,12 @@ export default function UseRecoveryKey({ opened, close }: { opened: () => void; 
     <div className="purchase-head"><h2 id="use-recovery-key-heading" ref={heading} tabIndex={-1}>Use a recovery key</h2><button type="button" className="close-button" onClick={close} aria-label="Close recovery key">×</button></div>
     {signedIn ? <><p role="status">{signedIn === 'opened' ? 'Your account is open, but the connection dropped. Open Account to continue.' : 'You are already signed in here. To open another account, sign out in Account first.'}</p>
       <button type="button" className="primary" onClick={opened}>Open Account</button></>
-    : <><p>Enter the account reference and recovery key you saved while you were signed in. You can paste both at once.</p>
-    <form onSubmit={submit} className="form-grid">
+    : <form onSubmit={submit} className="form-grid">
       <label>Account reference<input autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} required maxLength={300} value={accountReference} onChange={event => enter(event.target.value, setReference)} /></label>
       <label>Recovery key<input autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} required maxLength={300} value={recoveryKey} onChange={event => enter(event.target.value, setKey)} /></label>
       {error && <p role="alert">{error}</p>}
       {leaving ? <div className="notice" role="alert"><p ref={question} tabIndex={-1}>You bought something here without signing in. If you open another account, you can no longer reach that purchase.</p><div className="purchase-actions"><button type="button" className="secondary" onClick={close}>Keep my purchase</button><button type="button" className="secondary" disabled={busy} onClick={() => void open(true)}>Open the account anyway</button></div></div>
         : <button className="primary" type="submit" disabled={busy}>{busy ? 'Opening your account…' : 'Open my account'}</button>}
-    </form></>}
+    </form>}
   </section>;
 }

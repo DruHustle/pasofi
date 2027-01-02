@@ -113,7 +113,6 @@ test('a guest with a bundle goes back to it, or signs in anyway and leaves it be
   await page.goto('/#usage');
   await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
-  await expect(page.locator(`[data-entitlement-id="${held(0).id}"]`)).toBeVisible();
   // Still the same guest: nothing was signed in, ended or given up.
   expect(calls.signedIn).toBe(false);
   expect(calls.mutations).toEqual([]);
@@ -169,12 +168,12 @@ test('a visitor who becomes a guest in another tab during the sign-in signs in a
   // Finishing this sign-in would take the browser away from the new bundle.
   await proceed(page).click();
   await expect(page.getByRole('heading', { name: 'Please sign in again', exact: true })).toBeVisible();
-  await expect(page.getByRole('status')).toHaveText('Something changed on this device while you were signing in. Nothing is lost. Return to PasoFi and sign in once more.');
+  await expect(page.getByRole('status')).toHaveText('Something changed on this device while you were signing in.');
   await expect(page.getByRole('main').getByRole('link')).toHaveText(['Return to PasoFi']);
   expect(calls.signedIn).toBe(false);
   await page.getByRole('link', { name: 'Return to PasoFi', exact: true }).click();
   await expect(page).toHaveURL(/\/#account$/);
-  await expect(page.getByText('If you bought something here, sign up to keep it.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Sign up to keep what you bought here.', { exact: true })).toBeVisible();
 
   // The second sign-in knows about the guest, and asks before anything is given up.
   await signIn(page);
@@ -183,7 +182,7 @@ test('a visitor who becomes a guest in another tab during the sign-in signs in a
   await page.getByRole('link', { name: 'Back to my purchase', exact: true }).click();
   await expect(page).toHaveURL(/\/#wifi$/);
   await page.goto('/#usage'); await redeemed(page);
-  await expect(page.locator(`[data-entitlement-id="${held(0).id}"]`)).toBeVisible();
+  await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
   expect(calls.starts.slice(1)).toEqual([{ returnTo: '/#account', claimGuest: true, signup: true }]);
   expect(calls.completions).toEqual([{ code: 'fixture', state: '1'.repeat(43) }, { code: 'fixture', state: '2'.repeat(43) }]);
   expect(calls.signedIn).toBe(false);

@@ -32,8 +32,25 @@ test('malformed catalogue recovers with Retry and an unpublished catalogue has a
   await page.getByRole('button', { name: 'Retry bundles' }).click();
   await expect(page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' })).toBeEnabled();
   empty = true; await page.reload();
-  await expect(page.getByText('No bundles are published yet. Check back when PasoFi launches.')).toBeVisible();
+  await expect(page.getByText('No bundles are on sale yet.')).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+for (const told of [true, false]) test(`a bundle list that was lost comes back by itself ${told ? 'as soon as the phone is online again' : 'although the phone never says that it was offline'}`, async ({ page }) => {
+  await page.clock.install(); let down = true, reads = 0;
+  await mockApi(page, async (route, path) => {
+    if (path !== '/api/bundles') return false;
+    reads++; await (down ? route.abort('failed') : json(route, { products: [bundle], candidate: true })); return true;
+  });
+  await page.goto('/'); const retry = page.getByRole('button', { name: 'Retry bundles' }), buy = page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' });
+  await expect(async () => { await page.clock.runFor(1_000); await expect(retry).toBeVisible({ timeout: 200 }); }).toPass({ timeout: 15_000 });
+  // While the line is away it is asked for now and then, without the page flickering.
+  const before = reads, button = await retry.elementHandle(); await page.clock.runFor(21_000); await expect.poll(() => reads).toBe(before + 1);
+  await expect(retry).toBeVisible(); expect(await button!.evaluate(element => element.isConnected)).toBe(true);
+  down = false; await (told ? page.evaluate(() => dispatchEvent(new Event('online'))) : page.clock.runFor(21_000));
+  await expect(buy).toBeEnabled(); await expect(retry).toHaveCount(0);
+  // With a good list nobody is asked any more.
+  const good = reads; await page.clock.runFor(60_000); expect(reads).toBe(good);
 });
 
 test('read-only help searches reviewed answers and never sends the typed question', async ({ page }) => {
@@ -45,7 +62,7 @@ test('read-only help searches reviewed answers and never sends the typed questio
   await expect(page.locator('summary').filter({ hasText: 'What data counts?' })).toBeVisible();
   await expect(page.locator('summary').filter({ hasText: 'How do I sign out?' })).toHaveCount(0);
   await page.getByLabel('Find a quick answer').fill('secret-not-to-transmit');
-  await expect(page.getByText(/No reviewed answer matches/)).toBeVisible();
+  await expect(page.getByText(/No answer matches/)).toBeVisible();
   expect(requests.some(url => url.includes('secret-not-to-transmit') || url.includes('uploads'))).toBe(false);
 });
 
@@ -88,7 +105,7 @@ test('a finished sign-in cannot claim success when the browser rejects or swaps 
     answer = next;
     await page.goto('/onesa-callback.html?code=fixture&state=' + state);
     await expect(page.getByRole('heading', { name: 'Sign-in could not be confirmed' })).toBeVisible();
-    await expect(page.getByRole('status')).toHaveText('Return to PasoFi and open Account. If you are not signed in, try again.');
+    await expect(page.getByRole('status')).toHaveText('Open Account. If you are not signed in, try again.');
     await expect(page.getByRole('link', { name: 'Return to PasoFi', exact: true })).toHaveAttribute('href', '/#account');
     await expect(page).toHaveURL(/\/onesa-callback\.html$/);
   }
@@ -150,7 +167,7 @@ test('failed signout preserves the account view; successful signout clears only 
   expect(await page.evaluate(() => sessionStorage.getItem('pamofi.orderRetry:test'))).toBe('private');
   await expect(page.getByRole('heading', { name: 'Your demo access' })).toBeVisible();
   fail = false; await page.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await expect(page.getByText('Signed out of this device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('You are signed out.', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Your demo access' })).toHaveCount(0);
   expect(await page.evaluate(() => sessionStorage.getItem('pamofi.orderRetry:test'))).toBeNull();
   expect(await page.evaluate(() => sessionStorage.getItem('unrelated.preference'))).toBe('keep');
@@ -200,7 +217,7 @@ test('opening access without a session does not silently create a replacement ac
   });
   await page.goto('/'); await page.getByRole('button', { name: 'My demo access' }).click();
   await expect(page.getByRole('alert')).toContainText('There is no active demo session');
-  await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0);
+  await expect(page.locator('.purchase').getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0);
   expect(creations).toBe(0);
 });
 
@@ -245,10 +262,9 @@ test('service banner reflects disabled, demo and unavailable capabilities withou
     return true;
   });
   await page.goto('/#bundles');
-  await expect(page.locator('.demo')).toContainText('SERVICE IN PREPARATION');
-  await expect(page.locator('.demo')).toContainText('Purchases and connections are not yet available');
+  await expect(page.locator('.demo')).toHaveText('Purchases and Wi-Fi are not available yet.');
   state = 'demo'; await page.reload();
-  await expect(page.locator('.demo')).toContainText('DEMONSTRATION');
+  await expect(page.locator('.demo')).toHaveText('Demonstration. Purchases and Wi-Fi are not available yet.');
   state = 'unavailable'; await page.reload();
-  await expect(page.locator('.demo')).toContainText('SERVICE STATUS UNAVAILABLE');
+  await expect(page.locator('.demo')).toContainText('PasoFi could not be reached.');
 });

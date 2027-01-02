@@ -116,7 +116,7 @@ test('an SMS sale found by a search shows its message status, and more pages can
     return false;
   });
   await openSales(page); await find(page, buyer); await expectAnswer(page, '1+ purchases found.');
-  await found(page).getByRole('button', { name: 'SMS status' }).click(); await expect(found(page).getByRole('region', { name: 'SMS status' })).toContainText('Submitted; delivery not yet confirmed');
+  await found(page).getByRole('button', { name: 'SMS status' }).click(); await expect(found(page).getByRole('region', { name: 'SMS status' })).toContainText('Sent, not confirmed yet');
   await page.getByRole('button', { name: 'Show more purchases' }).click();
   await expect(found(page).locator(':scope > li')).toHaveCount(2); await expect(page.getByRole('button', { name: 'Show more purchases' })).toHaveCount(0); expect(offsets).toEqual([0, 50]);
 });
@@ -136,11 +136,11 @@ test('nothing found and an address search that could not compare everything say 
   await find(page, 'PFI-999'); await expectAnswer(page, 'Nothing found. Check the number and try again.');
   // The number can be right: this card was printed but never activated.
   await find(page, '7k3q 999'); await expectAnswer(page, 'Nothing found. Check the number. A card that is not activated yet has no sale.');
-  await find(page, buyer); await expectAnswer(page, 'Nothing found. An email address is only known when the invoice was sent to it. Try the card or invoice number.');
+  await find(page, buyer); await expectAnswer(page, 'Nothing found. Try the card or invoice number.');
   searchIncomplete = true;
-  await find(page, buyer); await expectAnswer(page, 'Nothing found in the newest purchases. For an older one, use its card or invoice number.');
+  await find(page, buyer); await expectAnswer(page, 'Nothing found in the newest purchases. For older ones, use the card or invoice number.');
   hit = true;
-  await find(page, buyer); await expectAnswer(page, '1 purchase found. Older ones may be missing. Use a card or invoice number to find them.');
+  await find(page, buyer); await expectAnswer(page, '1 purchase found. For older ones, use the card or invoice number.');
 });
 
 for (const { name, status, error, text } of [
@@ -148,7 +148,7 @@ for (const { name, status, error, text } of [
   { name: 'too many searches', status: 429, error: 'rate_limited', text: 'Too many searches. Wait a minute, then search again.' },
   { name: 'a service that cannot answer', status: 503, error: 'service_unavailable', text: 'PasoFi can’t answer right now. Wait a minute, then search again.' },
   { name: 'an old sign-in check', status: 428, error: 'staff_mfa_required', text: 'Verify your staff sign-in, then search again.' },
-  { name: 'a conflict', status: 409, error: 'version_conflict', text: 'This record changed while you were reviewing it. Refresh and review the current details.' },
+  { name: 'a conflict', status: 409, error: 'version_conflict', text: 'This has changed meanwhile. Refresh, then check it again.' },
   { name: 'no connection', status: 0, error: '', text: 'No answer. Check your connection, then search again.' },
 ]) test(`${name} is told apart from nothing found`, async ({ page }) => {
   // One of the two lists answers: half an answer must never read as "nothing found".
@@ -213,7 +213,7 @@ test('purchases found leave the screen when the sign-in has ended before a recei
   await open(page, admin, (route, path) => ended && path === '/api/staff/session' ? respond(route, { error: 'unauthorized' }, 401) : false);
   await openSales(page); await find(page, serial); await expect(found(page).locator(':scope > li')).toHaveCount(2);
   ended = true; await found(page).getByRole('button', { name: 'View receipt' }).click();
-  await expect(page.getByRole('button', { name: 'Sign in again' })).toBeFocused(); await expect(page.getByText('Your session or verification has expired. Sign in again to continue.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign in again' })).toBeFocused(); await expect(page.getByText('Your sign-in has ended. Sign in again.')).toBeVisible();
   await expect(found(page)).toHaveCount(0); await expect(page.getByText('Cash with Tendai at Kuwadzana')).toHaveCount(0);
 });
 
@@ -230,7 +230,7 @@ test('an agent finds one of their own sales under Recent sales, with the usual a
   await expect(field(page)).toHaveAccessibleDescription('Card number or invoice number');
   const list = page.locator('.sale-list > li'); await expect(list).toHaveCount(2); await expect(list.nth(0)).toContainText(`Kuwadzana · Card ${serial}`);
   // Only an administrator may search by address, so it is not even sent.
-  await find(page, buyer); await expectAnswer(page, 'Only an administrator can search by email. Type the card or invoice number.'); expect(asked).toEqual([]);
+  await find(page, buyer); await expectAnswer(page, 'Type the card or invoice number. Only administrators can search by email.'); expect(asked).toEqual([]);
   await find(page, serial); await expectAnswer(page, '1 sale found.'); expect(asked).toEqual([{ search: serial, limit: 50, offset: 0 }]);
   await expect(list).toHaveCount(1); await expect(list.getByRole('button', { name: /refund/i })).toBeVisible();
   await list.getByRole('button', { name: 'View receipt' }).click(); await expect(list).toContainText(`Card ${serial}`); await expect(list.locator('.sale-opened, .private-receipt').first()).toBeVisible();
@@ -277,8 +277,8 @@ test('a card sold by an agent who has left still names them', async ({ page }) =
 
 for (const { name, status, error, text } of [
   { name: 'unknown', status: 404, error: 'card_not_found', text: 'This card wasn’t recognised. Scan it again or enter the voucher code printed on it.' },
-  { name: 'closed to this sign-in', status: 401, error: 'unauthorized', text: 'Your session or verification has expired. Sign in again to continue.' },
-  { name: 'not allowed', status: 403, error: 'forbidden', text: 'Your account is not allowed to do this. If it should be, ask PasoFi or your administrator.' },
+  { name: 'closed to this sign-in', status: 401, error: 'unauthorized', text: 'Your sign-in has ended. Sign in again.' },
+  { name: 'not allowed', status: 403, error: 'forbidden', text: 'This account is not allowed to do this. Ask PasoFi.' },
   { name: 'waiting for the sign-in check', status: 428, error: 'staff_mfa_required', text: 'Verify your staff sign-in, then check the card again.' },
   { name: 'unreadable for now', status: 503, error: 'service_unavailable', text: 'PasoFi can’t answer right now. Wait a minute, then check the card again.' },
   { name: 'asked for offline', status: 0, error: '', text: 'No answer. Check your connection, then check the card again.' },
@@ -286,7 +286,7 @@ for (const { name, status, error, text } of [
   await open(page, admin, async (route, path) => { if (path !== '/api/staff/voucher-cards/lookup') return false; if (!status) { await route.abort(); return true; } return respond(route, { error }, status); });
   await openSales(page, 'Voucher cards');
   const entry = checkCard(page).getByLabel('Or type the 16-character code'), check = checkCard(page).getByRole('button', { name: 'Check code' }), answer = checkCard(page).getByRole('status');
-  await entry.fill(serial); await check.click(); await expect(answer).toHaveText('That is the number of the card. Type the 16-character code printed below it, or find its purchase under Sales.');
+  await entry.fill(serial); await check.click(); await expect(answer).toHaveText('That is the card’s number. Type the 16-character code below it, or find its purchase under Sales.');
   await entry.fill(code); await expect(answer).toHaveCount(0); await check.click();
   await expect(answer).toHaveText(text);
   await expect(checkCard(page).getByRole('button', { name: 'Open this sale' })).toHaveCount(0);
@@ -294,18 +294,20 @@ for (const { name, status, error, text } of [
 
 test('an agent opens the sale of a card they already sold', async ({ page }) => {
   let receipts = 0;
-  await open(page, agent, async (route, path) => { if (!path.endsWith('/receipt')) return false; if (!receipts++) { await route.abort(); return true; } return false; });
-  await enterCode(page, code); await expect(page.getByText(`Card ${serial} is already activated. Don’t take payment for it again.`)).toBeVisible();
+  await open(page, agent, async (route, path) => { if (!path.endsWith('/receipt')) return false; if (!receipts++) { await route.abort(); return true; } return respond(route, { receipt: { sale: sale(), voucher: { id: 'voucher', code: null, state: 'redeemed' } } }); });
+  await enterCode(page, code); await expect(page.getByText(`Card ${serial} is already activated. Don’t take payment for it again.`, { exact: true })).toBeVisible();
   const openSale = page.getByRole('button', { name: 'Open this sale' }); await openSale.click();
   await expect(page.locator('.card-scan-actions .feedback')).toHaveCount(2); await openSale.click();
   await expect(page.locator('.private-receipt')).toContainText(`Card ${serial}`);
+  // Only here is it known that the card was used, so only here the way back is named.
+  await expect(page.locator('.private-receipt')).toContainText('Used.'); await expect(page.locator('.private-receipt')).toContainText('The customer enters the same code again. With an account, they only sign in.');
   // A new code starts afresh.
   await codeEntry(page).fill('ABCD'); await expect(openSale).toHaveCount(0);
 });
 
 test('a card another agent sold only says that it is activated', async ({ page }) => {
   await open(page, agent, (route, path) => path === '/api/staff/voucher-cards/lookup' ? respond(route, card()) : false);
-  await enterCode(page, code); await expect(page.getByText(`Card ${serial} is already activated. Don’t take payment for it again.`)).toBeVisible(); await expect(page.getByRole('button', { name: 'Open this sale' })).toHaveCount(0);
+  await enterCode(page, code); await expect(page.getByText(`Card ${serial} is already activated. Don’t take payment for it again.`, { exact: true })).toBeVisible(); await expect(page.getByRole('button', { name: 'Open this sale' })).toHaveCount(0);
 });
 
 test('a sale made with a card is named by its number in the administrator’s list, others as before', async ({ page }) => {
@@ -319,6 +321,18 @@ test('an invoice offers its email status to staff only once it is known to have 
   await expect(list.nth(0).getByRole('button', { name: /status/i })).toHaveCount(0); await expect(list.nth(1).getByRole('button', { name: 'Invoice email status for PFI-0000000124' })).toHaveText('Invoice email status');
   await page.getByRole('button', { name: 'Agents’ cash sales', exact: true }).click(); await page.getByRole('button', { name: 'View receipt' }).first().click();
   await expect(page.locator('.private-receipt .invoice-action')).toBeVisible(); await expect(page.locator('.private-receipt').getByRole('button', { name: /status/i })).toHaveCount(0);
+});
+
+for (const width of [390, 375, 320]) test(`a whole invoice number can be read in the search on a phone of ${width} px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 740 }); await open(page, agent); await openAgentSection(page, 'Recent sales');
+  const button = searchBox(page).getByRole('button', { name: 'Find', exact: true }); await field(page).fill('PFI-00000001234567');
+  expect(await field(page).evaluate((input: HTMLInputElement) => input.scrollWidth - input.clientWidth)).toBe(0);
+  const above = (await field(page).boundingBox())!, below = (await button.boundingBox())!; expect(below.y).toBeGreaterThanOrEqual(above.y + above.height); expect(Math.abs(below.width - above.width)).toBeLessThan(2); expect(below.height).toBeGreaterThanOrEqual(44);
+  expect(await noSidewaysScroll(page)).toBe(0);
+});
+test('on a wide screen Find stands beside the field', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 }); await open(page, admin); await openSales(page);
+  const input = (await field(page).boundingBox())!, button = (await searchBox(page).getByRole('button', { name: 'Find', exact: true }).boundingBox())!; expect(button.x).toBeGreaterThan(input.x + input.width); expect(Math.abs(button.y - input.y)).toBeLessThan(6);
 });
 
 for (const width of [360, 320]) test(`the search, its results and the card check fit a ${width} px phone`, async ({ page }) => {

@@ -13,6 +13,42 @@ Run only with the owner's authorization and a qualified private router/RADIUS tr
 6. Attempt unauthorized NAS, invalid/expired/consumed voucher and unsupported authentication paths; verify rejection and absence of unintended access.
 7. Record timestamps, device/site IDs, evidence and any exceptions without recording passwords, voucher codes or customer recovery credentials. Repeat on actual iOS and Android devices before qualifying native cookie behaviour.
 
+### Coming back online, at both sites
+
+After the [new router pages](../pasofi-routeros/portal/welcome/README.md) and the [known phones settings](../pasofi-routeros/portal/known-phones/README.md) are installed at a site, and [that site's switch on the server](../pasofi-routeros/portal/known-phones/README.md#the-switch-on-the-server) is `on`, after [some days of `learn`](../pasofi-routeros/portal/known-phones/README.md#the-order-at-a-site). One Android phone (a Xiaomi if possible) and one iPhone, mobile data off, a small bundle each. Write down what happened at each site; one site does not stand for the other.
+
+| # | What to do | What passes |
+| --- | --- | --- |
+| 1 | Redeem a voucher on the website and connect | The PasoFi page with the usage stays open. Where a phone closes the sign-in window by itself, `login.pasofi.mobile.onesa.eu` in its browser shows data left and the end date. |
+| 2 | Walk away for five minutes with the screen off, and come back | Online again without any page. |
+| 3 | Pull the router's plug for a minute (owner there) | When the line is back, online again within about two minutes, without a page. |
+| 4 | Tap Disconnect, leave the Wi-Fi and join again | Not online by itself. The page says the bundle is waiting, and Connect works. |
+| 5 | Use a small bundle up with the PasoFi page open | The pop-up **Your bundle is used up** appears. |
+| 6 | The same with every window closed, then open the sign-in page | The same pop-up comes before the free time. Free time starts only after a tap. |
+| 7 | Buy a second bundle before the first has ended, and use the first up | The page offers the next bundle, and one tap starts it. |
+| 8 | Sign out on the website, on every phone that is signed in with this bundle. Another time: use a bundle for one phone on a second phone | The first phone no longer comes back, by itself or with a tap. |
+| 9 | Join with a phone that was never there | Its free time starts after about four to five seconds, without an error page. |
+| 10 | Where the [free time follows the line](../pasofi-routeros/portal/free-time/README.md): start it while the router's limit is 2 minutes, and another phone while it is 10 | Each countdown starts at that number, and the connection ends with it. |
+| 11 | Bring a phone that is known at the other site | The first connection here needs the usual sign-in. After that, this site knows it. With a bundle for one phone the other site no longer does; with one for more phones both do. |
+| 12 | On a phone that came back online by itself, open PasoFi's website and connect the bundle again there, also with **Move my Wi-Fi to this phone** | A PasoFi page opens, and the phone is online. RouterOS's own page ("Internet hotspot - Log in") does not appear. |
+
+### Several phones on one bundle, at both sites
+
+After [`PASOFI_PHONES_PER_BUNDLE`](SEVERAL_PHONES_PER_BUNDLE.md) is `on`. Three phones, one test customer, a bundle for two phones
+and one for three. Write down the time of each step.
+
+| # | What to do | What passes |
+| --- | --- | --- |
+| 1 | Connect two phones with the bundle for two | Both are online, and each page says that two phones may use it. |
+| 2 | Connect the third phone | The router's page says that the bundle is in use on two phones, and offers to move it. |
+| 3 | Tap **Move my Wi-Fi to this phone** there | The third phone is online. The phone that came online last before it is offline within about half a minute. |
+| 4 | Download on both phones, then compare | The data used is the sum of both phones, and both pages show the same rest. |
+| 5 | Take the other phones offline from one phone | That phone stays online. The others go offline and do not come back by themselves; **Connect** brings them back. |
+| 6 | Pull the router's plug for a minute while three phones are online | All three are online again without a page, within about five minutes. |
+| 7 | Use the bundle up while three phones are online | All of them go offline within about 75 seconds, because each router reports once a minute, and nothing is waiting under Network reviews. |
+| 8 | One phone at the other site | It takes one of the places. One phone too many is refused there as well. |
+| 9 | Repeat step 2 with a bundle for one phone | As before: the page says that the bundle is in use on another phone. |
+
 Measure the intended simultaneous customer load and memory/uptime on the actual routers before assigning a capacity limit. Inspect and deliberately replace any old isolated pilot forwarding policy through a reviewed site-specific plan; never remove all pilot drops simply to obtain internet access.
 
 An isolated lab, a sales-site record or a redeemed voucher is not evidence of physical connectivity. Keep network access and native cookie capabilities disabled until their separate acceptance is complete.

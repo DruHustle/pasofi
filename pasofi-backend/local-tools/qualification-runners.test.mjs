@@ -21,10 +21,14 @@ test('the required check covers every part of the product gate', () => {
   const source = workflow('verify.yml'), runner = readFileSync(new URL('verify.mjs', import.meta.url), 'utf8');
   const parts = /^const parts = \[(.*)\];$/m.exec(runner)[1].replaceAll("'", '');
   assert.ok(source.includes(`        part: [${parts}]\n`), 'CI runs each part of verify.mjs');
+  const shards = name => parts.split(', ').filter(part => part.startsWith(`${name}-`));
+  for (const name of ['app', 'web']) assert.deepEqual(shards(name), shards(name).map((_, index) => `${name}-${index + 1}`), `no shard of ${name} is missing`);
+  assert.deepEqual(parts.split(', ').filter(part => !/^(app|web)-/.test(part)), ['services', 'phones-learn', 'phones-on']);
+  for (const lab of ['run-lab.mjs', 'run-vercel-lab.mjs']) assert.match(source.slice(source.indexOf('\n  production:\n')), new RegExp(`run: node pasofi-backend/infra/production/${lab.replace('.', '\\.')}\n`));
   const gate = source.slice(source.indexOf('\n  verify:\n'), source.indexOf('\n  mac-deployment:\n'));
-  assert.match(gate, /^    needs: \[application, infrastructure\]$/m);
+  assert.match(gate, /^    needs: \[application, infrastructure, production\]$/m);
   assert.match(gate, /^    if: always\(\)$/m);
-  assert.match(gate, /\[\[ "\$APPLICATION" == success && "\$INFRASTRUCTURE" == success \]\]/);
+  assert.match(gate, /\[\[ "\$APPLICATION" == success && "\$INFRASTRUCTURE" == success && "\$PRODUCTION" == success \]\]/);
   assert.doesNotMatch(source, /continue-on-error/);
 });
 test('iOS qualification retains Intel default and explicit Xcode 27 path', () => {

@@ -22,6 +22,7 @@ async function fixture(t,provider='stripe'){
    const {payload}=await jwtVerify((request.headers.authorization??'').replace(/^Bearer /,''),new TextEncoder().encode(secret),{issuer:'prepaid-access',subject:'prepaid-access',audience:'identity'});
    const cookie=request.headers.cookie??'';let result;
    if(request.url==='/internal/v1/session'&&payload.scope==='identity:resolve'&&['customer=owner','customer=other'].includes(cookie))result={customerId:cookie==='customer=owner'?customer:otherCustomer,guest:false};
+   else if(request.url==='/internal/v1/guest-sessions/end-others'&&payload.scope==='identity:end-others'&&cookie.startsWith('customer='))result={ended:0};
    else if(request.url==='/internal/v1/staff/session'&&payload.scope==='staff:resolve'&&cookie==='staff=agent')result=staff;
    else if(request.url===`/internal/v1/staff/users/${agent}`&&payload.scope==='staff:read')result=staff;
    else throw Error('Unsupported synthetic identity request');

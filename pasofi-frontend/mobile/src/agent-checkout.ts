@@ -3,7 +3,7 @@ import { validCamelAllowanceTerms, type CamelAllowanceTerms } from './allowance-
 // Keep the opaque code out of URLs after entry, persistent storage and OIDC returns.
 export type AgentCheckoutIntent = { id: string; code: string };
 export type AgentCheckoutSource = { id: string; siteId: string; siteName: string };
-export type AgentCheckoutQuote = { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; validitySeconds: number } & CamelAllowanceTerms;
+export type AgentCheckoutQuote = { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; validitySeconds: number; phones?: number } & CamelAllowanceTerms;
 export type AgentCheckoutPreview = { checkout: { id: string; status: 'unclaimed' | 'claimed' | 'expired'; quote: AgentCheckoutQuote; expiresAt: string; simulation: boolean }; available: boolean };
 export type AgentCheckoutEntry = { intent: AgentCheckoutIntent; ownerId: string | null; expiresAt: number } | { error: string };
 export const agentCheckoutChanged = 'pasofi:agent-checkout-changed';

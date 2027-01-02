@@ -45,10 +45,10 @@ test('iOS names the app PasoFi in its own prompts, such as the sign-in one', () 
 test('both installed apps let the guest purchase check through their request rules', () => {
   const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const check = read('src/guest-purchases.ts');
-  const reads = [...check.matchAll(/apiRead<.+?>\(['`](\/api\/[^'`]+)['`], signal\)/g)].map(match => match[1].replace('${order.id}', id));
-  // Every read repeats itself on a bad line and ends with the check; none goes past it.
+  const reads = [...check.matchAll(/api(?:Read)?<.+?>\(['`](\/api\/[^'`]+)['`], (?:signal|\{ signal \})\)/g)].map(match => match[1].replace('${order.id}', id));
+  // Every read ends with its question, and those of the check repeat themselves on a bad line; none goes past that.
   assert.equal([...check.matchAll(/\/api\//g)].length, reads.length);
-  assert.deepEqual([...reads].sort(), ['/api/customer/invoices?limit=100', '/api/orders', `/api/orders/${id}/status`, '/api/usage']);
+  assert.deepEqual([...reads].sort(), ['/api/customer/invoices?limit=100', '/api/customer/invoices?limit=100', '/api/orders', `/api/orders/${id}/status`, '/api/usage', '/api/usage']);
   const swift = read('ios/App/App/CustomerApiPolicy.swift'), java = read('android/app/src/main/java/onesa/pasofi/CustomerApiPolicy.java');
   const uuid = swift.match(/static let uuid = "([^"]+)"/)[1];
   // The rules themselves are string expressions that both languages share with JavaScript.

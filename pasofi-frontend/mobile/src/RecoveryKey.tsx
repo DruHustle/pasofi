@@ -51,15 +51,15 @@ export default function RecoveryKey({ initial, verify }: { initial: KeyStatus; v
     catch { if (mounted.current) setCopied('manual'); }
   }
   return <section className="workspace-card customer-recovery-key" aria-labelledby="recovery-key-heading" aria-busy={busy}>
-    <h3 id="recovery-key-heading" ref={heading} tabIndex={-1}>Keep your access recoverable</h3>
-    <p>Save an account reference and recovery key somewhere private. You need both to restore this account on another phone or in a browser. Never send the key to support or paste it into chat.</p>
+    <h3 id="recovery-key-heading" ref={heading} tabIndex={-1}>Recovery key</h3>
+    <p>Both together open your account on another phone. Never send them to anyone.</p>
     {status.configured && !saved && <p>You have a recovery key. Its account reference is <strong>{status.accountReference}</strong>. If you did not save it, replace it.</p>}
     {saved && <div className="customer-recovery-secret">
       <p role="status" ref={step} tabIndex={-1}>Save both now. The key will not be shown again.</p>
       <dl><dt>Account reference</dt><dd data-testid="account-reference">{saved.accountReference}</dd><dt>Recovery key</dt><dd data-testid="recovery-key">{saved.recoveryKey}</dd></dl>
       <div className="purchase-actions"><button type="button" className="primary" onClick={() => void copy()}>Copy both</button><button type="button" className="secondary" onClick={() => { setSaved(null); setCopied(null); }}>I have saved them</button></div>
       {copied && <p role="status">{copied === 'copied' ? 'Copied. Paste them somewhere private.' : 'Copy did not work. Write both down.'}</p>}
-      <p>To use them, open Help and look for “recovery key”. Anyone who has both can open your account. After a password reset, create a new key.</p>
+      <p>To use them, search Help for “recovery key”. After a password reset, create a new key.</p>
     </div>}
     {error && <p role="alert">{error}</p>}
     {!saved && (replacing

@@ -204,7 +204,10 @@ site-specific customer scaffold and policy are still required. Use HTTPS login
 with PAP to the registered private RADIUS path, Message-Authenticator,
 `use-radius=yes`, accounting, and one-minute interim updates. An optional free
 welcome remains independently bounded; do not let CHAP, plaintext HTTP login,
-local paid users, MAC authentication or cookies bypass the paid contract.
+local paid users or cookies bypass the paid contract. Sign-in by Wi-Fi address
+(`mac`) is added later, by the [known phones scripts](../portal/known-phones/README.md)
+only: RADIUS decides. By itself a phone comes back only to a bundle that is running; after
+Disconnect, or for the next unused bundle, somebody has to tap on the router's page.
 
 Before importing a later mutating review, verify the serial again, compare the
 exact uploaded file digest, and use RouterOS 7.25 syntax checking:
@@ -230,7 +233,7 @@ private transcript, and assess it using `guest-security.mjs` with the same
 baseline/plan and any explicitly reviewed dedicated-IP HTTPS policy. Missing
 IPv6, FastTrack, walled-garden, binding, DNS or rule-order evidence cannot pass.
 The result distinguishes unsafe paths, unreviewed configuration and intentional
-MAC trial/whitelist exceptions; it performs no mutation. Even a configuration
+MAC trial/whitelist exceptions and sign-in by Wi-Fi address; it performs no mutation. Even a configuration
 candidate retains `customerServiceQualified: false`. Clear the commissioning
 gate only after the owner records the actual negative/positive traffic matrix,
 expiry/revocation/outage tests and the accepted policy for free/exempt access.

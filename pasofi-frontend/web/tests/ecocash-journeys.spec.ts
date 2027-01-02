@@ -2,8 +2,8 @@ import { accountActivity, purchaseContext } from './customer-contract-fixture';
 import { test, expect, type Route } from '@playwright/test';
 
 // The provider has not yet issued a verified merchant identity or incoming-credit
-// contract. Both journeys must be clear to customers without exposing a payable
-// number or opening an unqualified payment route.
+// contract. The page says so in one line, without a number to pay to and without
+// opening an unqualified payment route.
 const product = { id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 };
 const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 const base = { demo: false, paymentMode: 'disabled', paymentCheckout: false, vouchers: false,
@@ -38,18 +38,12 @@ for (const mode of ['paused', 'card_available'] as const) {
       await expect(payment.getByRole('radio')).toHaveCount(1);
       await expect(payment.getByRole('radio', { name: 'Card', exact: true })).toBeChecked();
       await expect(payment.getByText('Coming soon', { exact: true })).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'Two ways to pay with EcoCash' })).toHaveCount(0);
+      await expect(page.getByText('Do not send EcoCash money.', { exact: false })).toHaveCount(0);
       expect(mutations).toEqual([]);
       return;
     }
-    await expect(page.getByRole('heading', { name: 'Two ways to pay with EcoCash' })).toBeVisible();
-    const journeys = page.getByRole('region', { name: 'Two ways to pay with EcoCash' });
-    await expect(journeys.getByText('Pay in PasoFi')).toBeVisible();
-    await expect(journeys.getByText('Pay Merchant via EcoCash')).toBeVisible();
-    await expect(journeys.getByText('Pending EcoCash merchant API approval', { exact: false })).toBeVisible();
-    await expect(journeys.getByText('Pending merchant notification feed', { exact: false })).toBeVisible();
-    await expect(journeys.getByText('Do not send money until', { exact: false })).toBeVisible();
-    await expect(journeys.getByRole('button')).toHaveCount(0);
+    await expect(page.getByText('You cannot pay online here yet. Do not send EcoCash money.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('main').getByText(/\*151#|07\d{8}/)).toHaveCount(0);
     expect(mutations).toEqual([]);
   });
 }

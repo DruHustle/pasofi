@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
-import {issueGrant,recordAccounting,reconcileGrant,quotaOverrunToleranceBytes} from '../dist/grants.js';
+import {issueGrant,markNasRestart,recordAccounting,reconcileGrant,quotaOverrunToleranceBytes} from '../dist/grants.js';
 
 // Common hotspot endings must close without operator review, so a customer can
 // reconnect after running out of data, a lost Accounting-Start or Stop, or a
@@ -29,10 +29,11 @@ async function fixture(limit=8n*MiB){
  // One reading of the database clock gives both times, so a millisecond tick
  // between two readings can never put the fence after the observation, and the
  // fence is never earlier than the grant's database issue time.
- const absent=async(event,fencedAgo)=>{
-  const now=(await pool.query('SELECT clock_timestamp() AS now')).rows[0].now.getTime();
-  return reconcileGrant(pool,{...event,observationId:randomUUID(),observedAt:new Date(now).toISOString(),credentialRevokedAt:new Date(now-fencedAgo).toISOString(),absent:true});
+ const observe=async(event,absent,fencedAgo,seenAgo=0)=>{
+  const now=(await pool.query('SELECT clock_timestamp() AS now')).rows[0].now.getTime()-seenAgo;
+  return reconcileGrant(pool,{...event,observationId:randomUUID(),observedAt:new Date(now).toISOString(),credentialRevokedAt:new Date(now-fencedAgo).toISOString(),absent});
  };
+ const absent=(event,fencedAgo,seenAgo)=>observe(event,true,fencedAgo,seenAgo);
  const age=(id,{issued='10 minutes',accounting=null})=>pool.query(`UPDATE access_grants SET issued_at=now()-$2::interval,last_accounting_at=CASE WHEN $3::interval IS NULL THEN last_accounting_at ELSE now()-$3::interval END WHERE id=$1`,[id,issued,accounting]);
  const cleanup=async()=>{
   await pool.query('DELETE FROM network_account_holds WHERE customer_id=$1',[customer]);
@@ -41,7 +42,7 @@ async function fixture(limit=8n*MiB){
   await cleanupInvoiceEvidence(pool,{orderIds:orders});await pool.query('DELETE FROM purchase_orders WHERE id=ANY($1::uuid[])',[orders]);
   await pool.end();
  };
- return {pool,customer,entitlement,buy,connect,grantRow,entitlementRow,absent,age,cleanup};
+ return {pool,customer,site,nas,entitlement,buy,connect,grantRow,entitlementRow,observe,absent,age,cleanup};
 }
 
 test('running out of data within the router tolerance closes at the reservation and allows the next bundle',{skip:!url},async()=>{
@@ -119,6 +120,72 @@ test('a session whose Stop was lost closes at its last counters only after a qui
   // A delayed Stop that agrees with the settlement is harmless.
   assert.equal((await recordAccounting(f.pool,{...event,kind:'stop',upload:400n,download:600n})).state,'closed');
   await f.connect();
+ }finally{await f.cleanup();}
+});
+
+// RouterOS gives a Stop up after three tries, nine seconds. Nothing but a restart or
+// the phone's own question may shorten the two minutes, and never below that.
+for(const [why,mark] of [
+ ['after a router restart',f=>markNasRestart(f.pool,f.site,f.nas)],
+ ['when its phone asks to come back',(f,id)=>f.pool.query('UPDATE access_grants SET rejoin_asked_at=clock_timestamp() WHERE id=$1',[id])]
+])test(`a session whose Stop was lost closes after 15 seconds instead of 120 ${why}`,{skip:!url},async()=>{
+ const f=await fixture();
+ try{
+  const {grant,event}=await f.connect();
+  await recordAccounting(f.pool,{...event,kind:'start',upload:0n,download:0n});
+  await recordAccounting(f.pool,{...event,kind:'interim',upload:400n,download:600n});
+  await f.age(grant.id,{accounting:'100 seconds'});
+  // Gone for 40 seconds already, but nothing says that the Stop was lost.
+  assert.equal((await f.absent(event,60000,40000)).closed,false);
+  assert.equal((await f.absent(event,60000,20000)).closed,false);
+  await mark(f,grant.id);
+  assert.equal((await f.grantRow(grant.id)).disconnect_requested_at,null,'the router is asked before anybody is cut off');
+  // Every part of the shorter time counts: the age of the revoked sign-in,
+  assert.equal((await f.absent(event,14000)).closed,false);
+  // the last accounting,
+  await f.age(grant.id,{accounting:'14 seconds'});await mark(f,grant.id);
+  assert.equal((await f.absent(event,60000)).closed,false);
+  await f.age(grant.id,{accounting:'100 seconds'});
+  // and no sighting of the session since it was first missing.
+  await f.observe(event,false,60000,10000);
+  assert.equal((await f.absent(event,60000)).closed,false);
+  await f.pool.query("DELETE FROM grant_reconciliation_events WHERE grant_id=$1 AND kind='present'",[grant.id]);
+  assert.equal((await f.absent(event,60000)).closed,true);
+  assert.equal((await f.grantRow(grant.id)).charged,'1000');
+  assert.equal((await f.entitlementRow(f.entitlement)).consumed,'1000');
+  assert.equal((await recordAccounting(f.pool,{...event,kind:'stop',upload:400n,download:600n})).state,'closed');
+  await f.connect();
+ }finally{await f.cleanup();}
+});
+
+test('one missing sighting is not enough: the Stop of a session that just ended may still be on its way',{skip:!url},async()=>{
+ const f=await fixture();
+ try{
+  const {grant,event}=await f.connect();
+  await recordAccounting(f.pool,{...event,kind:'start',upload:0n,download:0n});
+  await recordAccounting(f.pool,{...event,kind:'interim',upload:400n,download:600n});
+  await f.age(grant.id,{accounting:'59 seconds'});
+  await markNasRestart(f.pool,f.site,f.nas);
+  assert.equal((await f.absent(event,59000)).closed,false);
+  // It arrives now, with the usage since the last Interim. That is no incident.
+  assert.equal((await recordAccounting(f.pool,{...event,kind:'stop',upload:500n,download:900n})).chargedBytes,'1400');
+  assert.equal((await f.absent(event,59000)).closed,true);
+  assert.equal((await f.entitlementRow(f.entitlement)).consumed,'1400');
+  assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM network_account_holds WHERE customer_id=$1',[f.customer])).rows[0].n,0);
+ }finally{await f.cleanup();}
+});
+
+test('accounting after the mark brings back the two minutes',{skip:!url},async()=>{
+ const f=await fixture();
+ try{
+  const {grant,event}=await f.connect();
+  await markNasRestart(f.pool,f.site,f.nas);
+  await recordAccounting(f.pool,{...event,kind:'start',upload:0n,download:0n});
+  await f.pool.query("UPDATE access_grants SET issued_at=now()-interval '10 minutes',restart_seen_at=now()-interval '61 seconds',last_accounting_at=now()-interval '60 seconds' WHERE id=$1",[grant.id]);
+  assert.equal((await f.absent(event,60000,40000)).closed,false);
+  assert.equal((await f.absent(event,60000)).closed,false);
+  await f.age(grant.id,{accounting:'121 seconds'});
+  assert.equal((await f.absent(event,121000)).closed,true);
  }finally{await f.cleanup();}
 });
 

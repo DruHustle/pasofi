@@ -47,17 +47,6 @@
 .pf-purchase-availability > div { flex: 1 1 250px; }
 .pf-purchase-availability p { color: #624715; }
 .pf-onesa-sign-in > [role="alert"] { flex-basis: 100%; color: #713c25; font-size: 14px; }
-.customer-workspace .customer-connection-guide {
-  padding: 16px 18px 16px 38px;
-  margin: 0 0 20px;
-  border: 1px solid var(--customer-line);
-  border-radius: 12px;
-  background: var(--customer-wash);
-  color: var(--customer-forest);
-  font-size: 14px;
-  line-height: 1.7;
-}
-.customer-connection-guide li + li { margin-top: 8px; }
 @media (max-width: 420px) {
   .pf-onesa-sign-in-prominent > button { width: 100%; }
 }
@@ -67,6 +56,5 @@
 
 /* Once an order exists its card replaces the form that created it. */
 .customer-workspace fieldset[hidden] { display: none; }
-.customer-workspace p.customer-connection-guide { padding: 12px 16px; }
 .customer-workspace .network-iphone-hint { font-size: 13px; margin: 0; }
 .customer-workspace .customer-payment-status .primary { width: 100%; justify-content: center; }

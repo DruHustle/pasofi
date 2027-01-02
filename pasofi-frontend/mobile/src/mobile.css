@@ -42,9 +42,7 @@ button, summary, [role=tab], [role=menuitem], a.primary, a.secondary, a.button-l
 .mobile-notice strong { font-size: 11px; margin-right: 6px; }
 .mobile-notice p span { display: block; margin-top: 2px; }
 .mobile-page-heading { margin: 0 0 23px; }
-.mobile-eyebrow { margin: 0 0 11px; color: #55736b; font-size: 9px; font-weight: 800; line-height: 1.6; letter-spacing: 1.35px; }
 .mobile-page-heading h1 { margin: 0; color: #103c35; font-size: clamp(31px, 9.1vw, 44px); line-height: 1.12; letter-spacing: -1.7px; font-weight: 750; }
-.mobile-page-heading > p:last-child { margin: 12px 0 0; color: var(--mobile-muted); font-size: 13px; line-height: 1.6; }
 .mobile-balance { position: relative; overflow: hidden; padding: 21px; background: #103c35; background-image: radial-gradient(ellipse at 110% -15%, #235f4c 0, transparent 63%); color: white; border-radius: 25px; box-shadow: 0 14px 28px #103c3516; }
 .mobile-balance-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 600; }
 .mobile-status { display: inline-flex; align-items: center; gap: 6px; padding: 6px 9px; border: 1px solid #537a6b; border-radius: 20px; color: #d8eee5; font-size: 9px; font-weight: 500; }
@@ -88,7 +86,6 @@ button, summary, [role=tab], [role=menuitem], a.primary, a.secondary, a.button-l
 .mobile-hero-art { align-self: stretch; min-height: 150px; background: #d6e3d9; }
 .mobile-hero-art img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 40%; }
 .mobile-lifestyle > div:last-child { padding: 18px 15px 18px 0; }
-.mobile-lifestyle .mobile-eyebrow { font-size: 7px; letter-spacing: 1px; }
 .mobile-lifestyle h2 { margin: 8px 0; font-size: 19px; line-height: 1.25; font-weight: 750; letter-spacing: -.55px; color: #173f35; }
 .mobile-lifestyle p { margin: 0; font-size: 11px; line-height: 1.65; color: #526a5d; }
 .mobile-help-link { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 78px; border: 0; background: none; padding: 10px 0; text-align: left; text-decoration: none; color: #254c3f; }

@@ -50,7 +50,7 @@ async function fixture(page: Page, session: 'signed-out' | 'guest' | 'member' | 
   });
   return state;
 }
-const card = (page: Page) => page.getByRole('region', { name: 'Keep your access recoverable' });
+const card = (page: Page) => page.getByRole('region', { name: 'Recovery key' });
 const stored = (page: Page) => page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href, history.state]));
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 
@@ -58,7 +58,7 @@ for (const width of [320, 390, 1280]) test(`a signed-in customer creates a recov
   const state = await fixture(page, 'member');
   await page.setViewportSize({ width, height: 800 });
   await page.goto('/#account');
-  await expect(card(page).getByText('Save an account reference and recovery key somewhere private. You need both to restore this account in another browser. Never send the key to support or paste it into chat.', { exact: true })).toBeVisible();
+  await expect(card(page).getByText('Both together open your account in another browser. Never send them to anyone.', { exact: true })).toBeVisible();
   // Everyday things first: the key comes after Sign out and before deleting the account.
   const [signOut, key, closure] = [page.getByRole('button', { name: 'Sign out', exact: true }), card(page), page.getByRole('region', { name: 'Delete your account' })];
   expect((await signOut.boundingBox())!.y).toBeLessThan((await key.boundingBox())!.y);
@@ -170,7 +170,7 @@ test('Help leads to the screen that opens the account with the key', async ({ pa
   await expect(page.getByRole('heading', { name: 'Your PasoFi account', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   // The key alone opens the account, but does not replace itself or delete anything.
-  await expect(page.getByText('You opened this account with your recovery key. Keep the key: it opens this account again. To replace it or delete the account, sign out and sign in with your email and password.', { exact: true })).toBeVisible();
+  await expect(page.getByText('You opened this account with your recovery key. Keep the key. To replace it or delete the account, sign in with your password.', { exact: true })).toBeVisible();
   await expect(card(page)).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Delete your account' })).toHaveCount(0);
   expect(state.calls.at(-1)).toEqual({ path: '/api/recovery', body: { accountReference: reference, recoveryKey: firstKey } });
@@ -322,7 +322,7 @@ test('the keyboard follows each step of the key', async ({ page }) => {
   await fixture(page, 'member', { key: { version: 1, key: firstKey } });
   await page.goto('/#account');
   const press = async (name: string) => { await card(page).getByRole('button', { name, exact: true }).focus(); await page.keyboard.press('Enter'); };
-  const heading = card(page).getByRole('heading', { name: 'Keep your access recoverable', exact: true });
+  const heading = card(page).getByRole('heading', { name: 'Recovery key', exact: true });
   await expect(heading).toBeVisible();
   await expect(heading).not.toBeFocused();
   await press('Replace recovery key');
