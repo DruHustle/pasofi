@@ -208,7 +208,7 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 :root{--pf-header-height:64px}
 .pf-app .pf-header{height:var(--pf-header-height);padding-top:0;padding-bottom:0;border-bottom:0;max-width:none}
 .pf-app .pf-brand{font-size:22px}
-.pf-app .pf-brand-mark{width:36px;height:36px;border-radius:11px;background:#0070f2;color:#fff}
+.pf-app .pf-brand-mark{flex:none;width:36px;height:36px;border-radius:11px;background:#0070f2;color:#fff}
 .pf-app .pf-header-tagline{display:none}
 @media (min-width:600px){:root{--pf-header-height:64px}.pf-app .pf-header{padding-left:24px;padding-right:24px}}
 /* The phone bar keeps its dark focus indicator on its light background even
