@@ -75,9 +75,9 @@ nobody else is moved.
 a bundle" would be wrong there: whoever sees this button has a bundle, or nobody knows yet.
 
 **A voucher redeemed in another window.** Its bundle has never connected, so neither the router nor PasoFi
-can tell that it belongs to this phone, and the page has to say "Wait for tomorrow or buy a bundle". The same
-sentence therefore goes on with "Voucher already redeemed? Enter its code again." That brings the bundle
-into this window, and nobody pays twice.
+can tell that it belongs to this phone, and the page has to say "Wait for tomorrow or buy a bundle". **Redeem a
+voucher** stands right below: the same code, entered again, brings the bundle into this window, and nobody pays
+twice.
 
 **A sign-in from PasoFi's website or an app that is refused** ends on this page. If its refusal is
 one of PasoFi's own words, the page shows that answer at once and asks nothing first: the
@@ -102,9 +102,10 @@ there and the [free time can follow the line](../free-time/README.md): "2 to 10 
 
 When no trial is offered, this device has used its free time, so `login.html`
 says "You have used up your free minutes for today. Wait for tomorrow or buy
-a bundle to continue." and leads with **Sign up or sign in**. After a refused sign-in the second sentence is
-left out: the refusal says nothing about the bundle, for example while a service is being replaced. The button
-opens the customer portal at `/connect#wifi?reconnect=1&via=<HotSpot host>`,
+a bundle to continue." Three buttons follow: **View bundles**, **Redeem a voucher** and **Sign up or sign in**.
+Nothing explains them. After a refused sign-in the second sentence is
+left out: the refusal says nothing about the bundle, for example while a service is being replaced. The last
+button opens the customer portal at `/connect#wifi?reconnect=1&via=<HotSpot host>`,
 where a new customer can create an account and a customer with a bundle is
 reconnected after signing in. Both need the gateway to pass the sign-in page
 through after the free time; until then the portal says that sign-in needs
