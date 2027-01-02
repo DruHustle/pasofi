@@ -20,6 +20,7 @@ import ReceiptCode, { codeReadable } from './ReceiptCode';
 import ReceiptPrintControls from './ReceiptPrintControls';
 import VoucherShare from './VoucherShare';
 import CardScanner, { type ScannedKind } from './CardScanner';
+import { takesFocus } from '../CodeScanner';
 import SuccessMark, { FailureMark } from '../SuccessMark';
 import CodeEntry, { type VoucherCard, lookUpCard } from './CodeEntry';
 import PurchaseField, { checkNumber, searchSales } from './PurchaseField';
@@ -664,7 +665,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
           {!siteId && !pending && <p className="notice">Choose where you’re selling first.</p>}
           <button className="primary" disabled={busy || !confirmed || !saleAvailable || (!pending && (!product || available < 1 || (pairedDelivery(delivery) && !cashReference) || (delivery === 'card' && !cardReady)))}>{pending && busy ? recovering ? 'Checking this sale…' : 'Confirming the sale…' : pending ? 'Check this sale' : capabilities?.demo ? 'Confirm demo sale' : delivery === 'card' ? 'Confirm cash and activate card' : 'Confirm cash and issue voucher'}</button>
         </>}
-        {(checkedCode || codeWaiting) && !pending && !nothingToSell && <button type="button" className="secondary" disabled={busy} onClick={() => { startAgain(); scan(); }}>Scan another</button>}
+        {(checkedCode || codeWaiting) && !pending && !nothingToSell && <button type="button" className="secondary" disabled={busy} onClick={event => { takesFocus(event); startAgain(); scan(); }}>Scan another</button>}
       </form>}
     </section>{!loaded ? null : inStock === 0 ? <p className="notice">You have no stock{stock.length ? '' : ' yet'}. Ask an administrator for some.</p>
       : <details className="agent-stock"><summary>Your stock · {inStock} {inStock === 1 ? 'voucher' : 'vouchers'}</summary><ul className="inventory-list">{stock.map(item => <li key={item.bundleId}><strong>{bundleLabel(products, item.bundleId)}</strong><strong>{item.quantity}</strong></li>)}</ul></details>}</>}
