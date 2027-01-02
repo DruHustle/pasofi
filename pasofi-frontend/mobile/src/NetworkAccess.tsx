@@ -64,7 +64,7 @@ function movedSince(request: NetworkRequest, sites: NetworkPoint[]) {
   const hint = readHotspotHint();
   return !!hint && hint.nas !== request.nasId.toLowerCase() && hint.at > request.preparedAt && !!hintedPoint(sites);
 }
-const signedInElsewhere = 'Your Wi-Fi is still signed in on another connection, possibly this phone before it changed its private Wi-Fi address. Choose Move my Wi-Fi to this phone to continue here.';
+const signedInElsewhere = 'Your Wi-Fi is still on at another connection. Tap Move my Wi-Fi to this phone.';
 // A router can take a while to report a connection it has made.
 const onlineWithinMs = 5 * 60_000, arrivedForMs = 15_000;
 const disconnectingMessage = 'Disconnecting. This usually takes under a minute.';
@@ -72,7 +72,7 @@ const disconnectingMessage = 'Disconnecting. This usually takes under a minute.'
 const signInPageWaitMs = 8_000;
 const signingInMessage = 'Signing you in to PasoFi Wi-Fi…';
 const signInPageMessage = 'The Wi-Fi sign-in page could not open. Join the PasoFi Wi-Fi first, then try again or use the manual connection details below.';
-const movingMessage = 'Moving your Wi-Fi to this phone. Ending the earlier connection first; this usually takes under a minute.';
+const movingMessage = 'Moving your Wi-Fi to this phone. This can take a minute.';
 // A connection the router has confirmed is the best record of where this phone is,
 // unless the phone joined another hotspot after that connection was made.
 export function useConfirmedHotspot(usage: UsageSnapshot | null, fresh: boolean) {
@@ -407,18 +407,17 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   const connectLabel = phonesNow ? 'Connect this phone' : offlineStill ? 'Connect now' : retryPending ? 'Retry connection' : 'Connect to Wi-Fi';
   const said = phonesNow && !credentials ? message.replace('Connect now', connectLabel) : message;
   // Other ways in are for somebody whom the button has not put online.
-  const triedHere = offlineStill || retryPending;
+  const triedHere = (offlineStill || retryPending) && !!nasId;
   // On a small phone the one button that is left to tap would otherwise sit below the screen.
   const screen = useRef<HTMLElement>(null);
   useEffect(() => { if (offlineStill) screen.current?.querySelector('.network-connect')?.scrollIntoView({ block: 'nearest' }); }, [offlineStill]);
   const checkButton = <button className="text-button" disabled={busy || refreshing} onClick={refresh}>Check connection</button>;
   const moveButton = <button className={elsewhere ? 'primary' : 'secondary'} disabled={busy || refreshing} onClick={() => void disconnect(true)}>Move my Wi-Fi to this phone</button>;
-  return <section className="workspace-card" ref={screen}><div className="workspace-section-head"><h3>Hotspot connection</h3>{!elsewhere && checkButton}</div>
+  return <section className="workspace-card" ref={screen}><div className="workspace-section-head"><h3>Connection</h3>{!elsewhere && checkButton}</div>
     {arrived && connected && thisPhone === 'yes' && <SuccessNote>You’re online. Your bundle is now active.</SuccessNote>}
     <p className={`connection-state ${inUse || offlineStill ? 'not-yet' : connected && !reconnecting && !moving ? 'connected' : ''}`} role="status">{offlineStill || fresh && reconnecting ? 'Not connected yet' : !fresh ? 'Checking your connection' : usage?.hold.active ? 'Connection needs review' : phonesNow ? phonesNow.title : !session ? 'Not connected' : session.disconnectRequested || connected && moving ? 'Disconnecting…' : connected ? elsewhere ? 'Your bundle is in use on another phone' : inUse ? 'Your bundle is in use' : 'Connected' : session.state === 'uncertain' ? 'Checking an interrupted connection' : usage?.connectivity === 'stale' ? 'Connection not confirmed' : 'Finish connecting'}</p>
     {shared && fresh && connected && !session.disconnectRequested && <p className="network-phones" data-testid="phones">{phonesHere(shared)}</p>}
     {phonesNow && fresh && !active && !credentials && <p className="network-phones" data-testid="phones">{offlineStill ? `${phonesNow.title}.${phonesNow.full ? ` ${phonesNow.text}` : ''}` : phonesNow.text}</p>}
-    {phones?.next && fresh && !active && !credentials && <p className="network-phones">{nextPhones(phones.next)}</p>}
     {inUse && canMove && <div className="network-in-use">
       <p>{elsewhere ? 'It may also be this phone’s old connection. That one ends by itself in about two minutes.' : 'If this phone is online, there is nothing to do. If not, move your Wi-Fi here.'}</p>
       {moveButton}
@@ -434,7 +433,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     {message && <p className={message === problem ? 'feedback feedback-problem' : 'feedback'} role="status">{said}</p>}
     {pausedFor === customerId && !active && !credentials && (!session || retryPending) && <p className="feedback" role="status">PasoFi tried to connect you a moment ago. Tap {connectLabel} to try again.</p>}
     {(active && (!waiting || reconnecting || active.kind === 'move') || goesOn || (busy && submitOnReady.current)) && <div className="notice network-automatic" role="status"><p>{active?.kind === 'move' ? 'Waiting for your earlier connection to end, then connecting this phone…' : reconnecting ? 'Reconnecting. This can take up to 2 minutes. Keep PasoFi open.' : 'Connecting you to PasoFi Wi-Fi…'}</p><button className="secondary" onClick={cancelAutomatic}>Cancel</button></div>}
-    {canMove && !inUse && <div className="network-move"><p>Not online on this phone? Phones can change their private Wi-Fi address, which leaves your bundle signed in under the old one.</p>{moveButton}</div>}
+    {canMove && !inUse && <div className="network-move"><p>Not online on this phone?</p>{moveButton}</div>}
     {!capabilities.networkAccess && <p className="notice">New hotspot connections are paused.</p>}
     {capabilities.networkAccess && !credentials && sitesLoading && <p role="status">Loading hotspot locations…</p>}
     {capabilities.networkAccess && !credentials && sitesError && !active && <div className="notice"><p role="alert">Hotspot locations could not be loaded.</p><button className="secondary" disabled={busy || sitesLoading} onClick={() => setSitesAttempt(value => value + 1)}>Retry locations</button></div>}
@@ -471,5 +470,6 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
       <button className="text-button" onClick={() => setCredentials(null)}>Hide connection details</button>
     </div>}
     {session && !reconnecting && <button className="secondary" disabled={busy || !fresh || session.disconnectRequested} onClick={() => void disconnect()}>{session.disconnectRequested ? 'Disconnecting…' : 'Disconnect'}</button>}
+    {phones?.next && fresh && !active && !credentials && <p className="network-phones">{nextPhones(phones.next)}</p>}
   </section>;
 }

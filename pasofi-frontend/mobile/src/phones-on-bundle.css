@@ -5,5 +5,5 @@
 .customer-workspace .premium-usage .usage-phones .secondary{max-width:100%;min-height:44px;background:transparent;border:1px solid #ffffff66;color:#fff}
 .customer-workspace .premium-usage .usage-phones .secondary:disabled{opacity:.6}
 .customer-workspace .premium-usage .usage-shared{display:block;margin:-8px 0 14px;color:#eef5ff;font-size:13px;line-height:1.5}
-.customer-workspace .network-phones{margin:0 0 14px;color:#334a40;font-size:15px;line-height:1.5}
+.customer-workspace .network-phones{margin:14px 0;color:#334a40;font-size:15px;line-height:1.5}
 @media(min-width:900px){.customer-workspace .premium-usage .usage-phones{grid-column:1/-1}}

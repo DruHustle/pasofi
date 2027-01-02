@@ -83,8 +83,9 @@ export default function MobileCatalogue({ bundles: publishedProducts, example, e
     {!preview && <>
       <div className="pf-filter-row" role="group" aria-label="Bundle duration">{available.map(f => <button key={f.id} aria-pressed={filter === f.id} aria-label={f.short === f.label ? undefined : f.label} onClick={() => setFilter(f.id)}>{f.short === f.label ? f.label : <><span className="pf-filter-full">{f.label}</span><span className="pf-filter-short" aria-hidden="true">{f.short}</span></>}</button>)}</div>
       <div className="pf-catalogue-toolbar">
-        <div className="pf-catalogue-caption"><span>{example ? 'Example bundles · demo only' : 'Bundles'}</span><span role="status" aria-atomic="true">{error ? 'Bundle information unavailable' : publishedProducts === null ? 'Checking bundles…'
-          : `Showing ${shown} of ${total} ${total === 1 ? 'bundle' : 'bundles'}`}</span></div>
+        <span className="pf-sr-only" role="status" aria-atomic="true">{error ? 'Bundle information unavailable' : publishedProducts === null ? 'Checking bundles…'
+          : `Showing ${shown} of ${total} ${total === 1 ? 'bundle' : 'bundles'}`}</span>
+        {example && <div className="pf-catalogue-caption">Example bundles · demo only</div>}
         <label className="pf-sort" htmlFor={`${catalogueId}-sort`}><span>Sort bundles</span><select id={`${catalogueId}-sort`} value={sort} disabled={publishedProducts === null || error} onChange={event => setSort(event.target.value as Sort)}>{sorts.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
       </div>
       {multipleCurrencies && sort.startsWith('price-') && <p className="pf-catalogue-sort-note">Prices are grouped by currency.</p>}

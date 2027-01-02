@@ -101,7 +101,7 @@ const orderRefusals = ['bundle_unavailable', 'site_or_bundle_unavailable', 'time
 // How far back an unfinished payment is looked for after the app was closed.
 const unfinishedOrderMs = 48 * 3600_000, unfinishedOrderLimit = 5;
 const orderIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-const belowCardMinimumMessage = 'This bundle is below the card payment minimum. No payment was created. Choose a larger bundle or pay cash with an authorized agent.';
+const belowCardMinimumMessage = 'This bundle is below the card payment minimum. No payment was created. Choose a larger bundle or pay cash with an agent.';
 // Plan names read like the bundle cards: "three-week-v1" shows as THREE WEEK.
 const planName = (id: string) => id.replace(/(?:-[0-9]+(?:gb|mb))?-v[0-9]+$/i, '').replaceAll('-', ' ').toUpperCase();
 // Keep each native picker option on one line, short enough that a small phone
@@ -138,7 +138,7 @@ function unlisted(list: Entitlement[], { asOf, totals, timeOnly }: UsageSnapshot
 /** The customer wants to connect and the phone could not go on yet. `nas`: the hotspot they chose themselves. */
 type ConnectWish = { added: boolean; nas: string | null; until: number; asking: boolean; again?: boolean };
 const paidBundleReady = 'Payment received. Your bundle is ready.';
-const paymentAdded = voucherRedeemed.replace('Voucher redeemed.', 'Payment received.');
+const paymentAdded = 'Payment received. Your bundle’s time starts when you first connect.';
 const paidBundleWaiting = 'Your payment has arrived. Your bundle will follow. Do not pay again.';
 const codeCheckMissed = 'Connection lost. Your code is still valid.';
 const codeUnanswered = 'We could not get your code. Do not pay yet. Check your connection and try again.';
@@ -1308,7 +1308,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     <small>Order {order.id.slice(0, 8)}{order.agentCheckout ? ` · Agent checkout · ${order.agentCheckout.siteName}` : ''}</small>
     {paymentVerified ? <>
       <SuccessMark />
-      <p role="status">{payment.simulation ? 'Simulated payment' : 'Payment'} received. Its time starts when you first connect.</p>
+      <p role="status">{payment.simulation ? 'Simulated payment' : 'Payment'} received. Your bundle’s time starts when you first connect.</p>
       <button className="primary" onClick={() => connectNow(false)}>{capabilities.networkAccess ? 'Connect to Wi-Fi' : 'View my bundle'}<CustomerGlyph name="arrow" /></button>
       {keepReminder}
     </> : ecocashStep ? <><EcoCashPay payment={ecocashStep} busy={busy} submit={submitApprovalCode} copy={text => Clipboard.write({ string: text })} support={<WhatsAppHelp />} />{keepReminder}</>

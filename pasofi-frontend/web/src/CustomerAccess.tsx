@@ -146,7 +146,7 @@ function unlisted(list: Entitlement[], { asOf, totals, timeOnly }: UsageSnapshot
 // The service refused the request itself, so no code exists that an agent could take money for.
 const codeUnanswered = 'We could not get your code. Do not pay yet. Check your connection and try again.';
 const codeCheckMissed = 'Connection lost. Your code is still valid.';
-const paidBundleReady = 'Payment received. Your bundle is ready.';
+const paidBundleReady = 'Payment received. Your bundle is ready.', paymentAdded = 'Payment received. Your bundle’s time starts when you first connect.';
 const paidBundleWaiting = 'Your payment has arrived. Your bundle will follow. Do not pay again.';
 const codeNeverIssued = (error: unknown) => error instanceof ApiError && ((error.status === 409 && ['site_or_bundle_unavailable', 'time_only_unavailable', 'time_only_site_unavailable'].includes(error.code)) || (error.status === 400 && error.code === 'cash_selection_required'));
 // Answered before the service looks for a saved request, so an earlier one may still have a code.
@@ -740,7 +740,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         // Nobody tapped anything, so a customer who has moved on stays there and keeps what they typed.
         setPaidWaiting(false); showSuccess(paidBundleReady);
         if (watching) connectNow(!result.replayed);
-      } else { setVoucherCode(''); if (result.replayed) setMessage(guestHere.current ? 'You already added this voucher on this phone.' : 'This voucher was already redeemed into your account.'); else showSuccess(receiptCode && !paid ? voucherRedeemed.replace('Voucher redeemed.', 'Payment received.') : voucherRedeemed); connectNow(!result.replayed); }
+      } else { setVoucherCode(''); if (result.replayed) setMessage(guestHere.current ? 'You already added this voucher on this phone.' : 'This voucher was already redeemed into your account.'); else showSuccess(receiptCode && !paid ? paymentAdded : voucherRedeemed); connectNow(!result.replayed); }
       // Both answers name their account. The connection screen reads the balance itself as it opens.
       if (watching || paid?.found) void usage.refresh();
       try { await loadAccess(id, revision); }
@@ -937,7 +937,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     // What was said about the open checkout is over.
     setMessage(''); bringSuccess.current = capabilities.networkAccess || messageTab.current === 'purchase';
     if (!capabilities.networkAccess) return;
-    setAdding(true); showSuccess(`${simulation ? 'Simulated payment' : 'Payment'} received. Its time starts when you first connect.`);
+    setAdding(true); showSuccess(simulation ? paymentAdded.replace('Payment', 'Simulated payment') : paymentAdded);
     connectNow(added);
   }
   useEffect(() => {
@@ -1294,7 +1294,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     <small>Order {order.id.slice(0, 8)}{order.agentCheckout ? ` · Agent checkout · ${order.agentCheckout.siteName}` : ''}</small>
     {paymentVerified ? <>
       <SuccessMark />
-      <p role="status" ref={paidSign} tabIndex={-1}>{payment.simulation ? 'Simulated payment' : 'Payment'} received. Its time starts when you first connect.</p>
+      <p role="status" ref={paidSign} tabIndex={-1}>{payment.simulation ? 'Simulated payment' : 'Payment'} received. Your bundle’s time starts when you first connect.</p>
       <button className="primary" onClick={() => connectNow(false)}>{capabilities.networkAccess ? 'Connect to Wi-Fi' : 'View my bundle'}<CustomerGlyph name="arrow" /></button>
       {keepReminder}
     </> : ecocashStep ? <EcoCashPay payment={ecocashStep} busy={busy} submit={submitApprovalCode} copy={text => navigator.clipboard.writeText(text)} support={<WhatsAppLink label="Chat on WhatsApp" />} />

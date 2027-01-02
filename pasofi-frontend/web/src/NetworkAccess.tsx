@@ -57,7 +57,7 @@ const justBeforeMs = 60_000;
 const joinFirst = 'Join PasoFi Wi-Fi on this phone and turn off mobile data, then tap Connect now.';
 const stillClosing = 'Your earlier connection hasn’t closed yet. Wait a minute, then tap Connect now.';
 const cancelledMessage = 'Automatic sign-in cancelled.';
-const signedInElsewhere = 'Your Wi-Fi is still signed in on another connection, possibly this phone before it changed its private Wi-Fi address. Choose Move my Wi-Fi to this phone to continue here.';
+const signedInElsewhere = 'Your Wi-Fi is still on at another connection. Tap Move my Wi-Fi to this phone.';
 // A router can take a while to report a connection it has made.
 const onlineWithinMs = 5 * 60_000, arrivedForMs = 15_000;
 const disconnectingMessage = 'Disconnecting. This usually takes under a minute.';
@@ -276,7 +276,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
           // The earlier connection may be at another hotspot. The router link this
           // phone just opened names the one it is on.
           setAutomatic({ customerId, kind: 'move', since: Date.now(), via: null, nasId: linkedHotspot() ?? site?.nasId ?? null, deadline: Date.now() + moveWaitMs });
-          setMessage('Moving your Wi-Fi to this phone. Ending the earlier connection first; this usually takes under a minute.');
+          setMessage('Moving your Wi-Fi to this phone. This can take a minute.');
         } else { noteLeft(customerId); setMessage(disconnectingMessage); }
         await refresh();
       }
@@ -439,7 +439,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   const connectLabel = phonesNow ? 'Connect this phone' : offlineStill || throughRouter ? 'Connect now' : retryPending ? 'Retry connection' : 'Connect to Wi-Fi';
   const said = phonesNow && !credentials ? message.replace('Connect now', connectLabel) : message;
   // Other ways in are for somebody whom the button has not put online.
-  const triedHere = offlineStill || retryPending;
+  const triedHere = (offlineStill || retryPending) && !!nasId;
   // On a small phone the one button that is left to tap would otherwise sit below the screen.
   const screen = useRef<HTMLElement>(null);
   useEffect(() => { if (offlineStill) screen.current?.querySelector('.network-connect')?.scrollIntoView({ block: 'nearest' }); }, [offlineStill]);
@@ -450,7 +450,6 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     <p className={`connection-state ${inUse || offlineStill ? 'not-yet' : connected && !reconnecting && !moving ? 'connected' : ''}`} role="status">{offlineStill || fresh && reconnecting ? 'Not connected yet' : !fresh ? 'Checking your connection' : usage?.hold.active ? 'Connection needs review' : phonesNow ? phonesNow.title : !session ? 'Not connected' : session.disconnectRequested || connected && moving ? 'Disconnecting…' : connected ? elsewhere ? 'Your bundle is in use on another phone' : inUse ? 'Your bundle is in use' : 'Connected' : session.state === 'uncertain' ? 'Checking an interrupted connection' : usage?.connectivity === 'stale' ? 'Connection not confirmed' : 'Finish connecting'}</p>
     {shared && fresh && connected && !session.disconnectRequested && <p className="network-phones" data-testid="phones">{phonesHere(shared)}</p>}
     {phonesNow && fresh && !active && !credentials && <p className="network-phones" data-testid="phones">{offlineStill ? `${phonesNow.title}.${phonesNow.full ? ` ${phonesNow.text}` : ''}` : phonesNow.text}</p>}
-    {phones?.next && fresh && !active && !credentials && <p className="network-phones">{nextPhones(phones.next)}</p>}
     {inUse && canMove && <div className="network-in-use">
       <p>{elsewhere ? 'It may also be this phone’s old connection. That one ends by itself in about two minutes.' : 'If this phone is online, there is nothing to do. If not, move your Wi-Fi here.'}</p>
       {moveButton}
@@ -467,7 +466,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     {/* It asks for a tap, so it goes with that tap and with the button. */}
     {pausedFor === customerId && !active && !credentials && canTapConnect && <p className="feedback" role="status">You chose Disconnect earlier.</p>}
     {(active && (!waiting || reconnecting || active.kind === 'move') || (busy && submitOnReady.current)) && <div className="notice network-automatic" role="status"><p>{active?.kind === 'move' ? 'Waiting for your earlier connection to end, then connecting this phone…' : reconnecting ? 'Reconnecting. This can take up to 2 minutes. Keep this page open.' : 'Connecting you to PasoFi Wi-Fi…'}</p><button className="secondary" onClick={cancelAutomatic}>Cancel</button></div>}
-    {canMove && !inUse && <div className="network-move"><p>Not online on this phone? Phones can change their private Wi-Fi address, which leaves your bundle signed in under the old one.</p>{moveButton}</div>}
+    {canMove && !inUse && <div className="network-move"><p>Not online on this phone?</p>{moveButton}</div>}
     {!capabilities.networkAccess && <p className="notice">New hotspot connections are paused.</p>}
     {capabilities.networkAccess && !credentials && sitesLoading && <p role="status">Loading hotspot locations…</p>}
     {capabilities.networkAccess && !credentials && sitesError && !active && <div className="notice"><p role="alert">Hotspot locations could not be loaded.</p><button className="secondary" disabled={busy || sitesLoading} onClick={() => setSitesAttempt(value => value + 1)}>Retry locations</button></div>}
@@ -507,5 +506,6 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
       <button className="text-button" onClick={() => setCredentials(null)}>Hide connection details</button>
     </div>}
     {session && !reconnecting && <button className="secondary" disabled={busy || !fresh || session.disconnectRequested} onClick={() => void disconnect()}>{session.disconnectRequested ? 'Disconnecting…' : 'Disconnect'}</button>}
+    {phones?.next && fresh && !active && !credentials && <p className="network-phones">{nextPhones(phones.next)}</p>}
   </section>;
 }

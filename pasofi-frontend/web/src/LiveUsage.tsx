@@ -125,6 +125,8 @@ export default function LiveUsage({ usage, neverStarted = '', children }: { usag
   const empty = !!snapshot && !hasTimed && snapshot.totals.bundleCount === 0 && BigInt(snapshot.totals.usedBytes) === 0n;
   // One kind only is already told by the total and the time above.
   const bothKinds = !!snapshot && snapshot.active.bundleCount > 0 && snapshot.queued.bundleCount > 0;
+  // The one bundle's end is the answer below; the list does not say it again.
+  const onlyTimed = activeTimed.length === 1 && !queuedTimed.length;
   const showMetered = !!snapshot && !empty && (!hasTimed || snapshot.totals.bundleCount > 0);
   const validityTitle = !sessionEntitlement && activeCount > 1 ? 'Shown bundle time' : 'Bundle time left';
   return <section className="workspace-card live-usage premium-usage" aria-labelledby="usage-heading" data-testid="live-usage">
@@ -138,7 +140,7 @@ export default function LiveUsage({ usage, neverStarted = '', children }: { usag
     </div>
     {snapshot ? <>
       {hasTimed && <section aria-label="Unlimited bundles">
-        {[...activeTimed, ...queuedTimed].map(item => <div key={item.id}><strong>{item.bundleId.replace(/-v[0-9]+$/, '').replaceAll('-', ' ')}</strong><p>{item.expiresAt ? <>Expires {localDate(item.expiresAt)}</> : <>Start by {localDate(item.startBy)}</>}</p><small>{dataAmount(item.consumedBytes)} used</small></div>)}</section>}
+        {[...activeTimed, ...queuedTimed].map(item => <div key={item.id}><strong>{item.bundleId.replace(/-v[0-9]+$/, '').replaceAll('-', ' ')}</strong>{!(onlyTimed && item.expiresAt === shownExpiry) && <p>{item.expiresAt ? <>Expires {localDate(item.expiresAt)}</> : <>Start by {localDate(item.startBy)}</>}</p>}<small>{dataAmount(item.consumedBytes)} used</small></div>)}</section>}
       {showMetered && <>{hasTimed && <h4>Fixed bundles · {dataAmount(snapshot.totals.remainingBytes)} remaining{sharedPhones(snapshot) && ', shared by your phones'}</h4>}
       <div className="usage-meter-label"><span><strong data-testid="usage-used">{dataAmount(snapshot.totals.usedBytes)}</strong> used</span><span>of {dataAmount(snapshot.totals.allowanceBytes)}</span></div>
       <progress max={100} value={percent} aria-label="Data allowance used" aria-valuetext={`${dataAmount(snapshot.totals.usedBytes)} used of ${dataAmount(snapshot.totals.allowanceBytes)} (${percent}%)`} /></>}

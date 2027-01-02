@@ -1,6 +1,6 @@
 /* Compact voucher redemption: one card, the code field first, no decorative ticket. */
 .customer-workspace .customer-voucher-card { display: block; max-width: 640px; padding: 18px 20px; }
-.customer-workspace .customer-voucher-form { display: grid; gap: 6px; }
+.customer-workspace .customer-voucher-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .customer-workspace .customer-voucher-form > label { font-size: 13px; font-weight: 700; line-height: 1.4; color: #103c35; }
 .customer-workspace .customer-voucher-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .customer-workspace .customer-voucher-input {
@@ -12,7 +12,7 @@
 .customer-workspace .customer-voucher-input:focus { outline: 2px solid #0070f2; outline-offset: 1px; border-color: #0070f2; }
 .customer-workspace .customer-voucher-row > button { flex: 0 0 auto; min-height: 48px; padding: 10px 18px; font-size: 14px; }
 /* Scanning comes first and its button keeps its place; the field for the code opens below it. */
-.customer-workspace .customer-voucher-scan { display: grid; gap: 10px; }
+.customer-workspace .customer-voucher-scan { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .customer-workspace .customer-voucher-scan > :is(.primary, .secondary) { width: 100%; min-height: 52px; font-size: 16px; }
 .customer-workspace .customer-voucher-scan > .text-button { justify-self: start; min-height: 44px; }
 .customer-workspace .customer-voucher-no-camera { border-radius: 6px; }

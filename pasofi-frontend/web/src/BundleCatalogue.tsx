@@ -112,7 +112,8 @@ export default function BundleCatalogue({ bundles: publishedProducts, demo, capa
   const controls = <>
     <div className="pf-filter-row" role="group" aria-label="Bundle duration">{available.map(f => <button key={f.id} aria-pressed={filter === f.id} aria-label={f.short === f.label ? undefined : f.label} onClick={() => setFilter(f.id)}>{f.short === f.label ? f.label : <><span className="pf-filter-full">{f.label}</span><span className="pf-filter-short" aria-hidden="true">{f.short}</span></>}</button>)}</div>
     <div className="pf-catalogue-toolbar">
-      <div className="pf-catalogue-caption"><span>{demo ? 'Example bundles · demo only' : 'Bundles'}</span>{publishedProducts !== null && !error && <span className="pf-result-count" role="status" aria-atomic="true">Showing {resultCount} of {total} {total === 1 ? 'bundle' : 'bundles'}</span>}</div>
+      {publishedProducts !== null && !error && <span className="pf-result-count pf-sr-only" role="status" aria-atomic="true">Showing {resultCount} of {total} {total === 1 ? 'bundle' : 'bundles'}</span>}
+      {demo && <div className="pf-catalogue-caption">Example bundles · demo only</div>}
       <label className="pf-sort" htmlFor={`${catalogueId}-sort`}><span>Sort bundles</span><select id={`${catalogueId}-sort`} value={sort} disabled={publishedProducts === null || !comparisonTerms.length || error} onChange={event => setSort(event.target.value as Sort)}>{sorts.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}</select></label>
     </div>
   </>;
