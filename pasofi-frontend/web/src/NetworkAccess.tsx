@@ -54,7 +54,7 @@ const lateWithinMs = 15 * 60_000, lateWaitMs = 20_000;
 const justBeforeMs = 60_000;
 const joinFirst = 'Join PasoFi Wi-Fi on this phone and turn off mobile data, then tap Connect now.';
 const stillClosing = 'Your earlier connection hasn’t closed yet. Wait a minute, then tap Connect now.';
-const cancelledMessage = 'Automatic sign-in cancelled.';
+const cancelledMessage = 'Automatic sign-in cancelled.', notConnectedMessage = 'We could not connect you yet.';
 const signedInElsewhere = 'Your Wi-Fi is still signed in on another connection, possibly this phone before it changed its private Wi-Fi address. Choose Move my Wi-Fi to this phone to continue here.';
 // A router can take a while to report a connection it has made.
 const onlineWithinMs = 5 * 60_000, arrivedForMs = 15_000;
@@ -247,7 +247,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
         }
         if (attempt) setNotYet(true);
         if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) { showProblem(messageFor(error)); onUpgradeRequired?.(); return; }
-        showProblem(expired ? 'Your prepared hotspot sign-in expired. Connect again to get fresh details.' : messageFor(error, 'Connection details could not be verified. Check status before retrying.'));
+        showProblem(expired ? 'Your prepared hotspot sign-in expired. Connect again to get fresh details.' : messageFor(error, notConnectedMessage));
         await refresh();
       }
     }
@@ -425,6 +425,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   // A text that asks for a tap names the button as it is called at that moment, and only while it is there.
   const canTapConnect = !session || retryPending;
   const connectLabel = offlineStill || throughRouter ? 'Connect now' : retryPending ? 'Retry connection' : 'Connect to Wi-Fi';
+  // Connecting waits for the balance. While that is being said, nothing else may say that it connects.
+  const balanceWaits = !fresh && unverified && !(active && (lineLost || !navigator.onLine));
   // On a small phone the one button that is left to tap would otherwise sit below the screen.
   const screen = useRef<HTMLElement>(null);
   useEffect(() => { if (offlineStill) screen.current?.querySelector('.network-connect')?.scrollIntoView({ block: 'nearest' }); }, [offlineStill]);
@@ -445,12 +447,12 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     {!session && !active && capabilities.networkAccess && !credentials && !nasId && sites.length > 1 && usage && !noDataRemaining && !usage.hold.active && !(offlineStill && message === joinFirst) && <div className="customer-connection-guide" role="status"><p>{throughRouter ? 'One more step: tap Connect now.' : `One more step: choose your hotspot, then tap ${connectLabel}.`}</p><small>Your phone has to be on the PasoFi Wi-Fi.</small></div>}
     {session && !reconnecting && <p>{dataAmount(session.chargedBytes)} used on this connection. It can stay on until {localDate(session.deadline)}.</p>}
     {/* Connecting and disconnecting wait for a confirmed balance; say so instead of leaving a disabled button unexplained. */}
-    {!fresh && unverified && !(active && (lineLost || !navigator.onLine)) && <p className="notice" role="status">We can’t confirm your balance right now, so connecting has to wait. PasoFi keeps checking by itself.</p>}
+    {balanceWaits && <p className="notice" role="status">We can’t confirm your balance right now, so connecting has to wait. PasoFi keeps checking by itself.</p>}
     {capabilities.networkAccess && fresh && noDataRemaining && !bundleComing && !session && !usage?.hold.active && <div className="notice"><p role="status">{usage?.contractVersion === 2 ? 'You have no bundle left to connect with.' : 'You have no data left.'} Buy a bundle to get back online.</p>{onBuyData && <button className="secondary" onClick={onBuyData}>Browse bundles</button>}</div>}
-    {message && <p className={message === problem ? 'feedback feedback-problem' : 'feedback'} role="status">{message}{message === cancelledMessage && canTapConnect && ` Choose ${connectLabel} when you are ready.`}</p>}
+    {message && <p className={message === problem ? 'feedback feedback-problem' : 'feedback'} role="status">{message}{message === cancelledMessage && canTapConnect && ` Choose ${connectLabel} when you are ready.`}{message === notConnectedMessage && canTapConnect && ` Tap ${connectLabel} to try again.`}</p>}
     {/* It asks for a tap, so it goes with that tap and with the button. */}
     {pausedFor === customerId && !active && !credentials && canTapConnect && <p className="feedback" role="status">You chose Disconnect earlier. Choose {connectLabel} to go online again.</p>}
-    {(active && (!waiting || reconnecting || active.kind === 'move') || (busy && submitOnReady.current)) && <div className="notice network-automatic" role="status"><p>{active?.kind === 'move' ? 'Waiting for your earlier connection to end, then connecting this phone…' : reconnecting ? 'Reconnecting. This can take up to 2 minutes. Keep this page open.' : 'Connecting you to PasoFi Wi-Fi…'}</p><button className="secondary" onClick={cancelAutomatic}>Cancel</button></div>}
+    {(reconnecting || active?.kind === 'move' || !balanceWaits && (active && !waiting || busy && submitOnReady.current)) && <div className="notice network-automatic" role="status"><p>{active?.kind === 'move' ? 'Waiting for your earlier connection to end, then connecting this phone…' : reconnecting ? 'Reconnecting. This can take up to 2 minutes. Keep this page open.' : 'Connecting you to PasoFi Wi-Fi…'}</p><button className="secondary" onClick={cancelAutomatic}>Cancel</button></div>}
     {canMove && !inUse && <div className="network-move"><p>Not online on this phone? Phones can change their private Wi-Fi address, which leaves your bundle signed in under the old one.</p>{moveButton}</div>}
     {!capabilities.networkAccess && <p className="notice">New hotspot connections are paused.{session ? " You can still check or disconnect your current session." : " Ask your PasoFi agent when service is available."}</p>}
     {capabilities.networkAccess && !credentials && sitesLoading && <p role="status">Loading hotspot locations…</p>}

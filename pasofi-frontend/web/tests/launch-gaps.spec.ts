@@ -168,7 +168,7 @@ for (const [code, text] of [
   await expect(page.getByRole('heading', { name: 'Connection', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
   await expect(page.getByText(text, { exact: true })).toBeVisible();
-  await expect(page.getByText('Connection details could not be verified.', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('We could not connect you yet.', { exact: false })).toHaveCount(0);
   expect(attempts).toBe(1);
 });
 

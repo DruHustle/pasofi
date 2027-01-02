@@ -48,7 +48,7 @@ export const automaticReconnectWaitMs = 150_000, moveWaitMs = 180_000;
 const askAgainMs = 5_000;
 // How long after the wait an unlocked phone may still begin the late try, and how long that try has to read the balance and connect.
 const lateWithinMs = 15 * 60_000, lateWaitMs = 20_000;
-const chooseHotspotMessage = 'Choose your PasoFi hotspot, then tap Connect now.', onPasoFiWiFi = 'Your phone has to be on the PasoFi Wi-Fi.';
+const chooseHotspotMessage = 'Choose your PasoFi hotspot, then tap Connect now.', onPasoFiWiFi = 'Your phone has to be on the PasoFi Wi-Fi.', notConnectedMessage = 'We could not connect you yet.';
 const stillClosing = 'Your earlier connection hasn’t closed yet. Wait a minute, then tap Connect now.';
 // The hotspot named by the router page this phone opened most recently, when the
 // server's current list still has it. Matching is the only validation a hint can
@@ -247,7 +247,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
         // The customer tapped Connect as the line went. Once it is back, that goes on without another tap, so nothing has failed yet.
         else if (oneTap && onConnectLater && unanswered(error) && !storageFault(error)) { onConnectLater(selected.nasId); await refresh(); return; }
         if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) { showProblem(messageFor(error)); onUpgradeRequired?.(); return; }
-        showProblem(expired ? 'Your prepared hotspot sign-in expired. Connect again to get fresh details.' : messageFor(error, 'Connection details could not be verified. Check status before retrying.'));
+        showProblem(expired ? 'Your prepared hotspot sign-in expired. Connect again to get fresh details.' : messageFor(error, notConnectedMessage));
         await refresh();
       }
     }
@@ -393,6 +393,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   const offlineStill = notYet && (!session || retryPending) && !active && !goesOn && !credentials && !noDataRemaining && !usage?.hold.active;
   // The sentences name the button, so both take its words from here.
   const connectLabel = offlineStill ? 'Connect now' : retryPending ? 'Retry connection' : 'Connect to Wi-Fi';
+  // Connecting waits for the balance. While that is being said, nothing else may say that it connects.
+  const balanceWaits = !fresh && unverified && !goesOn && !active?.resumed;
   // On a small phone the one button that is left to tap would otherwise sit below the screen.
   const screen = useRef<HTMLElement>(null);
   useEffect(() => { if (offlineStill) screen.current?.querySelector('.network-connect')?.scrollIntoView({ block: 'nearest' }); }, [offlineStill]);
@@ -412,11 +414,11 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     {!session && !active && !goesOn && capabilities.networkAccess && !credentials && !nasId && sites.length > 1 && usage && !noDataRemaining && !usage.hold.active && !(offlineStill && message === chooseHotspotMessage) && <p className="customer-connection-guide">One more step: choose your hotspot, then tap {connectLabel}.<small>{onPasoFiWiFi}</small></p>}
     {session && !reconnecting && <p>{dataAmount(session.chargedBytes)} used on this connection. It can stay on until {localDate(session.deadline)}.</p>}
     {/* Connecting and disconnecting wait for a confirmed balance; say so instead of leaving a disabled button unexplained. */}
-    {!fresh && unverified && !goesOn && !active?.resumed && <p className="notice" role="status">We can’t confirm your balance right now, so connecting has to wait. PasoFi keeps checking by itself.</p>}
+    {balanceWaits && <p className="notice" role="status">We can’t confirm your balance right now, so connecting has to wait. PasoFi keeps checking by itself.</p>}
     {capabilities.networkAccess && fresh && noDataRemaining && !bundleComing && !session && !usage?.hold.active && <div className="notice"><p role="status">{usage?.contractVersion === 2 ? 'You have no bundle left to connect with.' : 'You have no data left.'} Buy a bundle to get back online.</p>{onBuyData && <button className="secondary" onClick={onBuyData}>Browse bundles</button>}</div>}
-    {message && <p className={message === problem ? 'feedback feedback-problem' : 'feedback'} role="status">{message}{message === chooseHotspotMessage && <small>{onPasoFiWiFi}</small>}</p>}
+    {message && <p className={message === problem ? 'feedback feedback-problem' : 'feedback'} role="status">{message}{message === chooseHotspotMessage && <small>{onPasoFiWiFi}</small>}{message === notConnectedMessage && canChoose && ` Tap ${connectLabel} to try again.`}</p>}
     {pausedFor === customerId && !active && !credentials && <p className="feedback" role="status">PasoFi tried to connect you a moment ago. Choose Connect to Wi-Fi to try again.</p>}
-    {(active && (!waiting || reconnecting || active.kind === 'move') || goesOn || (busy && submitOnReady.current)) && <div className="notice network-automatic" role="status"><p>{active?.kind === 'move' ? 'Waiting for your earlier connection to end, then connecting this phone…' : reconnecting ? 'Reconnecting. This can take up to 2 minutes. Keep PasoFi open.' : 'Connecting you to PasoFi Wi-Fi…'}</p><button className="secondary" onClick={cancelAutomatic}>Cancel</button></div>}
+    {(reconnecting || moving || !balanceWaits && (active && !waiting || goesOn || busy && submitOnReady.current)) && <div className="notice network-automatic" role="status"><p>{active?.kind === 'move' ? 'Waiting for your earlier connection to end, then connecting this phone…' : reconnecting ? 'Reconnecting. This can take up to 2 minutes. Keep PasoFi open.' : 'Connecting you to PasoFi Wi-Fi…'}</p><button className="secondary" onClick={cancelAutomatic}>Cancel</button></div>}
     {canMove && !inUse && <div className="network-move"><p>Not online on this phone? Phones can change their private Wi-Fi address, which leaves your bundle signed in under the old one.</p>{moveButton}</div>}
     {!capabilities.networkAccess && <p className="notice">New hotspot connections are paused.{session ? " You can still check or disconnect your current session." : " Ask your PasoFi agent when service is available."}</p>}
     {capabilities.networkAccess && !credentials && sitesLoading && <p role="status">Loading hotspot locations…</p>}

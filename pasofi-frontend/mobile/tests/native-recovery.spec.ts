@@ -1966,6 +1966,8 @@ test('a balance that is only on its way is not called unconfirmed; one that fail
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…', { exact: true })).toBeVisible(); await page.clock.runFor(3_000);
   expect(await page.evaluate(() => (window as any).__seen)).toBeUndefined();
   fails = true; release(); await pass(page, 20); await expect(cannotConfirm(page)).toBeVisible();
+  // Connecting has to wait for it, so nothing beside that sentence says that it goes on.
+  await expect(page.locator('.network-automatic')).toHaveCount(0);
   fails = false; await expect(async () => { await pass(page, 5); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 300 }); }).toPass({ timeout: 20_000 });
 });
 /** The line is gone for the service and for the phone's own question, and nothing is said about it. */
@@ -1991,7 +1993,7 @@ test('the answer to Connect is lost: once the line is back the same request goes
   await page.goto(appURL); await homeTask(page, 'Connect to Wi-Fi').click(); await expect(connect(page)).toBeEnabled();
   cut = true; await connect(page).click(); await pass(page, 10); expect(asked(requests)).toBe(1); expect(received).toHaveLength(0);
   await expect(page.locator('.network-automatic')).toContainText('Connecting you to PasoFi Wi-Fi…');
-  await expect(cannotConfirm(page)).toHaveCount(0); await expect(page.getByText('Connection details could not be verified', { exact: false })).toHaveCount(0);
+  await expect(cannotConfirm(page)).toHaveCount(0); await expect(page.getByText('We could not connect you yet', { exact: false })).toHaveCount(0);
   await back(); await expect(async () => { await pass(page, 1); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 300 }); }).toPass({ timeout: 6_000 });
   expect(asked(requests)).toBe(2); expect(new Set(keys(requests)).size).toBe(1); expect(received).toHaveLength(1);
 });
@@ -2008,6 +2010,7 @@ test('a second failure after the line was back is not tried again and again: the
   const { at, requests, received, connecting, now, back } = await cutOnConnect(page, appURL);
   at.cut = true; await back(); await expect.poll(async () => { await page.clock.runFor(200); return asked(requests); }).toBe(2);
   at.up = true; await pass(page, 5); await expect(connecting).toHaveCount(0); await expect(page.locator('.connection-state')).toHaveText('Not connected yet');
+  await expect(page.getByText('We could not connect you yet. Tap Connect now to try again.', { exact: true })).toBeVisible();
   await pass(page, 30); expect(asked(requests)).toBe(2); await expect(now).toBeEnabled();
   await now.click(); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible(); expect(received).toHaveLength(1);
 });

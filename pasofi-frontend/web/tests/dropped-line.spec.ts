@@ -49,6 +49,8 @@ test('when going on fails too, the button is there again without a wait', async 
   line.down = true; await connect(page).click(); await page.waitForTimeout(3_000); line.down = false;
   await expect.poll(() => refused, { timeout: 11_000 }).toBeGreaterThan(0);
   await expect(page.getByRole('button', { name: /^(?:Connect to Wi-Fi|Connect now|Retry connection)$/ }).last()).toBeEnabled({ timeout: 4_000 });
+  // It says what to do in words that fit the button beside it.
+  await expect(page.getByText('We could not connect you yet. Tap Connect now to try again.', { exact: true })).toBeVisible(); await expect(page.getByRole('button', { name: 'Connect now', exact: true })).toBeVisible();
   // One try by itself; the next one is the customer's.
   const tries = refused; await page.waitForTimeout(5_000); expect(refused).toBe(tries); expect(phone.credentials).toEqual([]);
 });

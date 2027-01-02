@@ -685,7 +685,7 @@ test('mobile hides credentials returned for another router and keeps the selecte
   });
   await openWifi(page, configuredBaseURL); await page.getByRole('combobox', { name: 'Where are you?' }).selectOption(secondNas);
   const connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }); await connect.click();
-  await expect(page.getByText('Connection details could not be verified.', { exact: false })).toBeVisible(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('We could not connect you yet. Tap Connect to Wi-Fi to try again.', { exact: true })).toBeVisible(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
   await connect.click(); await expect(connect).toBeEnabled(); expect(requests).toHaveLength(2); expect(requests[0]).toEqual(requests[1]);
   await expect(page.getByRole('link', { name: /registered hotspot sign-in/ })).toHaveCount(0);
 });
