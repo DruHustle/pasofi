@@ -666,7 +666,7 @@ export default function AgentWorkspace({ staff, capabilities }: { staff: Staff; 
         </>}
         {(checkedCode || codeWaiting) && !pending && !nothingToSell && <button type="button" className="secondary" disabled={busy} onClick={() => { startAgain(); scan(); }}>Scan another</button>}
       </form>}
-    </section>{!loaded ? null : stock.length === 0 ? <p className="notice">You have no stock yet. Ask an administrator for some.</p>
+    </section>{!loaded ? null : inStock === 0 ? <p className="notice">You have no stock{stock.length ? '' : ' yet'}. Ask an administrator for some.</p>
       : <details className="agent-stock"><summary>Your stock · {inStock} {inStock === 1 ? 'voucher' : 'vouchers'}</summary><ul className="inventory-list">{stock.map(item => <li key={item.bundleId}><strong>{bundleLabel(products, item.bundleId)}</strong><strong>{item.quantity}</strong></li>)}</ul></details>}</>}
     {/* These sections stay loaded while hidden, so a half-filled shift, refund or
         payment link form is still there when the agent comes back to it. */}

@@ -288,6 +288,14 @@ test('after a finished sale the next code can be scanned at once, while the stoc
   state.release(); await expect(tile(page)).toContainText('Customer’s code ABCDEFGHJK'); expect(state.sales).toHaveLength(1);
 });
 
+for (const [whose, inventory, says] of [
+  ['whose stock was all taken back', [{ agentId: agent.staffId, bundleId: 'flex', quantity: 0 }, { agentId: agent.staffId, bundleId: 'mini', quantity: 0 }], 'You have no stock. Ask an administrator for some.'],
+  ['who never had any', [], 'You have no stock yet. Ask an administrator for some.'],
+] as const) test(`an agent ${whose} is told so instead of counting 0 vouchers`, async ({ page }) => {
+  await service(page); await page.route(url => url.pathname === '/api/staff/inventory', route => json(route, { inventory }));
+  await page.goto('/admin'); await say(page, says); await expect(page.locator('.agent-stock')).toHaveCount(0);
+});
+
 test('a stock that could not be read after a sale stays marked until it is known, also when the next card is scanned', async ({ page }) => {
   const state = await service(page); const lost = 'Your stock could not be updated.';
   await page.goto('/admin'); await enterCode(page, cardCode); await cashTick(page).check();
