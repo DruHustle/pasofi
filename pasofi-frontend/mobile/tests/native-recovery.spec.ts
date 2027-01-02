@@ -2177,13 +2177,17 @@ test('when nothing helps the app says that it is not connected yet, with one lar
   const tries = asked(requests); await pass(page, 30); expect(asked(requests)).toBe(tries);
   lost = false; await now.click(); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible();
 });
-for (const guest of [true, false]) test(`a voucher that was used up before does not pretend to connect ${guest ? 'a guest' : 'a signed-in customer'}`, async ({ page, appURL }) => {
+for (const [end, guest, says] of [['used up', true, 'This bundle is used up.'], ['used up', false, 'This bundle is used up.'], ['never started in time', true, 'This voucher has expired. It had to be started within 30 days.'],
+  ['taken back', true, 'You already added this voucher on this phone.'], ['taken back', false, 'This voucher was already redeemed into your account.']] as const) test(`the code of a voucher that was ${end} does not pretend to connect ${guest ? 'a guest' : 'a signed-in customer'}`, async ({ page, appURL }) => {
   await cameraShowing(page, scannedCode);
-  const answers = redeeming({ after: 1000 });
-  const requests = await nativeApp(page, sent => sent.path === '/api/session' ? reply({ customerId, guest }) : sent.path === '/api/vouchers/redeem' ? reply({ entitlementId: usageEntitlementId, replayed: true }) : answers(sent), { nearby: true, hotspot: here.nasId });
+  const at = (days: number) => new Date(Date.now() + days * 86400_000).toISOString(), started = end !== 'never started in time';
+  const over = { id: usageEntitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: started ? '5000000000' : '0', validity_seconds: 604800, purchased_at: at(-31), activated_at: started ? at(-2) : null, revoked_at: end === 'taken back' ? at(-1) : null, start_by: at(-1) };
+  const requests = await nativeApp(page, sent => sent.path === '/api/session' ? reply({ customerId, guest }) : sent.path === '/api/vouchers/redeem' ? reply({ entitlementId: usageEntitlementId, replayed: true })
+    : sent.path.startsWith('/api/access') ? reply({ customerId, entitlements: [over], hasMore: false, nextOffset: null })
+    : sent.path.startsWith('/api/usage') ? reply({ ...usageSnapshot('0', { allowanceBytes: '0' }), entitlementUpdates: [{ ...over, expires_at: null }] }) : wifiReady(sent.path), { nearby: true, hotspot: here.nasId });
   await scanVoucher(page, appURL);
   // The first thing said is what matters now: not that the voucher was added before, but that nothing is left of it.
-  await expect(page.locator('.feedback')).toHaveText('This bundle is used up.'); await expect(page.getByText(/^You already added this voucher|^This voucher was already redeemed/)).toHaveCount(0);
+  await expect(page.locator('.feedback')).toHaveText(says); if (end !== 'taken back') await expect(page.getByText(/^You already added this voucher|^This voucher was already redeemed/)).toHaveCount(0);
   // Without an account nothing may speak of one.
   if (guest) await expect(page.getByText('your account', { exact: false })).toHaveCount(0);
   await expect(page.getByText('You have no data left. Buy a bundle to get back online.')).toBeVisible({ timeout: 5_000 });

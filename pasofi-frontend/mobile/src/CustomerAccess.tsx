@@ -1277,8 +1277,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   }, [reopened, balance, usable]);
   const nothingLeft = !!owner && !busy && !adding && !!balance && !usable && !balance.session && !balance.hold.active && !paidWaiting && !paidUnknown;
   // The same voucher once more, and its bundle is over: that is the answer, not that it was added before.
-  const again = access.find(item => item.id === repeated), ended = nothingLeft && (message === addedHere || message === addedToAccount) && !again?.revoked_at
-    ? messageFor(new ApiError(410, again && !again.activated_at ? 'voucher_expired' : 'voucher_used_up')) : '';
+  const again = nothingLeft && (message === addedHere || message === addedToAccount) ? access.find(item => item.id === repeated && !item.revoked_at) : undefined;
+  const ended = again?.activated_at ? messageFor(new ApiError(410, 'voucher_used_up')) : again && Date.parse(again.start_by) <= Date.parse(balance!.asOf) ? messageFor(new ApiError(410, 'voucher_expired')) : '';
   // A phone that has never had a bundle here, perhaps because the app was installed again.
   const emptyPhone = !checking && !memberSignInRequired && !bundleListUnavailable && access.length === 0 && (!owner || guest && nothingLeft);
   const showWaiting = tab !== 'recovery' || (!!owner && !guest);

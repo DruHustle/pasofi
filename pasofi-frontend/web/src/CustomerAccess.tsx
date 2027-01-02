@@ -1275,8 +1275,8 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   // While a paid bundle is on its way, nothing here offers another one or another account.
   const nothingLeft = tab === 'wifi' && noBundleLeft && !paidWaiting && !paidUnknown;
   // The same voucher once more, and its bundle is over: that is the answer, and neither a sign-in nor "already added" helps.
-  const again = access.find(item => item.id === repeated), ended = nothingLeft && (message === addedHere || message === addedToAccount) && !again?.revoked_at
-    ? messageFor(new ApiError(410, again && !again.activated_at ? 'voucher_expired' : 'voucher_used_up')) : '';
+  const again = nothingLeft && (message === addedHere || message === addedToAccount) ? access.find(item => item.id === repeated && !item.revoked_at) : undefined;
+  const ended = again?.activated_at ? messageFor(new ApiError(410, 'voucher_used_up')) : again && Date.parse(again.start_by) <= Date.parse(balance!.asOf) ? messageFor(new ApiError(410, 'voucher_expired')) : '';
   const guestNothingLeft = nothingLeft && guestSession && !ended;
   // Where a bundle that is ready takes the customer next.
   const readyTab: CustomerTab = capabilities.networkAccess ? 'wifi' : 'access';
