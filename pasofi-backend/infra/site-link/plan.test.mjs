@@ -96,7 +96,7 @@ test('the host guards are pinned to the batches this plan writes',async()=>{
     const printed=spawnSync(process.execPath,[fileURLToPath(new URL('./guard-batch.mjs',import.meta.url)),site],{encoding:'utf8'});assert.equal(printed.status,0,printed.stderr);assert.equal(printed.stdout,text);
     assert.equal(script.match(/^readonly nft_sha256=(\w+)$/m)[1],createHash('sha256').update(text).digest('hex'),`site${site}-firewall.sh`);
     assert.ok(script.includes(`question=(-i "$interface" -s ${routerTunnelIp}/32 -d ${serverTunnelIp}/32 -p tcp --dport 8110 -m comment --comment pamofi-site${site}-speed-question -j ACCEPT)`));
-    assert.match(await readFile(new URL(`./zz-pasofi-site${site}-transport.conf`,import.meta.url),'utf8'),new RegExp(`^ExecStartPost=-/usr/bin/bash /usr/local/lib/pamofi/site${site}-firewall.sh reconcile$`,'m'));
+    assert.match(await readFile(new URL(`./zz-pasofi-site${site}-${site==='01'?'speed-question':'transport'}.conf`,import.meta.url),'utf8'),new RegExp(`^ExecStartPost=-/usr/bin/bash /usr/local/lib/pamofi/site${site}-firewall.sh reconcile$`,'m'));
   }
 });
 test('unsafe keys endpoints networks and injection are rejected before output',()=>{

@@ -451,15 +451,13 @@ test('the first page works without its script, and names no number of free minut
 });
 test('a device that has used its free time is told so, and the policy script grants the time the pages promise', async () => {
   const page = render(await read('login.html'), { trial: 'no' });
-  assert.match(page, /<h1>You have used up your free minutes for today\.<\/h1><p>Wait for tomorrow or buy a bundle to continue\. Voucher already redeemed\? Enter its code again\.<\/p>/);
-  // A voucher redeemed in another window has never connected, so the router cannot know of it. The sentence that
-  // says "buy" therefore says in the same place that nobody has to buy twice, also after PasoFi answered "none".
+  assert.match(page, /<h1>You have used up your free minutes for today\.<\/h1><p>Wait for tomorrow or buy a bundle to continue\.<\/p>/);
+  // A voucher redeemed in another window has never connected, so neither the router nor PasoFi can know of it.
+  // "Redeem a voucher" below brings its bundle into this window, also after PasoFi answered "none".
   for (const site of [{}, { siteLabel: 'Lawfield Farm', nasId: '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c' }]) {
     const told = await firstVisit('no', { answers: ['PF:none'] }, site);
-    assert.equal(told.text(), 'Wait for tomorrow or buy a bundle to continue. Voucher already redeemed? Enter its code again.');
+    assert.equal(told.text(), 'Wait for tomorrow or buy a bundle to continue.');
   }
-  // With free minutes left nobody has to buy, so nothing is said.
-  assert.doesNotMatch(render(await read('login.html'), { trial: 'yes' }), /already redeemed/);
   assert.doesNotMatch(render(await read('login.html'), { trial: 'yes' }), /used up your free/);
   // The start value, and the upper limit in the trial user profile. portal/free-time changes only the first.
   const policy = await read('trial-policy.rsc');
@@ -470,22 +468,23 @@ test('a device that has used its free time is told so, and the policy script gra
   assert.match(policy, /\$trial session-timeout\] != 10m/);
   for (const name of ['login.html', 'place.js', 'login.js', 'status.html', 'status.js', 'alogin.html', 'logout.html']) assert.doesNotMatch(await read(name), /\b5 minutes|five-minute|free 10 minutes|welcome time/i, name);
 });
-test('one first button signs in, signs up or reconnects, and carries no device address or credential', async () => {
+test('after the free time there are three buttons, and the one that signs in, signs up or reconnects carries no device address or credential', async () => {
   const source = await read('login.html');
   for (const vars of [{ trial: 'no', mac: 'AA:BB:CC:DD:EE:FF', ip: '10.5.50.9' }, { trial: 'no', error: 'failed', mac: 'AA:BB:CC:DD:EE:FF' }]) {
     const page = render(source, vars);
     const actions = [...page.matchAll(/<a (?:id="bundle" )?class="button[^"]*" href="([^"]+)">([^<]+)<\/a>/g)];
-    assert.deepEqual(actions.map(match => match[2]), ['Sign up or sign in', 'View bundles', 'Redeem a voucher']);
-    const link = actions[0];
-    assert.match(link[0], /^<a id="bundle" class="button" /, 'only the first action is the main one');
+    assert.deepEqual(actions.map(match => match[2]), ['View bundles', 'Redeem a voucher', 'Sign up or sign in']);
+    assert.deepEqual(actions.map(match => /class="button secondary"/.test(match[0])), [false, true, true], 'only the first action is the main one');
+    const link = actions[2];
+    assert.match(link[0], /^<a id="bundle" /);
     assert.equal(link[1], 'https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&amp;via=login.pasofi.mobile.onesa.eu');
     assert.doesNotMatch(link[1], /AA:BB|10\.5\.50|\$\(|username|password/);
-    // The same button reconnects a customer who bought without an account and so has nothing to sign in with.
-    assert.match(page, /Sign up or sign in<\/a><p class="fine">Had a bundle on this phone\? Tap Sign up or sign in\.<\/p>/);
+    // Title, one sentence and buttons: nothing explains them.
+    assert.doesNotMatch(page, /Had a bundle|already redeemed/);
     assert.doesNotMatch(page, /Reconnect my bundle/);
     assert.doesNotMatch(page, /http-equiv="refresh"/);
   }
-  assert.doesNotMatch(render(source, { trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' }), /Sign up or sign in|Had a bundle/);
+  assert.doesNotMatch(render(source, { trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' }), /Sign up or sign in|View bundles|Redeem a voucher/);
 });
 // Runs the static status.js against the rendered page, as the router serves both.
 function statusPage(template, vars, supportsModal = true, notes = new Map(), hash = '') {
