@@ -11,6 +11,7 @@ import unittest
 
 HERE = Path(__file__).resolve().parent
 CHECK = HERE / 'onesa' / 'site-health-check.sh'
+OUTAGE_MAIL = HERE / 'onesa' / 'site-outage-mail.py'
 INSTALLER = HERE / 'onesa' / 'install-site-health.sh'
 MARKER = '# Managed by pasofi install-site-health.sh'
 
@@ -18,7 +19,12 @@ STUBS = {
     # wg show IFACE allowed-ips|latest-handshakes, from files; missing = down.
     'wg': '#!/bin/sh\n[ "$1" = show ] || exit 9\nf="$FAKE/wg/$2.$3"\n[ -f "$f" ] || exit 1\ncat "$f"\n',
     'ping': '#!/bin/sh\nexit "$(cat "$FAKE/ping")"\n',
-    'docker': ('#!/bin/sh\n[ "$1" = inspect ] || exit 9\nname=$4\n'
+    # docker run = one email, docker exec = the router's uptime, docker inspect = a container.
+    'docker': ('#!/bin/bash\ncase "$1" in\n'
+               'run) while [ $# -gt 0 ]; do case "$1" in --title|--body) printf "%s: %s\\n" "${1#--}" "$2" >>"$FAKE/mails"; shift;; esac; shift; done\n'
+               '  exit "$(cat "$FAKE/publish" 2>/dev/null || echo 0)";;\n'
+               'exec) cat >/dev/null; echo "$*" >>"$FAKE/exec"; cat "$FAKE/uptime"; exit;;\n'
+               'esac\n[ "$1" = inspect ] || exit 9\nname=$4\n'
                'case "$3" in *Mounts*) f="$FAKE/docker/$name.mounts";; *) f="$FAKE/docker/$name.state";; esac\n'
                '[ -f "$f" ] || exit 1\ncat "$f"\n'),
     'systemctl': '#!/bin/sh\n[ "$1" = is-active ] || exit 9\n[ -f "$FAKE/active/$3" ]\n',
@@ -81,7 +87,7 @@ class SiteHealth(unittest.TestCase):
     def run_check(self, mode, **extra):
         env = {'PATH': f'{self.bin}:{os.environ["PATH"]}', 'FAKE': str(self.fake),
                'PASOFI_SITE_HEALTH_STATE_DIR': str(self.root / 'state'),
-               'PASOFI_SITE_HEALTH_CHECKER': '/fake/check.mjs', 'PASOFI_NODE': str(self.bin / 'fake-node'), **extra}
+               'PASOFI_SITE_HEALTH_CHECKER': '/fake/check.mjs', 'PASOFI_SITE_OUTAGE_MAIL': str(OUTAGE_MAIL), 'PASOFI_NODE': str(self.bin / 'fake-node'), **extra}
         return subprocess.run(['bash', str(CHECK), mode], env=env, capture_output=True, text=True, timeout=60)
 
     def test_healthy_sites_pass_and_pick_the_router_peer_among_several(self):
@@ -90,22 +96,94 @@ class SiteHealth(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(f'PasoFi {mode} checks passed.', result.stdout)
 
-    def test_stale_handshake_alerts_on_the_second_consecutive_failure_then_resets(self):
-        (self.fake / 'wg' / 'pfi-site01.latest-handshakes').write_text(f'KEYK0=\t{int(time.time()) - 400}\nKEYK1=\t0\n')
+    def handshake(self, age):
+        (self.fake / 'wg' / 'pfi-site01.latest-handshakes').write_text(f'KEYK0=\t{int(time.time()) - age}\nKEYK1=\t0\n')
+
+    def mails(self):
+        path = self.fake / 'mails'
+        return path.read_text() if path.exists() else ''
+
+    def hours_pass(self, hours):
+        """Move what the check remembers about site01 into the past."""
+        path = self.root / 'state' / 'site01.outage.json'
+        state = json.loads(path.read_text())
+        back = lambda moment: moment and moment - int(hours * 3600)
+        state.update(downs=[[back(start), back(end)] for start, end in state['downs']],
+                     recent=[back(start) for start in state['recent']], mailed=back(state['mailed']))
+        path.write_text(json.dumps(state))
+
+    def test_an_offline_site_writes_on_the_second_failed_run_and_when_it_is_back(self):
+        self.handshake(400)
         first = self.run_check('site01')
-        self.assertEqual(first.returncode, 0)
-        self.assertIn('failure 1 of 2', first.stdout)
+        self.assertEqual((first.returncode, self.mails()), (0, ''))
+        self.assertIn('run 1 of 2 before an email', first.stdout)
         second = self.run_check('site01')
-        self.assertEqual(second.returncode, 1)
-        self.assertRegex(second.stderr, r'pfi-site01 peer 10\.77\.254\.2 last handshake 4\d\ds ago \(limit 180s\)')
-        (self.fake / 'wg' / 'pfi-site01.latest-handshakes').write_text(f'KEYK0=\t{int(time.time())}\n')
-        self.assertEqual(self.run_check('site01').returncode, 0)
+        # 3 is the exit code the unit accepts: no general alert follows.
+        self.assertEqual((second.returncode, second.stderr), (3, ''))
+        self.assertRegex(second.stdout, r'pfi-site01 peer 10\.77\.254\.2 last handshake 4\d\ds ago \(limit 180s\)')
+        self.assertIn('title: PasoFi: Kuwadzana is offline\nbody: Kuwadzana has been offline since about ', self.mails())
+        self.assertEqual(self.run_check('site01').returncode, 3)
+        self.assertEqual(self.mails().count('title:'), 1)
         self.assertFalse((self.root / 'state' / 'site01.failures').exists())
+        self.hours_pass(2)
+        self.handshake(20)
+        back = self.run_check('site01')
+        self.assertEqual(back.returncode, 0)
+        self.assertIn('the email follows when it has held for 15 minutes', back.stdout)
+        self.assertIn('PasoFi site01 checks passed.', back.stdout)
+        self.assertFalse((self.fake / 'exec').exists())
+        self.hours_pass(0.5)
+        (self.fake / 'uptime').write_text('1h')    # the router started while the site was offline
+        for _ in range(3):
+            self.assertEqual(self.run_check('site01').returncode, 0)
+        self.assertEqual(self.mails().count('title:'), 2)
+        self.assertRegex(self.mails(), r'title: PasoFi: Kuwadzana is back online\n(.*\n)+The router restarted at \d\d:\d\d, which points to a power cut\.')
+        # One small read for the whole outage.
+        self.assertEqual((self.fake / 'exec').read_text().count('SITE_NAS_ID=dac88db6-0c0a-41ef-a118-36211473ce21 pamofi-production-network-1 node'), 1)
+        self.assertEqual(len((self.fake / 'exec').read_text().splitlines()), 1)
+
+    def test_names_router_and_patience_come_from_the_settings(self):
+        self.handshake(400)
+        settings = {'PASOFI_SITE01_NAME': 'Harare North', 'PASOFI_SITE01_NAS_ID': '', 'PASOFI_SITE_FAILURES_BEFORE_ALERT': '1', 'PASOFI_SITE_STEADY_MINUTES': '60'}
+        self.assertEqual(self.run_check('site01', **settings).returncode, 3)
+        self.assertIn('Harare North is offline', self.mails())
+        self.assertIn('when the site has been back for 1 hour.', self.mails())
+        self.handshake(0)
+        self.run_check('site01', **settings)
+        self.hours_pass(2)
+        self.assertEqual(self.run_check('site01', **settings).returncode, 0)
+        self.assertIn('Harare North is back online', self.mails())
+        self.assertFalse((self.fake / 'exec').exists())
+        self.assertEqual(self.run_check('site01', PASOFI_SITE_STEADY_MINUTES='soon').returncode, 2)
+
+    def test_an_email_that_cannot_be_sent_falls_back_to_the_general_alert(self):
+        self.handshake(400)
+        (self.fake / 'publish').write_text('1')
+        self.run_check('site01')
+        failed = self.run_check('site01')
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn('the email about Kuwadzana could not be sent', failed.stderr)
+        (self.fake / 'publish').write_text('0')
+        self.assertEqual(self.run_check('site01').returncode, 3)
+        missing = self.run_check('site01', PASOFI_SITE_OUTAGE_MAIL='/nowhere/site-outage-mail.py')
+        self.assertEqual(missing.returncode, 1)
+
+    def test_a_server_problem_uses_the_general_alert_also_while_the_site_is_offline(self):
+        self.state(SITE01[1], 'running unhealthy')
+        self.assertIn('failure 1 of 2', self.run_check('site01').stdout)
+        second = self.run_check('site01')
+        self.assertEqual((second.returncode, self.mails()), (1, ''))
+        self.assertIn('pamofi-production-radius-api-1 is running unhealthy', second.stderr)
+        self.handshake(400)
+        self.run_check('site01')
+        both = self.run_check('site01')
+        self.assertEqual((both.returncode, self.mails().count('title:')), (1, 1))
+        self.state(SITE01[1], 'running healthy')
+        self.assertEqual(self.run_check('site01').returncode, 3)
 
     def test_each_site_failure_is_named(self):
         cases = {
             'down': (lambda: (self.fake / 'wg' / 'pfi-site02.allowed-ips').unlink(), 'pfi-site02 is not up'),
-            'never': (lambda: (self.fake / 'wg' / 'pfi-site02.latest-handshakes').write_text('KEYG0=\t0\n'), 'never completed a handshake'),
             'peer': (lambda: (self.fake / 'wg' / 'pfi-site02.allowed-ips').write_text('OTHER=\t10.77.254.9/32\n'), 'has 0 peers for 10.77.254.5'),
             'ping': (lambda: (self.fake / 'ping').write_text('1'), '10.77.254.5 did not answer ping'),
             'unhealthy': (lambda: self.state(SITE02[1], 'running unhealthy'), f'{SITE02[1]} is running unhealthy'),
@@ -121,6 +199,13 @@ class SiteHealth(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(message, result.stderr)
                 self.assertNotIn('KEYG0', result.stdout + result.stderr)
+                self.assertEqual(self.mails(), '')
+        self.setUp()
+        (self.fake / 'wg' / 'pfi-site02.latest-handshakes').write_text('KEYG0=\t0\n')
+        never = self.run_check('site02', PASOFI_SITE_FAILURES_BEFORE_ALERT='1')
+        self.assertEqual(never.returncode, 3)
+        self.assertIn('pfi-site02 peer 10.77.254.5 has never completed a handshake', never.stdout)
+        self.assertIn('Goromonzi is offline', self.mails())
 
     def test_router_access_passes_and_names_each_failure(self):
         healthy = self.run_check('router-access')
@@ -309,6 +394,10 @@ class Installer(unittest.TestCase):
         unit = (self.root / 'etc/systemd/system/pasofi-site-health@.service').read_text()
         self.assertIn('OnFailure=pamofi-alert@%n.service', unit)
         self.assertIn('EnvironmentFile=-/etc/pasofi/site-health.env', unit)
+        self.assertIn('\nSuccessExitStatus=3\n', unit)
+        self.assertEqual((self.root / 'usr/local/lib/pasofi-site-health/site-outage-mail.py').read_bytes(), OUTAGE_MAIL.read_bytes())
+        # The check is replaced last, when its helper and the unit are in place.
+        self.assertTrue([line for line in result.stdout.splitlines() if line.startswith('Installed ')][-1].endswith('/usr/local/sbin/pasofi-site-health'))
 
     def test_guard_wait_and_router_access_are_installed_only_beside_the_guard(self):
         units = self.root / 'etc/systemd/system'

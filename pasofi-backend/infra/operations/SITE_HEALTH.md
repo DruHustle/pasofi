@@ -4,17 +4,53 @@
 checks on the Onesa backend VM. Each is a `pasofi-site-health@<check>.service`
 oneshot whose failure starts the existing alert unit (`pasofi-alert@` on new
 installations, `pamofi-alert@` on hosts migrated from the old name). The alert
-sender allows one message per unit per 6 hours, so a site that stays down
-produces at most four messages a day, and each check alerts on its own.
+sender allows one message per unit per 6 hours, and each check alerts on its
+own. A site that is offline has its own emails instead, see
+[below](#a-site-is-offline).
 
 | Check | Every | What fails it |
 | --- | --- | --- |
-| `site01` (K0 Kuwadzana) | 3 min | `pfi-site01` peer `10.77.254.2` has no handshake within 180 s; no ping reply; `pamofi-production-radius-1` not running or `pamofi-production-radius-api-1` not healthy; `pamofi-radius-ensure.timer` inactive |
+| `site01` (K0 Kuwadzana) | 3 min | `pfi-site01` peer `10.77.254.2` has no handshake within 180 s (offline); a live tunnel without ping reply; `pamofi-production-radius-1` not running or `pamofi-production-radius-api-1` not healthy; `pamofi-radius-ensure.timer` inactive |
 | `site02` (G0 Goromonzi) | 3 min | `pfi-site02` peer `10.77.254.5`, same rules; `pasofi-radius-site02-radius-site02-1`, `pasofi-radius-site02-radius-api-site02-1`; `pasofi-radius-site02-ensure.timer` |
 | `router-access` | 3 min | Remote router access stopped: `pasofi-owner-hub-guard`, `wg-quick@pfi-owner-hub` or either controller-egress service inactive; `pfi-owner-hub` down; the K0 or G0 controller firewall rules missing; or a site is online but its owner tunnel (K0 `10.78.254.4`, K1 `10.78.254.5`, G0 `10.78.254.2`) has no handshake within 180 s |
 | `free-time` | 3 min | The [free time by line speed](../free-time/README.md): `pasofi-free-time.service` inactive, or a site that is online was last measured more than 45 min ago (`journalctl` lines with `"counts": true`) |
 | `queues` | 3 min | `check.mjs --queues` reports any problem: grants `uncertain` for more than 15 min, pending/active grants without accounting for 5 min, unresolved `payment_reviews`, enabled NAS without a RouterOS reconciler entry, dead/delayed outbox, unknown payments, paid-but-unfulfilled orders, SMS/invoice failures, unavailable routers, unhealthy services, public HTTPS or signing-key drift |
 | `radius-certs` | daily 06:15 UTC | a RADIUS transport certificate mounted into any of the four RADIUS containers expires within 45 days |
+
+## A site is offline
+
+When `site01` or `site02` has no contact in two consecutive runs, the site gets
+its own emails (`site-outage-mail.py`) in place of the general alert:
+
+| Email | When |
+| --- | --- |
+| `PasoFi: Kuwadzana is offline` | at the second failed run, with the time of the last contact |
+| `PasoFi: Kuwadzana is still offline` | once a day while it lasts |
+| `PasoFi: Kuwadzana is back online` | when the line has held for 15 minutes, with the length of the outage and its likely cause |
+
+- **One outage, two emails.** A site that drops again within those 15 minutes is
+  still in the same outage, so a line that goes up and down does not fill the
+  mailbox. From the third outage within 24 hours on, the line must hold for two
+  hours. No email about the return therefore always means "not back for good".
+- **The cause** comes from the router's last start: started during the outage
+  points to a power cut, kept running points to the internet connection. It is
+  one `system/resource` request per outage, sent when the site has been back for
+  those 15 minutes, by the network container that already holds the router's
+  account. It is never repeated: the Goromonzi router has 32 MB of memory. If
+  there is no clear answer, the email names no cause.
+- **If an email cannot be sent**, the run fails, the general alert is used and
+  the next run tries again.
+- While a site is offline the check ends with exit code 3, which the unit accepts
+  (`SuccessExitStatus=3`), so `systemctl --failed` does not list it. The journal
+  says `PasoFi Kuwadzana is offline since ...`.
+- Problems on the server (RADIUS containers, ensure timer, tunnel interface) and
+  a router that is connected but does not answer ping keep the general alert.
+
+What it remembers is in `/var/lib/pasofi-site-health/site01.outage.json` and
+`site02.outage.json`. Names, router ids and the 15 minutes are settings in
+`/etc/pasofi/site-health.env`; the defaults need no change there.
+
+## The other checks
 
 `router-access` is installed only on a host that has the owner tunnel guard. It
 skips a site that is offline, because `site01`/`site02` already report that.
@@ -71,6 +107,16 @@ Expected on the first run, until the matching work is done:
   opening G0 to the public: without it, G0 cannot fence a credential or
   confirm a customer has left, and its grants end up `uncertain`.
 
+## Back to the version before
+
+Check out the earlier revision and run its installer; it replaces the check and
+the unit and does not use `site-outage-mail.py`. Remove the two memory files, so
+that an outage open at that moment is not finished by a later installation:
+
+```sh
+sudo rm -f /var/lib/pasofi-site-health/site0?.outage.json
+```
+
 ## Remote access after automatic updates
 
 Ubuntu's automatic updates restart `tailscaled` when a shared library changes,
@@ -96,7 +142,20 @@ do not use it. Router administration and PasoFi's control of the routers do.
 
 ## Prove an alert reaches the mailbox
 
-Once, after installing, with the owner watching `it.infrastructure@onesa.eu`:
+Once, after installing, with the owner watching `it.infrastructure@onesa.eu`.
+First a site's own emails: a limit of one second makes Kuwadzana look offline,
+and the second email follows 15 minutes after the limit is back to normal.
+
+```sh
+sudo cp -p /etc/pasofi/site-health.env /root/site-health.env.before-test
+echo PASOFI_HANDSHAKE_MAX_AGE_SECONDS=1 | sudo tee -a /etc/pasofi/site-health.env
+sudo systemctl start pasofi-site-health@site01.service   # run 1 of 2
+sudo systemctl start pasofi-site-health@site01.service   # "Kuwadzana is offline"
+sudo cp -p /root/site-health.env.before-test /etc/pasofi/site-health.env
+```
+
+That limit also applies to `site02` and `router-access` if their timers run
+meanwhile, so do it in one go. Then the general alert:
 
 ```sh
 echo PASOFI_SITE01_PEER=10.77.254.250 | sudo tee -a /etc/pasofi/site-health.env
