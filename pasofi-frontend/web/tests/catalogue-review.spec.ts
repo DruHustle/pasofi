@@ -319,6 +319,23 @@ test('price comparison groups currencies instead of treating their face values a
   expect(state.mutations).toEqual([]);
 });
 
+// Safari zooms into the page at a field with letters below 16 px and leaves it there.
+for (const width of [320, 390, 820, 1280]) test(`the sort field is large enough for Safari and shows every choice in full at ${width}px`, async ({ page }, info) => {
+  await fixture(page); await page.setViewportSize({ width, height: 900 }); await page.goto('/#bundles'); await expect(count(page)).toHaveText('Showing 5 of 5 bundles');
+  expect(await sort(page).evaluate(select => parseFloat(getComputedStyle(select).fontSize))).toBeGreaterThanOrEqual(16);
+  await sort(page).selectOption('validity-asc');
+  // A select hides what does not fit, so each choice is measured in the same letters. The arrow needs its 20 px too.
+  const room = await sort(page).evaluate((select: HTMLSelectElement) => {
+    const style = getComputedStyle(select), line = document.body.appendChild(document.createElement('span'));
+    line.style.cssText = `position:absolute;white-space:nowrap;font:${style.font};letter-spacing:${style.letterSpacing}`;
+    const widest = Math.max(...[...select.options].map(option => { line.textContent = option.label; return line.getBoundingClientRect().width; })); line.remove();
+    return select.clientWidth - parseFloat(style.paddingLeft) - Math.max(20, parseFloat(style.paddingRight)) - widest;
+  });
+  expect(room).toBeGreaterThanOrEqual(0);
+  await page.screenshot({ path: info.outputPath(`sort-${width}.png`) });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+});
+
 for (const width of [320, 1280]) {
   test(`both bundle types keep one toolbar and sort exact Unlimited terms at ${width}px`, async ({ page }, testInfo) => {
     const revised: Product = { id: 'unlimited-30m-v1', allowance_type: 'time_only', byte_limit: null, validity_seconds: 2700, price_minor: 1200, currency: 'USD' };
@@ -330,7 +347,7 @@ for (const width of [320, 1280]) {
     const common = await Promise.all(['.pf-filter-row', '.pf-catalogue-toolbar', '.pf-sort select', '.pf-bundle-description', '.pf-bundle-terms']
       .map(selector => page.locator(selector).elementHandle()));
     const filterNames = await filters(page).getByRole('button').allTextContents();
-    const optionNames = ['Default order', 'Price: low to high', 'Price: high to low', 'Duration: shortest first', 'Duration: longest first'];
+    const optionNames = ['Default order', 'Price: low to high', 'Price: high to low', 'Duration: shortest', 'Duration: longest'];
     await expect(sort(page).locator('option')).toHaveText(optionNames);
     await sort(page).selectOption('price-desc');
     const note = page.getByText('Prices are grouped by currency.', { exact: true });

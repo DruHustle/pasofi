@@ -65,6 +65,9 @@ type Props<Code> = {
   blocked: string;
   read: (text: string) => Code | null; onCode: (code: Code) => void; onClose: (problem?: string) => void;
 };
+/** Safari moves no focus to a button that is tapped. With this the camera can give it back to that button as it closes. */
+export const takesFocus = ({ currentTarget }: { currentTarget: HTMLElement }) => currentTarget.focus({ preventScroll: true });
+
 /** Full-screen camera view that returns the first code `read` accepts. */
 export default function CodeScanner<Code>(props: Props<Code>) {
   const video = useRef<HTMLVideoElement>(null), closeButton = useRef<HTMLButtonElement>(null), callbacks = useRef(props);

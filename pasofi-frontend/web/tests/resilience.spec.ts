@@ -36,6 +36,23 @@ test('malformed catalogue recovers with Retry and an unpublished catalogue has a
   expect(errors).toEqual([]);
 });
 
+for (const told of [true, false]) test(`a bundle list that was lost comes back by itself ${told ? 'as soon as the phone is online again' : 'although the phone never says that it was offline'}`, async ({ page }) => {
+  await page.clock.install(); let down = true, reads = 0;
+  await mockApi(page, async (route, path) => {
+    if (path !== '/api/bundles') return false;
+    reads++; await (down ? route.abort('failed') : json(route, { products: [bundle], candidate: true })); return true;
+  });
+  await page.goto('/'); const retry = page.getByRole('button', { name: 'Retry bundles' }), buy = page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' });
+  await expect(async () => { await page.clock.runFor(1_000); await expect(retry).toBeVisible({ timeout: 200 }); }).toPass({ timeout: 15_000 });
+  // While the line is away it is asked for now and then, without the page flickering.
+  const before = reads, button = await retry.elementHandle(); await page.clock.runFor(21_000); await expect.poll(() => reads).toBe(before + 1);
+  await expect(retry).toBeVisible(); expect(await button!.evaluate(element => element.isConnected)).toBe(true);
+  down = false; await (told ? page.evaluate(() => dispatchEvent(new Event('online'))) : page.clock.runFor(21_000));
+  await expect(buy).toBeEnabled(); await expect(retry).toHaveCount(0);
+  // With a good list nobody is asked any more.
+  const good = reads; await page.clock.runFor(60_000); expect(reads).toBe(good);
+});
+
 test('read-only help searches reviewed answers and never sends the typed question', async ({ page }) => {
   const requests: string[] = [];
   page.on('request', request => { if (request.url().includes('/api/')) requests.push(request.url()); });

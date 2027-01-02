@@ -74,13 +74,19 @@ nobody else is moved.
 **Other ways to connect** opens the rest of the page under these words as its heading. "Wait for tomorrow or buy
 a bundle" would be wrong there: whoever sees this button has a bundle, or nobody knows yet.
 
+**A voucher redeemed in another window.** Its bundle has never connected, so neither the router nor PasoFi
+can tell that it belongs to this phone, and the page has to say "Wait for tomorrow or buy a bundle". The same
+sentence therefore goes on with "Voucher already redeemed? Enter its code again." That brings the bundle
+into this window, and nobody pays twice.
+
 **A sign-in from PasoFi's website or an app that is refused** ends on this page. If its refusal is
 one of PasoFi's own words, the page shows that answer at once and asks nothing first: the
 person has just pressed Connect. After `PF:wait` it goes on with `start-<address>`.
 
 Nothing else is sent by itself after a refused sign-in, and not within 15 seconds after an
-accepted one, so the page cannot run in circles when a connection does not hold. One
-exception: `alogin.html` ended a running connection for a sign-in from the website, and that
+accepted one, so the page cannot run in circles when a connection does not hold. Disconnect
+on `logout.html` ends these 15 seconds: the customer ended that connection, so the page asks at
+once and says that the bundle is waiting. One exception: `alogin.html` ended a running connection for a sign-in from the website, and that
 sign-in was then refused. The page asks once with `start-<address>`, so that the phone does
 not stay offline.
 
@@ -417,6 +423,8 @@ The files are new mode-0600 files; existing files are not overwritten.
 
 `place.js`, `login.js` and `status.js` are served without the lines that hold only a comment. That
 keeps them under 4,000 bytes, and phones load less. Put what `login.js` has no room for into `place.js`.
+`login.html` is as full: it leaves out the tags that HTML does not need (`</head><body>` and two
+`</p>`), and with the longest place name it has 4 bytes to spare.
 If only `place.js` does not load, the first page still works: a used-up bundle then shows the page itself
 instead of the pop-up, and nothing starts by itself.
 

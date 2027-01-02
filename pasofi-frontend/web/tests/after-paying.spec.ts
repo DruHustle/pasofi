@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { farm, flex, flexTerms, mini, paidPhone, routerLogin, waiting } from './paid-phone';
+import { voucherField } from './voucher-field';
 
 // Somebody who has paid is told so, is never asked to pay again, and gets online without more taps than needed.
 const card = (page: Page) => page.getByRole('region', { name: 'Your bundle is ready' });
@@ -197,7 +198,9 @@ test('a payment that turned out unpaid can be tried again or cancelled', async (
   await page.evaluate(() => { (window as unknown as { stripeLost: boolean }).stripeLost = true; });
   await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click();
   await expect(page.getByText('We could not tell whether this payment went through.', { exact: false })).toBeVisible(); await expect(cancel(page)).toHaveCount(0);
-  await page.clock.runFor(4 * 60_000); await expect(cancel(page)).toBeVisible();
+  // It asks to wait, so the same payment cannot be sent once more meanwhile.
+  const pay = page.getByRole('button', { name: 'Pay $5.00', exact: true }); await expect(pay).toBeDisabled();
+  await page.clock.runFor(4 * 60_000); await expect(cancel(page)).toBeVisible(); await expect(pay).toBeEnabled();
   // Nothing tells the customer to wait beside a button that tries again.
   await expect(page.getByText('wait for it before you try again', { exact: false })).toHaveCount(0); await expect(page.getByText('We have not received this payment yet.', { exact: true })).toBeVisible(); await expect(page.getByText('Checking payment', { exact: true })).toHaveCount(0);
   await expect(again(page).or(page.getByRole('button', { name: 'Pay $5.00', exact: true })).first()).toBeVisible();
@@ -262,6 +265,19 @@ test('a balance that is being read again is not called a failure', async ({ page
   slow = true; await page.goto('/#wifi'); await expect(page.getByText('Checking your connection', { exact: true })).toBeVisible();
   await expect(page.getByText('Not connected', { exact: true })).toBeVisible({ timeout: 10_000 });
   expect(await page.evaluate(() => (window as unknown as { told?: boolean }).told ?? false)).toBe(false);
+});
+
+test('while the balance cannot be read after a voucher, nothing beside that sentence says that it connects', async ({ page }) => {
+  let down = false; const connecting = page.getByText('Connecting you to PasoFi Wi-Fi…', { exact: true });
+  const phone = await paidPhone(page, { before: (path, route) => {
+    if (path === '/api/vouchers/redeem') down = true;
+    if (!down || path !== '/api/usage') return false;
+    void route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"service_unavailable"}' }); return true;
+  } });
+  await page.goto(`/connect#voucher?${atFarm}`); await (await voucherField(page)).fill('ABCDEFGHJKLMNPQR'); await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  await expect(page.getByText(noBalance, { exact: false })).toBeVisible({ timeout: 15_000 }); await expect(connecting).toHaveCount(0); expect(phone.credentials).toEqual([]);
+  // It was only waiting: with the balance it connects without another tap.
+  down = false; await online(page); expect(phone.credentials).toEqual([farm.nasId]);
 });
 
 test('a balance request that stops because the phone goes to the router is not called a failure', async ({ page }) => {

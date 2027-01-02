@@ -313,6 +313,15 @@ test('Back on Android closes the camera and stays on Sell', async ({ page }) => 
   await expect(page.locator('.card-scanner')).toHaveCount(0); await expect(scanButton(page)).toBeFocused(); expect(new URL(page.url()).pathname).toBe('/admin');
 });
 
+test('in Safari, which moves no focus to a tapped button, closing the camera still leads back to the scan button', async ({ page }) => {
+  await blankCamera(page);
+  await page.addInitScript(() => document.addEventListener('mousedown', event => { if ((event.target as Element).closest('button')) { event.preventDefault(); (document.activeElement as HTMLElement | null)?.blur(); } }, true));
+  await agentPhone(page); await scanButton(page).click();
+  const camera = page.getByRole('dialog', { name: 'Scan voucher or customer’s code' }); await expect(camera).toBeVisible();
+  await camera.getByRole('button', { name: 'Close camera' }).click();
+  await expect(camera).toHaveCount(0); await expect(scanButton(page)).toBeFocused();
+});
+
 test('Back without a close button of its own leaves the section and ends the camera', async ({ page }) => {
   await blankCamera(page);
   await page.addInitScript(() => { delete (window as unknown as { CloseWatcher?: unknown }).CloseWatcher; });

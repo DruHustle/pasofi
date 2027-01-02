@@ -57,15 +57,15 @@ test('a used voucher is still printed without showing its code first', async ({ 
 for (const [name, id] of [['code', byCode], ['code and an SMS', bySms]]) test(`a customer who bought with their own ${name} gets the way back from the agent`, async ({ page }) => {
   // This customer has only ever seen the ten characters on their phone, so “the same code” would send them in a circle.
   await open(page, 'agent'); await view(page, id);
-  await expect(receipt(page)).toContainText('Give the customer the code above.'); await expect(receipt(page)).not.toContainText('enter the same code again');
-  const ask = receipt(page).getByRole('button', { name: show }), advice = receipt(page).getByText('Give the customer the code above.', { exact: false });
+  await expect(receipt(page)).toContainText('Show the code above and give it to the customer.'); await expect(receipt(page)).not.toContainText('enter the same code again');
+  const ask = receipt(page).getByRole('button', { name: show }), advice = receipt(page).getByText('Show the code above and give it to the customer.', { exact: false });
   expect((await ask.boundingBox())!.y).toBeLessThan((await advice.boundingBox())!.y); await ask.click();
   expect((await codeField(page).boundingBox())!.y).toBeLessThan((await advice.boundingBox())!.y);
 });
 
 test('a customer who holds the code is told to enter it again', async ({ page }) => {
   await open(page, 'agent'); await view(page, byCard);
-  await expect(receipt(page)).toContainText('The customer enters the same code again. With an account, they only sign in.'); await expect(receipt(page)).not.toContainText('Give the customer the code above');
+  await expect(receipt(page)).toContainText('The customer enters the same code again. With an account, they only sign in.'); await expect(receipt(page)).not.toContainText('the code above');
 });
 
 for (const [as, way] of [['agent', 'ask an administrator.'], ['administrator', 'settle it under Wi-Fi sessions.']] as const) test(`on the receipt an ${as} reads the way out of a connection that needs review`, async ({ page }) => {

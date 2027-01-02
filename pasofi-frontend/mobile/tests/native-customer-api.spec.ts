@@ -1572,7 +1572,7 @@ for (const platform of ['ios', 'android'] as const) {
     const toolbar = await catalogue.locator('.pf-catalogue-toolbar').elementHandle();
     const filterRow = await filters.elementHandle();
     const labels = await filters.getByRole('button').allTextContents();
-    await expect(sort.locator('option')).toHaveText(['Default order', 'Price: low to high', 'Price: high to low', 'Duration: shortest first', 'Duration: longest first']);
+    await expect(sort.locator('option')).toHaveText(['Default order', 'Price: low to high', 'Price: high to low', 'Duration: shortest', 'Duration: longest']);
     await page.evaluate(() => document.fonts.ready);
     const sortLabelWidth = await sort.evaluate((select: HTMLSelectElement) => {
       const style = getComputedStyle(select), measure = document.createElement('canvas').getContext('2d')!;
@@ -1583,6 +1583,8 @@ for (const platform of ['ios', 'android'] as const) {
       };
     });
     expect(sortLabelWidth.available, 'all sort labels fit beside the select arrow').toBeGreaterThanOrEqual(sortLabelWidth.needed);
+    // An iPhone zooms into the app at a field with smaller letters.
+    expect(await sort.evaluate(select => parseFloat(getComputedStyle(select).fontSize))).toBeGreaterThanOrEqual(16);
     await sort.selectOption('validity-asc');
     await expect(catalogue.locator('.pf-plan-name')).toHaveText(['3 days', '7 days']);
     await filters.getByRole('button', { name: 'Weekly', exact: true }).click();
@@ -1725,6 +1727,17 @@ for (const platform of ['ios', 'android'] as const) {
     expect(requests.every(request => request.method === 'GET')).toBe(true);
   });
 }
+
+for (const told of [true, false]) test(`a bundle list that was lost comes back by itself ${told ? 'as soon as the phone is online again' : 'although the phone never says that it was offline'}`, async ({ page, configuredBaseURL }) => {
+  await page.clock.install(); let down = true, reads = 0;
+  await nativeBridge(page, request => { if (request.path !== '/api/bundles') return availableCatalogueReply(request); reads++; if (down) throw Error('offline'); return availableCatalogueReply(request); }, { platform: 'android' });
+  await page.goto(configuredBaseURL); const retry = page.getByRole('button', { name: 'Retry bundles', exact: true });
+  await expect(async () => { await page.clock.runFor(1_000); await expect(retry).toBeVisible({ timeout: 200 }); }).toPass({ timeout: 15_000 });
+  const before = reads; await page.clock.runFor(21_000); await expect.poll(() => reads).toBe(before + 1); await expect(retry).toBeVisible();
+  down = false; await (told ? page.evaluate(() => dispatchEvent(new Event('online'))) : page.clock.runFor(21_000));
+  await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true })).toBeEnabled(); await expect(retry).toHaveCount(0);
+  const good = reads; await page.clock.runFor(60_000); expect(reads).toBe(good);
+});
 
 for (const failedPath of ['/api/capabilities', '/api/bundles']) {
   test(`mobile catalogue recovers initial ${failedPath} failure after account return`, async ({ page, configuredBaseURL }) => {

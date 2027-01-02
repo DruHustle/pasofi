@@ -49,6 +49,8 @@ import SuccessMark, { FailureMark } from './SuccessMark';
 
 const voucherFormatMessage = 'Enter the 16 characters on your voucher. Codes never use I, O, 0 or 1.';
 const voucherRedeemed = 'Voucher redeemed. Its time starts when you first connect.';
+// The same code once more, where it was added. Above a bundle that has nothing left the screen says that instead.
+const addedHere = 'You already added this voucher on this phone.', addedToAccount = 'This voucher was already redeemed into your account.';
 const confirmedForMs = 60_000, paidAgainMs = 5_000;
 
 type Entitlement = { id: string; bundle_id: string; consumed_bytes: string; validity_seconds: number; purchased_at?: string; activated_at: string | null; revoked_at: string | null; start_by: string; /** The voucher code of an unfinished bundle. Absent without one, and from an older service. */ returnCode?: string; /** How many phones may use it at once, once the service says so. */ phones?: number } & AllowanceTerms;
@@ -254,7 +256,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   // A bundle was added, and the balance on this page is still the one from before it.
   const [adding, setAdding] = useState(false);
   // A code opened the guest who redeemed it, and their balance is not here yet.
-  const [reopened, setReopened] = useState(false);
+  const [reopened, setReopened] = useState(false), [repeated, setRepeated] = useState('');
   // When that happened. What was online by then was not connected in this window.
   const [openedAt, setOpenedAt] = useState<number | null>(null);
   // A bundle that was paid with a cash code just now: the code that brings it back is shown with it, once.
@@ -740,7 +742,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         // Nobody tapped anything, so a customer who has moved on stays there and keeps what they typed.
         setPaidWaiting(false); showSuccess(paidBundleReady);
         if (watching) connectNow(!result.replayed);
-      } else { setVoucherCode(''); if (result.replayed) setMessage(guestHere.current ? 'You already added this voucher on this phone.' : 'This voucher was already redeemed into your account.'); else showSuccess(receiptCode && !paid ? paymentAdded : voucherRedeemed); connectNow(!result.replayed); }
+      } else { setVoucherCode(''); if (result.replayed) { setRepeated(result.entitlementId); setMessage(guestHere.current ? addedHere : addedToAccount); } else showSuccess(receiptCode && !paid ? paymentAdded : voucherRedeemed); connectNow(!result.replayed); }
       // Both answers name their account. The connection screen reads the balance itself as it opens.
       if (watching || paid?.found) void usage.refresh();
       try { await loadAccess(id, revision); }
@@ -1276,7 +1278,10 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   }, [reopened, balance, usable]);
   // While a paid bundle is on its way, nothing here offers another one or another account.
   const nothingLeft = tab === 'wifi' && noBundleLeft && !paidWaiting && !paidUnknown;
-  const guestNothingLeft = nothingLeft && guestSession;
+  // The same voucher once more, and its bundle is over: that is the answer, and neither a sign-in nor "already added" helps.
+  const again = nothingLeft && (message === addedHere || message === addedToAccount) ? access.find(item => item.id === repeated && !item.revoked_at) : undefined;
+  const ended = again?.activated_at ? messageFor(new ApiError(410, 'voucher_used_up')) : again && Date.parse(again.start_by) <= Date.parse(balance!.asOf) ? messageFor(new ApiError(410, 'voucher_expired')) : '';
+  const guestNothingLeft = nothingLeft && guestSession && !ended;
   // Where a bundle that is ready takes the customer next.
   const readyTab: CustomerTab = capabilities.networkAccess ? 'wifi' : 'access';
   // An order carries only its bundle ID; name it by the published terms when the catalogue has them.
@@ -1287,7 +1292,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const returnCode = owner && guestSession && capabilities.vouchers ? returnCodeOf(access, serverNow) : null, openedPhones = sharedPhones(balance);
   // A bundle paid by card or EcoCash has no code, so a guest brings it to the other phones with an account.
   const onlyByAccount = !!owner && guestSession && !returnCode && access.some(item => unfinished(item, serverNow) && (phoneCount(item) ?? 1) > 1);
-  const keepReminder = (recoveryReminder || onlyByAccount) && owner && guestSession && <OnesaCustomerSignIn keep={readyTab === 'wifi' ? '/#wifi' : '/#usage'} otherPhones={onlyByAccount} guest />;
+  const keepReminder = (recoveryReminder || onlyByAccount) && owner && guestSession && !ended && <OnesaCustomerSignIn keep={readyTab === 'wifi' ? '/#wifi' : '/#usage'} otherPhones={onlyByAccount} guest />;
   const orderCard = order && <div className={`payment-status customer-payment-status ${paymentVerified ? 'is-confirmed' : payment?.fulfillmentState === 'reversed' || paymentFailed ? 'is-reversed' : ''}`}>
     <span className="customer-status-tag">{ecocashStep ? ecocashLabel : paymentLabel}</span>
     <h4>{orderTerms(order.bundle_id)} · {money(order.price_minor, order.currency)}</h4>
@@ -1347,7 +1352,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     </ul></nav>;
   // A payment made on this very page is followed here and connects by itself, so the card stays out of its way.
   const showReady = !!readyBundle && !!owner && !upgradeRequired && (tab === 'receipt' ? readyBundle.redeemed || !pairing && !receipt : tab === 'purchase' && !paymentSent && !paymentVerified);
-  const feedbackLine = message && <p ref={feedback} tabIndex={-1} key={message === failure.text ? `failed-${failure.times}` : message === success ? message : 'message'} className={message === failure.text ? 'feedback feedback-failed' : message === problem ? 'feedback feedback-problem' : message === success ? 'feedback feedback-success' : 'feedback'} role="status">{message === failure.text ? <FailureMark /> : message === success && <SuccessMark />}{message}</p>;
+  const feedbackLine = message && <p ref={feedback} tabIndex={-1} key={message === failure.text ? `failed-${failure.times}` : message === success ? message : 'message'} className={message === failure.text ? 'feedback feedback-failed' : message === problem || ended ? 'feedback feedback-problem' : message === success ? 'feedback feedback-success' : 'feedback'} role="status">{message === failure.text ? <FailureMark /> : message === success && <SuccessMark />}{ended || message}</p>;
   return <section className="workspace customer-workspace" aria-labelledby="customer-heading" aria-busy={busy || loading} data-screen={tab}>
     {upgradeRequired && <AllowanceUpgrade owner={owner} verify={identity} invalid={invalidateAccount} recover={() => selectTab('recovery')} invoices={owner && capabilities.invoices ? <section className="workspace-card"><h3>Your paid invoices</h3><InvoiceHistory key={owner} scope="customer" ownerKey={owner} verify={identity} /></section> : null} />}
     {flow && <button className="pf-back" onClick={back} aria-label={toBundles ? 'Back to bundles' : 'Back'}><CustomerGlyph name="back" /><span>{toBundles ? 'Bundles' : 'Back'}</span></button>}
@@ -1458,7 +1463,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {!agentMode && capabilities.staffSales && !(agentPurchaseAvailable && capabilities.paymentCheckout) && <div className="cash-path"><span className="customer-record-icon"><CustomerGlyph name="receipt" /></span><h3>Buy from a PasoFi agent</h3>{capabilities.receiptPairing && <button className="primary" onClick={() => selectTab('receipt')}>Get a code for the agent</button>}</div>}
       {!stripePayment && orderCard}{!order && capabilities.paymentMode === 'mock' && <h3>Optional online payment simulation</h3>}
       {!capabilities.paymentCheckout ? <p className="notice">You cannot pay online here yet. Do not send EcoCash money.</p> : <>
-        {stripePayment && owner && order && <StripeCheckout key={order.id} payment={stripePayment} wallet={cardWallet} owner={owner} amount={money(order.price_minor,order.currency)} disabled={busy} verify={identity} onReady={setCardReady} onBusy={value=>{if(ownerRef.current===owner)setBusy(value);}} onSubmitted={async()=>{if(ownerRef.current!==owner)return;setStripePayment(null);cardPaymentSent(order.id,'submitted');setMessage('');await checkPayment();}} onUncertain={()=>{if(ownerRef.current===owner)cardPaymentSent(order.id,'uncertain');}}/> }
+        {stripePayment && owner && order && <StripeCheckout key={order.id} payment={stripePayment} wallet={cardWallet} owner={owner} amount={money(order.price_minor,order.currency)} disabled={busy || confirming} verify={identity} onReady={setCardReady} onBusy={value=>{if(ownerRef.current===owner)setBusy(value);}} onSubmitted={async()=>{if(ownerRef.current!==owner)return;setStripePayment(null);cardPaymentSent(order.id,'submitted');setMessage('');await checkPayment();}} onUncertain={()=>{if(ownerRef.current===owner)cardPaymentSent(order.id,'uncertain');}}/> }
         <form className="form-grid" onSubmit={checkout}><fieldset hidden={!!order} disabled={busy || !!order || checkoutPending || catalogueLoading || catalogueError}><PurchaseContextNotice show={!purchaseSiteLocked && !purchaseSiteId && catalogueLoaded} loading={purchaseContext.loading || catalogueLoading} retry={() => setCatalogueAttempt(value => value + 1)} /><label>Bundle<select required disabled={agentMode} value={product && belowOnlineMinimum(product) ? '' : bundleId} onChange={event => { setBundleId(event.target.value); onNavigate?.('purchase', event.target.value); }}><option value="">Choose a bundle</option>{agentQuote && !products.some(item => item.id === agentQuote.bundleId) && <option value={agentQuote.bundleId}>{bundleTerms(agentQuote, agentQuote.validitySeconds)}</option>}{products.map(item => <option key={item.id} value={item.id} disabled={belowOnlineMinimum(item)}>{bundleTerms(item, item.validity_seconds)} · {money(item.price_minor, item.currency)}{belowOnlineMinimum(item) ? agentPurchaseAvailable ? ' · cash only' : ' · not online' : ''}</option>)}</select></label>
           {minimumApplies && !belowMinimum && !methodsUnavailable && <small>Online payments start at $1.00.</small>}
           {belowMinimum && <p className="notice" role="status" id="minimum-notice">

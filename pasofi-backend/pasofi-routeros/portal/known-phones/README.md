@@ -193,6 +193,15 @@ of that phone with "configuration error (IP … does not have to log in)" and do
 PasoFi. So `logout.html` waits three seconds there. If the second sign-in is refused all the
 same, the first page asks once for the phone's own bundle, and the phone does not stay offline.
 
+**A phone that comes back in the very moment in which the router forgets it.** One second after a
+connection ended, the router forgets the phone. If its question to PasoFi is on the way just then,
+the answer is thrown away (router log: "login failed: host is removed"), and the router does not ask
+again by itself. The phone is online as soon as its sign-in page opens, which phones do by themselves.
+
+**Connections from before these settings.** They do not run the new `on-logout`. If PasoFi ends such a
+connection, the phone needs its sign-in page once. After a real loss of Wi-Fi it comes back by itself.
+This is over within a day, because no connection lasts longer.
+
 ## Undo
 
 The quickest way needs no router: set [the switch on the server](#the-switch-on-the-server)

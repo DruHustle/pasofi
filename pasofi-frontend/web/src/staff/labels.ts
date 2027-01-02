@@ -40,7 +40,7 @@ export function voucherAdvice({ sale, voucher }: { sale: { delivery: string }; v
   const state = voucherStates[voucher.state] ?? 'It can no longer be used.';
   if (voucher.state === 'valid' && voucher.code) return [`${state} Give it only to the person who paid.`];
   if (voucher.state !== 'redeemed') return [state];
-  return [state, `Bundle lost but not used up? ${boughtByCode(sale.delivery) && voucher.code ? 'Give the customer the code above. With an account, they only sign in.'
+  return [state, `Bundle lost but not used up? ${boughtByCode(sale.delivery) && voucher.code ? 'Show the code above and give it to the customer. With an account, they only sign in.'
     : 'The customer enters the same code again. With an account, they only sign in.'}`,
     `If the customer’s page says “Connection needs review”, ${admin ? 'settle it under Wi-Fi sessions.' : 'ask an administrator.'}`];
 }

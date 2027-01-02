@@ -48,6 +48,8 @@ let typedVoucher = '';
 const voucherFormatMessage = 'Enter the 16 characters on your voucher. Codes never use I, O, 0 or 1.';
 const confirmedForMs = 60_000, paidAgainMs = 5_000;
 const voucherRedeemed = 'Voucher redeemed. Its time starts when you first connect.', bundleBack = 'Your bundle is back.';
+// The same code once more, where it was added. Above a bundle that has nothing left the screen says that instead.
+const addedHere = 'You already added this voucher on this phone.', addedToAccount = 'This voucher was already redeemed into your account.';
 
 type Entitlement = { id: string; bundle_id: string; consumed_bytes: string; validity_seconds: number; purchased_at?: string; activated_at: string | null; revoked_at: string | null; start_by: string; /** The voucher code of an unfinished bundle. Absent without one, and from an older service. */ returnCode?: string; /** How many phones may use it at once, once the service says so. */ phones?: number } & AllowanceTerms;
 type CashPairingDetails = { bundleId: string; siteId?: string }; // Site is present only on saved legacy requests.
@@ -187,7 +189,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [success, setSuccess] = useState('');
   const showSuccess = (text: string) => { setSuccess(text); setMessage(text); };
   // A code has opened the guest who holds its bundle: when that bundle was first used, or null. Said once the balance shows that there is something left.
-  const [reopened, setReopened] = useState<{ firstUsedAt: string | null } | null>(null), [firstUsed, setFirstUsed] = useState('');
+  const [reopened, setReopened] = useState<{ firstUsedAt: string | null } | null>(null), [firstUsed, setFirstUsed] = useState(''), [repeated, setRepeated] = useState('');
   // When that happened. What was online by then was not connected in this app.
   const [openedAt, setOpenedAt] = useState<number | null>(null);
   // A bundle that was paid with a cash code just now: the code that brings it back is shown with it, once.
@@ -738,7 +740,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       }
       setPaidWaiting(false); setRecoveryReminder(true); setAdding(true);
       if (!entered) setPaidCode(result.entitlementId);
-      if (!paid?.found && result.replayed) setMessage(guestHere() ? 'You already added this voucher on this phone.' : 'This voucher was already redeemed into your account.'); else showSuccess(paid?.found ? paidBundleReady : receiptCode && !paid ? paymentAdded : voucherRedeemed);
+      if (!paid?.found && result.replayed) { setRepeated(result.entitlementId); setMessage(guestHere() ? addedHere : addedToAccount); } else showSuccess(paid?.found ? paidBundleReady : receiptCode && !paid ? paymentAdded : voucherRedeemed);
       // Nobody tapped anything for a bundle found by itself, so a customer who has moved on stays there.
       const watching = ['wifi', 'access'].includes(messageTab.current);
       if (!paid?.found || watching) connectNow(!result.replayed, here);
@@ -1276,9 +1278,12 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     setRecoveryReminder(true); showSuccess(bundleBack);
     if (reopened.firstUsedAt) setFirstUsed(new Date(reopened.firstUsedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }));
   }, [reopened, balance, usable]);
+  const nothingLeft = !!owner && !busy && !adding && !!balance && !usable && !balance.session && !balance.hold.active && !paidWaiting && !paidUnknown;
+  // The same voucher once more, and its bundle is over: that is the answer, not that it was added before.
+  const again = nothingLeft && (message === addedHere || message === addedToAccount) ? access.find(item => item.id === repeated && !item.revoked_at) : undefined;
+  const ended = again?.activated_at ? messageFor(new ApiError(410, 'voucher_used_up')) : again && Date.parse(again.start_by) <= Date.parse(balance!.asOf) ? messageFor(new ApiError(410, 'voucher_expired')) : '';
   // A phone that has never had a bundle here, perhaps because the app was installed again.
-  const emptyPhone = !checking && !memberSignInRequired && !bundleListUnavailable && access.length === 0
-    && (!owner || guest && !busy && !adding && !!balance && !usable && !balance.session && !balance.hold.active && !paidWaiting && !paidUnknown);
+  const emptyPhone = !checking && !memberSignInRequired && !bundleListUnavailable && access.length === 0 && (!owner || guest && nothingLeft);
   const showWaiting = tab !== 'recovery' || (!!owner && !guest);
   const unconfirmedEmail = owner && !guest && sessionProfile?.customerId === owner ? sessionProfile.unconfirmedEmail ?? '' : '';
   // The app's Home never asks for an account; it repeats what the account last said.
@@ -1298,7 +1303,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const onlyByAccount = !!owner && guest && !returnCode && access.some(item => unfinished(item, serverNow) && (phoneCount(item) ?? 1) > 1);
   // Only this app holds the bundle, and the hotspot's own window is another place. A new account takes it along; one that exists cannot.
   const known = accountKnown() && !onlyByAccount;
-  const keepReminder = (recoveryReminder || onlyByAccount) && guest && <aside className="notice customer-recovery-reminder">
+  const keepReminder = (recoveryReminder || onlyByAccount) && guest && !ended && <aside className="notice customer-recovery-reminder">
     <p>{onlyByAccount ? 'For your other phones, sign up here, then sign in there.' : 'Without an account, this bundle stays on this phone.'}</p>
     <button type="button" className={known ? 'text-button' : 'secondary'} onClick={onKeepBundle ?? (() => selectTab('recovery'))}>Sign up</button>
   </aside>;
@@ -1349,7 +1354,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {capabilities.demo && <p className="notice customer-demo-notice">Demonstration environment. These flows do not establish real customer payment, SMS delivery, or internet connectivity.</p>}
     {loading && <div className="customer-loading" role="status"><span className="customer-loading-dot" />Checking your account…</div>}
     {unknown && !loading && <p className="feedback feedback-problem" role="status">{unanswered}</p>}
-    {message && (showWaiting || message !== waitingNote.current) && !(notOnlineHere && message === bundleBack) && <p ref={feedback} key={message === failure.text ? `failed-${failure.times}` : message === success ? message : 'message'} className={message === failure.text ? 'feedback feedback-failed' : message === problem ? 'feedback feedback-problem' : message === success ? 'feedback feedback-success' : 'feedback'} role="status">{message === failure.text ? <FailureMark /> : message === success && <SuccessMark />}{message}</p>}
+    {message && (showWaiting || message !== waitingNote.current) && !(notOnlineHere && message === bundleBack) && <p ref={feedback} key={message === failure.text ? `failed-${failure.times}` : message === success ? message : 'message'} className={message === failure.text ? 'feedback feedback-failed' : message === problem || ended ? 'feedback feedback-problem' : message === success ? 'feedback feedback-success' : 'feedback'} role="status">{message === failure.text ? <FailureMark /> : message === success && <SuccessMark />}{ended || message}</p>}
     {!notOnlineHere && firstUsedLine}
     {paidWaiting && (tab === 'wifi' || tab === 'access') && <p className="feedback" role="status">{paidBundleWaiting}</p>}
     {!checking && !owner && memberSignInRequired && <div className="notice customer-session-notice"><p>You are signed out. <button className="text-button" disabled={busy} onClick={() => void logout(close)}>Continue without signing in</button></p>{authEntry}</div>}
@@ -1429,7 +1434,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       {!agentMode && capabilities.staffSales && !(agentPurchaseAvailable && capabilities.paymentCheckout) && <div className="cash-path"><span className="customer-record-icon"><CustomerGlyph name="receipt" /></span><h3>Buy from a PasoFi agent</h3>{capabilities.receiptPairing && <button className="primary" onClick={() => selectTab('receipt')}>Get a code for the agent</button>}</div>}
       {!stripePayment && orderCard}{!order && capabilities.paymentMode === 'mock' && <h3>Optional online payment simulation</h3>}
       {!capabilities.paymentCheckout ? <p className="notice">You cannot pay online here yet. Do not send EcoCash money.</p> : <>
-        {stripePayment && owner && order && <StripeCheckout key={order.id} payment={stripePayment} wallet={checkoutWallet.current} owner={owner} amount={money(order.price_minor,order.currency)} disabled={busy} verify={identity} onReady={setCardReady} onBusy={value=>{if(ownerRef.current===owner)setBusy(value);}} onSubmitted={async()=>{if(ownerRef.current!==owner)return;setStripePayment(null);cardPaymentSent(order.id,'submitted');setMessage('');await checkPayment();}} onUncertain={()=>{if(ownerRef.current===owner)cardPaymentSent(order.id,'uncertain');}}/> }
+        {stripePayment && owner && order && <StripeCheckout key={order.id} payment={stripePayment} wallet={checkoutWallet.current} owner={owner} amount={money(order.price_minor,order.currency)} disabled={busy} undecided={paymentUndecided} verify={identity} onReady={setCardReady} onBusy={value=>{if(ownerRef.current===owner)setBusy(value);}} onSubmitted={async()=>{if(ownerRef.current!==owner)return;setStripePayment(null);cardPaymentSent(order.id,'submitted');setMessage('');await checkPayment();}} onUncertain={()=>{if(ownerRef.current===owner)cardPaymentSent(order.id,'uncertain');}}/> }
         <form className="form-grid" onSubmit={checkout}><fieldset hidden={!!order} disabled={busy || !!order || checkoutPending || catalogueLoading || catalogueError}><PurchaseContextNotice show={!purchaseSiteLocked && !purchaseSiteId && !catalogueError} loading={purchaseContext.loading || catalogueLoading || !catalogueLoaded} retry={() => setCatalogueAttempt(value => value + 1)} /><label>Bundle<select required disabled={agentMode} value={product && belowOnlineMinimum(product) ? '' : bundleId} onChange={event => { setBundleId(event.target.value); onNavigate?.('purchase', event.target.value); }}><option value="">Choose a bundle</option>{agentQuote && !products.some(item => item.id === agentQuote.bundleId) && <option value={agentQuote.bundleId}>{bundleTerms(agentQuote, agentQuote.validitySeconds)}</option>}{products.map(item => <option key={item.id} value={item.id} disabled={belowOnlineMinimum(item)}>{bundleOptionLabel(item)}</option>)}</select></label>
           {minimumApplies && !belowMinimum && !methodsUnavailable && <small>Online payments start at $1.00.</small>}
           {belowMinimum && <p className="notice" role="status" id="minimum-notice">

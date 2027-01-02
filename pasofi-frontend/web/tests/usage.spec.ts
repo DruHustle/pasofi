@@ -248,7 +248,7 @@ for (const mismatch of ['router', 'login URL'] as const) {
     });
     await openWifi(page); await page.getByRole('combobox', { name: 'Where are you?' }).selectOption(secondNasId);
     const connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }); await connect.click();
-    await expect(page.getByText('PasoFi did not answer. Refresh, then try again.', { exact: true })).toBeVisible(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('We could not connect you yet. Tap Connect to Wi-Fi to try again.', { exact: true })).toBeVisible(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
     await connect.click(); await expect(connect).toBeEnabled(); expect(requests).toHaveLength(2); expect(requests[0]).toEqual(requests[1]);
     await expect(page.getByRole('link', { name: /registered hotspot sign-in/ })).toHaveCount(0);
   });

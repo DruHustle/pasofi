@@ -1867,6 +1867,8 @@ test('a balance that is only on its way is not called unconfirmed; one that fail
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…', { exact: true })).toBeVisible(); await page.clock.runFor(3_000);
   expect(await page.evaluate(() => (window as any).__seen)).toBeUndefined();
   fails = true; release(); await pass(page, 20); await expect(cannotConfirm(page)).toBeVisible();
+  // Connecting has to wait for it, so nothing beside that sentence says that it goes on.
+  await expect(page.locator('.network-automatic')).toHaveCount(0);
   fails = false; await expect(async () => { await pass(page, 5); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 300 }); }).toPass({ timeout: 20_000 });
 });
 /** The line is gone for the service and for the phone's own question, and nothing is said about it. */
@@ -1892,7 +1894,7 @@ test('the answer to Connect is lost: once the line is back the same request goes
   await page.goto(appURL); await homeTask(page, 'Connect to Wi-Fi').click(); await expect(connect(page)).toBeEnabled();
   cut = true; await connect(page).click(); await pass(page, 10); expect(asked(requests)).toBe(1); expect(received).toHaveLength(0);
   await expect(page.locator('.network-automatic')).toContainText('Connecting you to PasoFi Wi-Fi…');
-  await expect(cannotConfirm(page)).toHaveCount(0); await expect(page.getByText('Connection details could not be verified', { exact: false })).toHaveCount(0);
+  await expect(cannotConfirm(page)).toHaveCount(0); await expect(page.getByText('We could not connect you yet', { exact: false })).toHaveCount(0);
   await back(); await expect(async () => { await pass(page, 1); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible({ timeout: 300 }); }).toPass({ timeout: 6_000 });
   expect(asked(requests)).toBe(2); expect(new Set(keys(requests)).size).toBe(1); expect(received).toHaveLength(1);
 });
@@ -1909,6 +1911,7 @@ test('a second failure after the line was back is not tried again and again: the
   const { at, requests, received, connecting, now, back } = await cutOnConnect(page, appURL);
   at.cut = true; await back(); await expect.poll(async () => { await page.clock.runFor(200); return asked(requests); }).toBe(2);
   at.up = true; await pass(page, 5); await expect(connecting).toHaveCount(0); await expect(page.locator('.connection-state')).toHaveText('Not connected yet');
+  await expect(page.getByText('We could not connect you yet. Tap Connect now to try again.', { exact: true })).toBeVisible();
   await pass(page, 30); expect(asked(requests)).toBe(2); await expect(now).toBeEnabled();
   await now.click(); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible(); expect(received).toHaveLength(1);
 });
@@ -2075,13 +2078,18 @@ test('when nothing helps the app says that it is not connected yet, with one lar
   const tries = asked(requests); await pass(page, 30); expect(asked(requests)).toBe(tries);
   lost = false; await now.click(); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible();
 });
-for (const guest of [true, false]) test(`a voucher that was used up before does not pretend to connect ${guest ? 'a guest' : 'a signed-in customer'}`, async ({ page, appURL }) => {
+for (const [end, guest, says] of [['used up', true, 'This bundle is used up.'], ['used up', false, 'This bundle is used up.'], ['never started in time', true, 'This voucher has expired. It had to be started within 30 days.'],
+  ['taken back', true, 'You already added this voucher on this phone.'], ['taken back', false, 'This voucher was already redeemed into your account.']] as const) test(`the code of a voucher that was ${end} does not pretend to connect ${guest ? 'a guest' : 'a signed-in customer'}`, async ({ page, appURL }) => {
   await cameraShowing(page, scannedCode);
-  const answers = redeeming({ after: 1000 });
-  const requests = await nativeApp(page, sent => sent.path === '/api/session' ? reply({ customerId, guest }) : sent.path === '/api/vouchers/redeem' ? reply({ entitlementId: usageEntitlementId, replayed: true }) : answers(sent), { nearby: true, hotspot: here.nasId });
+  const at = (days: number) => new Date(Date.now() + days * 86400_000).toISOString(), started = end !== 'never started in time';
+  const over = { id: usageEntitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: started ? '5000000000' : '0', validity_seconds: 604800, purchased_at: at(-31), activated_at: started ? at(-2) : null, revoked_at: end === 'taken back' ? at(-1) : null, start_by: at(-1) };
+  const requests = await nativeApp(page, sent => sent.path === '/api/session' ? reply({ customerId, guest }) : sent.path === '/api/vouchers/redeem' ? reply({ entitlementId: usageEntitlementId, replayed: true })
+    : sent.path.startsWith('/api/access') ? reply({ customerId, entitlements: [over], hasMore: false, nextOffset: null })
+    : sent.path.startsWith('/api/usage') ? reply({ ...usageSnapshot('0', { allowanceBytes: '0' }), entitlementUpdates: [{ ...over, expires_at: null }] }) : wifiReady(sent.path), { nearby: true, hotspot: here.nasId });
   await scanVoucher(page, appURL);
+  // The first thing said is what matters now: not that the voucher was added before, but that nothing is left of it.
+  await expect(page.locator('.feedback')).toHaveText(says); if (end !== 'taken back') await expect(page.getByText(/^You already added this voucher|^This voucher was already redeemed/)).toHaveCount(0);
   // Without an account nothing may speak of one.
-  await expect(page.getByText(guest ? 'You already added this voucher on this phone.' : 'This voucher was already redeemed into your account.', { exact: true })).toBeVisible();
   if (guest) await expect(page.getByText('your account', { exact: false })).toHaveCount(0);
   await expect(page.getByText('You have no data left.')).toBeVisible({ timeout: 5_000 });
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0); expect(asked(requests)).toBe(0);

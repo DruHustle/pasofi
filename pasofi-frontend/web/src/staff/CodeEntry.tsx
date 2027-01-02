@@ -1,5 +1,6 @@
 import type { ReactNode, Ref } from 'react';
 import { api } from '../api';
+import { takesFocus } from '../CodeScanner';
 import type { CamelAllowanceTerms } from '../business';
 import type { PhoneTerms } from './phones';
 import './voucher-cards.css';
@@ -14,7 +15,7 @@ export default function CodeEntry({ scanLabel, label, value, busy, scanButton, o
   scanButton?: Ref<HTMLButtonElement>; scanLabel: string; label: string; value: string; busy: boolean; onScan: () => void; onChange: (value: string) => void; onCheck: (event: React.FormEvent) => void; children?: ReactNode;
 }) {
   return <div className="card-scan-actions">
-    <button ref={scanButton} type="button" className="primary" disabled={busy} onClick={onScan}>{scanLabel}</button>
+    <button ref={scanButton} type="button" className="primary" disabled={busy} onClick={event => { takesFocus(event); onScan(); }}>{scanLabel}</button>
     <form className="voucher-code-entry" onSubmit={onCheck}>
       <label>{label}<input autoComplete="off" autoCapitalize="characters" spellCheck={false} enterKeyHint="go" maxLength={32} value={value}
         disabled={busy} onChange={event => onChange(event.target.value.toUpperCase())} /></label>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
-import CodeScanner, { scannerAvailable } from './CodeScanner';
+import CodeScanner, { scannerAvailable, takesFocus } from './CodeScanner';
 import { voucherCodeFromScan } from './printed-voucher';
 
 type Props = {
@@ -29,7 +29,7 @@ export default function VoucherForm({ code, onCode, invalid, busy, camera = true
   };
   const open = typing || !canScan || !!code;
   return <div className="customer-voucher-scan">
-    {canScan ? <button type="button" className={code ? 'secondary' : 'primary'} disabled={busy} onClick={scan}>Scan voucher</button>
+    {canScan ? <button type="button" className={code ? 'secondary' : 'primary'} disabled={busy} onClick={event => { takesFocus(event); scan(); }}>Scan voucher</button>
       : <div ref={note} tabIndex={-1} className="customer-voucher-no-camera"><h3>Scan voucher</h3><p>This window can’t open the camera. Scan the voucher with your phone’s Camera app, or enter the code.</p></div>}
     {open ? <form className="customer-voucher-form" onSubmit={onSubmit}>
       <label htmlFor="customer-voucher-code">Voucher code</label>

@@ -4,7 +4,8 @@ import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import { App } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
 import { pendingNativeDestination } from './native-oidc';
-import { api, mobileApiConfigured, mobileApiOrigin, usesNativeCustomerApi } from './api';
+import { api, apiRead, mobileApiConfigured, mobileApiOrigin, usesNativeCustomerApi } from './api';
+import { useKeepAsking } from './keep-asking';
 import type { Product } from './business';
 import MobileCatalogue from './MobileCatalogue';
 import MobileLocations from './MobileLocations';
@@ -117,6 +118,10 @@ export default function MobileApp() {
   const [bundles, setBundles] = useState<Product[] | null>(mobileApiConfigured ? null : examples), [catalogueError, setCatalogueError] = useState(false);
   const [catalogueChecking, setCatalogueChecking] = useState(mobileApiConfigured), [catalogueAttempt, setCatalogueAttempt] = useState(0);
   const capabilities = service.capabilities, serviceChecking = service.loading || !!service.rechecking, checking = serviceChecking || catalogueChecking;
+  const readCatalogue = (quick: boolean, signal: AbortSignal) => (quick ? apiRead<{ products: Product[] }>('/api/bundles', signal) : api<{ products: Product[] }>('/api/bundles', { signal })).then(data => {
+    if (!Array.isArray(data?.products) || !data.products.every(validProduct)) throw Error('invalid_catalogue');
+    if (!signal.aborted) { setBundles(data.products); setCatalogueError(false); }
+  });
   useEffect(() => {
     // The public service check is shared with Account. Switching screens may
     // cancel catalogue work, but must not restart that in-flight service check.
@@ -125,13 +130,13 @@ export default function MobileApp() {
     // Service freshness belongs to mount, navigation and explicit retry. A
     // failed check must still allow browsing, without restarting itself here.
     setCatalogueError(false); setCatalogueChecking(true);
-    api<{ products: Product[] }>('/api/bundles', { signal: controller.signal }).then(data => {
-        if (!Array.isArray(data?.products) || !data.products.every(validProduct)) throw Error('invalid_catalogue');
-        if (!controller.signal.aborted) setBundles(data.products);
-      }).catch(() => { if (!controller.signal.aborted) setCatalogueError(true); })
+    readCatalogue(true, controller.signal).catch(() => { if (!controller.signal.aborted) setCatalogueError(true); })
       .finally(() => { if (!controller.signal.aborted) setCatalogueChecking(false); });
     return () => { controller.abort(); if (catalogueRequest.current === controller) catalogueRequest.current = null; };
   }, [catalogueAttempt, accountOpen, serviceChecking, capabilities?.allowanceContractVersion]);
+  // A lost list comes back by itself. It is asked for quietly, so the button to try again stays until the bundles are here.
+  // The signal of the last request ends this one too: with a tap on that button, or as another screen opens.
+  useKeepAsking(catalogueError && !accountOpen && !serviceChecking, quick => catalogueRequest.current ? readCatalogue(quick, catalogueRequest.current.signal) : Promise.resolve());
   const refreshCatalogue = (refreshService = true) => {
     if (!mobileApiConfigured) return;
     // Buy remains disabled until the new catalogue and a current service check

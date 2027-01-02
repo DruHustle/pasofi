@@ -25,8 +25,8 @@ const sorts = [
   { id: 'published', label: 'Default order' },
   { id: 'price-asc', label: 'Price: low to high' },
   { id: 'price-desc', label: 'Price: high to low' },
-  { id: 'validity-asc', label: 'Duration: shortest first' },
-  { id: 'validity-desc', label: 'Duration: longest first' },
+  { id: 'validity-asc', label: 'Duration: shortest' },
+  { id: 'validity-desc', label: 'Duration: longest' },
 ] as const;
 type Sort = typeof sorts[number]['id'];
 function compareBundles(left: BundleTerms, right: BundleTerms, sort: Sort) {
