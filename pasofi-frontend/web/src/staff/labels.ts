@@ -40,7 +40,7 @@ export function voucherAdvice({ sale, voucher }: { sale: { delivery: string }; v
   const state = voucherStates[voucher.state] ?? 'This voucher can no longer be used.';
   if (voucher.state === 'valid' && voucher.code) return [`${state} Give this only to the customer for this sale.`];
   if (voucher.state !== 'redeemed') return [state];
-  return [state, `Bundle lost but not used up? ${boughtByCode(sale.delivery) && voucher.code ? 'Give the customer the code above. It brings the bundle back. With an account, they only sign in.'
+  return [state, `Bundle lost but not used up? ${boughtByCode(sale.delivery) && voucher.code ? 'Show the code above and give it to the customer. It brings the bundle back. With an account, they only sign in.'
     : 'The customer can enter the same code again on the PasoFi website, or sign in if they have an account.'}`,
     `If the customer’s page says “Connection needs review”, ${admin ? 'settle that session under Wi-Fi sessions.' : 'ask an administrator. The code can’t help then.'}`];
 }
