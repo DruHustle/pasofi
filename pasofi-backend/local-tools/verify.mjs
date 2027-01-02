@@ -24,10 +24,12 @@ const frontendDirectory = name => join(repository, 'pasofi-frontend', name);
 const args = new Set(process.argv.slice(2));
 // CI runs these parts side by side; together they are the whole gate, and each needs its own databases.
 // A part of the browser tests takes whole spec files, so one large file sets how short a part can be.
-const parts = ['services', 'app-1', 'app-2', 'app-3', 'web-1', 'web-2', 'web-3', 'web-4', 'web-5', 'web-6'];
+const parts = ['services', 'phones-learn', 'phones-on', 'app-1', 'app-2', 'app-3', 'web-1', 'web-2', 'web-3', 'web-4', 'web-5', 'web-6'];
 const part = parts.find(name => args.has(`--part=${name}`));
 const [, browserPart, shard] = part?.match(/^(app|web)-(\d)$/) ?? [];
 const shards = parts.filter(name => name.startsWith(`${browserPart}-`)).length;
+// The ledger once more with several phones per bundle switched to learn and to on; every other part runs with off.
+const phones = part?.startsWith('phones-') ? part.slice(7) : null;
 const known = new Set(['--integration', '--browser', '--install', '--help', ...parts.map(name => `--part=${name}`)]);
 const integration = args.has('--integration');
 const browser = args.has('--browser');
@@ -210,7 +212,7 @@ async function nodeTests(name, env) {
 async function main() {
   if ([...args].some(arg => !known.has(arg))) throw Error('Unknown option; use --help');
   if (args.has('--help')) {
-    console.log('Usage: node pasofi-backend/local-tools/verify.mjs [--install] [--integration [--browser [--part=NAME]]]\n\nDefault: independent builds and unit tests; database tests are explicitly reported as skipped.\n--integration: requires five loopback PAMOFI_TEST_*_DATABASE_URL values and PAMOFI_TEST_CONFIRM_ISOLATED=1.\n--browser: also starts owned web/mobile Vite servers and requires installed Playwright Chromium (or PAMOFI_CHROME_PATH).\n--part: one of services, app-1 to app-3, web-1 to web-6, for running the browser gate side by side on separate databases; without it everything runs.\n--install: run npm ci separately for all seven projects. See pasofi-backend/docs/TESTING.md.');
+    console.log('Usage: node pasofi-backend/local-tools/verify.mjs [--install] [--integration [--browser [--part=NAME]]]\n\nDefault: independent builds and unit tests; database tests are explicitly reported as skipped.\n--integration: requires five loopback PAMOFI_TEST_*_DATABASE_URL values and PAMOFI_TEST_CONFIRM_ISOLATED=1.\n--browser: also starts owned web/mobile Vite servers and requires installed Playwright Chromium (or PAMOFI_CHROME_PATH).\n--part: one of services, phones-learn, phones-on, app-1 to app-3, web-1 to web-6, for running the browser gate side by side on separate databases; without it everything runs.\n--install: run npm ci separately for all seven projects. See pasofi-backend/docs/TESTING.md.');
     return;
   }
   if (browser && !integration) throw Error('--browser requires --integration so customer flows use real test services');
@@ -250,6 +252,7 @@ async function main() {
     INTERNAL_DELIVERY_SECRET: 'DEMO_ONLY_delivery_worker_secret_0123456789abcdef',
     STAFF_MFA_ENCRYPTION_KEY: '11'.repeat(32),
     PAMOFI_COMMERCE_ENABLED: 'true',
+    ...(phones ? { PASOFI_PHONES_PER_BUNDLE: phones } : {}),
     VOUCHER_DELIVERY_ACTIVE_KEY_ID: 'v1',
     VOUCHER_DELIVERY_KEYS_JSON: JSON.stringify({v1:Buffer.alloc(32,17).toString('base64')}),
     PAMOFI_SMS_DELIVERY_ENABLED: 'true',
@@ -271,7 +274,7 @@ async function main() {
     }));
   }
   await Promise.all(services.map((name, index) => ready(servers[index], `${address(name)}/health/ready`, name === 'prepaid-access' ? 'prepaid-access' : name)));
-  for (const name of browserPart ? [] : services) {
+  for (const name of browserPart ? [] : phones ? ['prepaid-access'] : services) {
     checkChildren(servers);
     const testEnv = {
       ...demoEnv,
@@ -287,6 +290,11 @@ async function main() {
       PAMOFI_TEST_NOTIFICATION_URL: address('notification'),
     };
     await nodeTests(name, testEnv);
+  }
+  if (phones) {
+    checkChildren(servers);
+    say(`The ledger passed with several phones per bundle switched to ${phones}: ${counts.reduce((sum, item) => sum + item.passed, 0)} tests; zero skipped or pending tests. The other parts cover the rest.`);
+    return;
   }
   if (browser) {
     // Database suites exercise their own workers and disposable queue fixtures.
