@@ -648,7 +648,7 @@ async function signedOutPortal(page: Page, headers: Record<string, string> = {},
   return calls;
 }
 // For somebody who bought nothing here. A guest reads the other message: the purchase is in this window.
-const needsInternet = 'Sign-in needs internet. Turn off Wi-Fi, open hotspot.pasofi.example.invalid with mobile data and sign in. Then join PasoFi again.';
+const needsInternet = 'Sign-in needs internet. Turn off Wi-Fi, open hotspot.pasofi.example.invalid with mobile data and sign in. Then turn off mobile data and join PasoFi again.';
 
 test('the account button stays on PasoFi with a way forward while the router blocks the sign-in page', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

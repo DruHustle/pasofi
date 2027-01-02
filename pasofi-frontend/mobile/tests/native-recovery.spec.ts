@@ -1399,8 +1399,9 @@ for (const [who, owner] of [['nobody signed in', false], ['a purchase made here 
   await nativeApp(page, ({ path }) => path === '/api/capabilities' ? reply({ error: 'unavailable' }, 503) : null);
   if (owner) await page.addInitScript(() => localStorage.setItem('pamofi.guestSessionRenewedAt', String(Date.now())));
   await page.goto(appURL); await openAccount(page);
-  const hint = owner ? 'Turn on mobile data and sign up here. Then sign in in the PasoFi Wi-Fi window.' : 'On PasoFi Wi-Fi? Open Wi-Fi in your phone’s settings and choose PasoFi.';
-  await expect(page.getByText(`PasoFi could not be reached. ${hint}`, { exact: true })).toBeVisible();
+  // A guest comes back over PasoFi Wi-Fi as well. Mobile data costs money, and nobody has to sign up for what is paid.
+  await expect(page.getByText('PasoFi could not be reached. On PasoFi Wi-Fi? Open Wi-Fi in your phone’s settings and choose PasoFi.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/mobile data|sign up/i)).toHaveCount(0);
   // The website needs the same connection, so it is not offered as a way round.
   await expect(page.getByRole('link', { name: /on the web/ })).toHaveCount(0); await expect(page.getByRole('main').getByRole('button', { name: 'Try again', exact: true })).toHaveCount(1);
   await page.getByRole('button', { name: 'PasoFi home', exact: true }).click(); await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
