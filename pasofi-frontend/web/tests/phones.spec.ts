@@ -7,6 +7,8 @@ const main = (page: Page) => page.getByRole('main'), phones = (page: Page) => pa
 const shown = (page: Page) => page.locator('.connection-state'), connectPhone = (page: Page) => main(page).getByRole('button', { name: 'Connect this phone', exact: true });
 /** Words that belong to one phone, and words that belong to several. Neither may stand where the other belongs. */
 const onePhone = /one (?:device|phone) at a time|one at a time|Move my Wi-Fi to this phone/i, severalPhones = /\b\d phones?\b|your other phones|my other phones|shared by your phones|all your devices\. Each/i;
+/** The closed terms below a form say the same with every value of the switch, so they do not count. */
+const ofSeveral = (page: Page) => main(page).getByText(severalPhones).and(page.locator(':not(.pasofi-policy *)'));
 const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 /** Enlarges every text, as a phone set to large text does, and names the parts that are then cut or wider than the phone. */
 const spoiltAt = (part: Locator, scale: number) => part.evaluate((part, scale) => {
@@ -41,7 +43,7 @@ test('every bundle says how many phones may use it at once, and one line above s
 test('without the number of phones the bundles are as they were', async ({ page }) => {
   await phone(page, { sells: false }); await page.goto('/#bundles');
   await expect(page.getByText('Buy once. Use it on all your devices, one at a time.', { exact: true })).toBeVisible();
-  await expect(page.locator('.pf-bundle-phones')).toHaveCount(0); await expect(main(page).getByText(severalPhones)).toHaveCount(0);
+  await expect(page.locator('.pf-bundle-phones')).toHaveCount(0); await expect(ofSeveral(page)).toHaveCount(0);
 });
 for (const [bundle, words] of [['mini', '1 phone'], ['flex', '2 phones at once'], ['week', '3 phones at once'], ['fortnight', '4 phones at once'], ['month-80gb-v1', '5 phones at once']]) test(`the summary before paying says ${words}`, async ({ page }) => {
   await phone(page); await page.goto(`/#checkout?bundle=${bundle}`);
@@ -50,7 +52,7 @@ for (const [bundle, words] of [['mini', '1 phone'], ['flex', '2 phones at once']
 });
 test('the summary of a service without the number keeps its words', async ({ page }) => {
   await phone(page, { sells: false }); await page.goto('/#checkout?bundle=week');
-  await expect(page.locator('.summary-tile')).toContainText('20 GB · 7 days'); await expect(main(page).getByText(severalPhones)).toHaveCount(0);
+  await expect(page.locator('.summary-tile')).toContainText('20 GB · 7 days'); await expect(ofSeveral(page)).toHaveCount(0);
 });
 test('while another bundle runs, the summary says when the new one starts', async ({ page }) => {
   await phone(page, { example: thisPhoneOnline }); await page.goto('/#checkout?bundle=week');
@@ -107,7 +109,7 @@ for (const [what, example] of Object.entries({ 'this phone online': thisPhoneOnl
   await phone(page, { example: older(example), sells: false });
   for (const screen of ['wifi', 'usage', 'voucher', 'history', 'account', 'bundles', 'checkout?bundle=week', 'receipt?bundle=week']) {
     await page.goto(`/#${screen}`); await expect(main(page)).not.toBeEmpty(); await page.waitForLoadState('networkidle');
-    await expect(main(page).getByText(severalPhones), screen).toHaveCount(0); await expect(page.getByRole('button', { name: /other phones|Connect this phone/ }), screen).toHaveCount(0);
+    await expect(ofSeveral(page), screen).toHaveCount(0); await expect(page.getByRole('button', { name: /other phones|Connect this phone/ }), screen).toHaveCount(0);
   }
 });
 

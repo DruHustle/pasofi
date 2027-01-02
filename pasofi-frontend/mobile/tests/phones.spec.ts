@@ -8,6 +8,8 @@ import { voucherField } from './voucher-field';
 const main = (page: Page) => page.getByRole('main'), phones = (page: Page) => page.getByTestId('phones'), code = (page: Page) => page.getByTestId('return-code');
 const shown = (page: Page) => page.locator('.connection-state'), connectPhone = (page: Page) => main(page).getByRole('button', { name: 'Connect this phone', exact: true });
 const onePhone = /one (?:device|phone) at a time|one at a time|Move my Wi-Fi to this phone/i, severalPhones = /\b\d phones?\b|your other phones|my other phones|shared by your phones|all your devices\. Each/i;
+/** The closed terms below a form say the same with every value of the switch, so they do not count. */
+const ofSeveral = (page: Page) => main(page).getByText(severalPhones).and(page.locator(':not(.pasofi-policy *)'));
 const tab = (page: Page, name: string) => page.locator('.mobile-nav').getByRole('button', { name, exact: true }).click();
 const task = (page: Page, name: string) => page.getByRole('region', { name: 'Quick actions', exact: true }).getByRole('button', { name, exact: true }).click();
 /** Opens a screen from Home, as a customer does. */
@@ -86,7 +88,7 @@ test('a next bundle for more phones is announced on Connect and on Usage', async
 
 for (const [what, example] of Object.entries({ 'this phone online': thisPhoneOnline, 'another phone': placeFree, 'all places taken': allPlacesTaken, 'a next bundle for more': nextForFive })) test(`without the field no screen speaks of several phones: ${what}`, async ({ page, appURL }) => {
   await app(page, appURL, { example: older(example), sells: false });
-  const quiet = async (screen: string) => { await expect(main(page)).not.toBeEmpty(); await page.waitForTimeout(300); await expect(main(page).getByText(severalPhones), screen).toHaveCount(0); await expect(page.getByRole('button', { name: /other phones|Connect this phone/ }), screen).toHaveCount(0); };
+  const quiet = async (screen: string) => { await expect(main(page)).not.toBeEmpty(); await page.waitForTimeout(300); await expect(ofSeveral(page), screen).toHaveCount(0); await expect(page.getByRole('button', { name: /other phones|Connect this phone/ }), screen).toHaveCount(0); };
   for (const screen of ['Connect to Wi-Fi', 'Redeem voucher', 'Check usage'] as const) { await open(page, screen); await quiet(screen); }
   for (const screen of ['History', 'Account', 'Bundles']) { await tab(page, screen); await quiet(screen); }
   await expect(page.getByText('Buy once. Use it on all your devices, one at a time.', { exact: true })).toBeVisible();

@@ -42,6 +42,10 @@ They say "2 to 10 minutes", and count down exactly once it runs.
 
 ## Order of work
 
+In the release of January 2027 these steps have their place in [one order with the other
+parts](../../../local-tools/manual%20deployment/RELEASE_DEPLOY.md#one-order-for-the-release-of-january-2027). The new posters also
+name the phones per bundle, so they hang only once that is switched on, and step 5 comes after it.
+
 | | Where | What | Guests notice |
 |---|---|---|---|
 | 1 | Server | The service | nothing |

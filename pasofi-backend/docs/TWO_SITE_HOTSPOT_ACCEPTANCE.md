@@ -45,7 +45,7 @@ and one for three. Write down the time of each step.
 | 4 | Download on both phones, then compare | The data used is the sum of both phones, and both pages show the same rest. |
 | 5 | Take the other phones offline from one phone | That phone stays online. The others go offline and do not come back by themselves; **Connect** brings them back. |
 | 6 | Pull the router's plug for a minute while three phones are online | All three are online again without a page, within about five minutes. |
-| 7 | Use the bundle up while three phones are online | All of them go offline within about half a minute, and nothing is waiting under Network reviews. |
+| 7 | Use the bundle up while three phones are online | All of them go offline within about 75 seconds, because each router reports once a minute, and nothing is waiting under Network reviews. |
 | 8 | One phone at the other site | It takes one of the places. One phone too many is refused there as well. |
 | 9 | Repeat step 2 with a bundle for one phone | As before: the page says that the bundle is in use on another phone. |
 

@@ -141,9 +141,122 @@ page says "Reconnecting your bundle." and connects by itself. While a RADIUS lis
 its free minutes, and the bundle follows at their end. Without free minutes the page says "Not connected
 yet." and connects by itself soon after the listener is back.
 
-Coming back online without a page is switched on separately, [in this
-order](../../pasofi-routeros/portal/known-phones/README.md#the-order-at-a-site): `learn` runs for some days at a
-site before its router settings and `on` follow, each in a quiet hour.
+Coming back online without a page, several phones per bundle and the free time by line speed are switched on
+later, each in a quiet hour: see [the one order](#one-order-for-the-release-of-january-2027).
+
+## One order for the release of January 2027
+
+This release brings three things: phones that come back online by themselves, free time that follows the line, and
+several phones per bundle. They share services, router pages and printed paper, so they have **one order**. The
+linked documents explain the single steps.
+
+| Switch | Read by | Values |
+| --- | --- | --- |
+| `PASOFI_KNOWN_PHONES` | `radius-api`, for K0 (Kuwadzana) | `off`, `learn`, `on` |
+| `PASOFI_RADIUS_SITE02_KNOWN_PHONES` | `radius-api-site02`, for G0 (Goromonzi) | `off`, `learn`, `on` |
+| `PASOFI_PHONES_PER_BUNDLE` | `prepaid-access` | `off`, `learn`, `on` |
+
+`off`, or not set, is how everything works today. Any other word stops the start. A switch stands in the settings of
+the Compose project that runs the container, and works only after that container is **recreated**; a restart keeps the
+old value. This tool never changes a switch.
+
+Before the first step: the three GitHub checks of the release commit are green (`verify.yml`, `mobile.yml`,
+`android-release-package.yml`), and the prepaid-access suite has passed [with `learn` and `on` as
+well](../../docs/TESTING.md). Write down what runs today: the images and mounted files of the RADIUS containers at
+both sites, and the page folder of each router.
+
+### The steps
+
+Each step waits until the one before it is in order. Steps 5 to 7 fit into the days of `learn`.
+
+| # | When | Step | Customers notice |
+| --- | --- | --- | --- |
+| 1 | First quiet hour | **Server.** This tool with `--apply` | A few seconds, [see above](#choose-a-quiet-hour-and-tell-the-agents) |
+| 2 | | **Website.** Before step 3, because its privacy text says what step 3 stores | New pages, still one phone per bundle |
+| 3 | | **`PASOFI_PHONES_PER_BUNDLE=learn`**, recreate `prepaid-access` | A few seconds |
+| 4 | | **Both RADIUS listeners**, each with its known-phones switch on `learn`: K0, then G0 ([how](#the-radius-listeners)) | New connections at that site are refused for a few seconds |
+| 5 | The days after | [Free time: the server half, the tunnel guards, the health checks](../../pasofi-routeros/portal/free-time/README.md#1-and-2-on-the-server) and the [certificate job](../../infra/onesa-sites-certificate/README.md#2-install) | Nothing |
+| 6 | | At K0, then at G0: [`speed-server-access.rsc` and `free-time-log.rsc`](../../pasofi-routeros/portal/free-time/README.md#3-at-k0-ask-and-only-write-down). They only write to the log | Nothing |
+| 7 | | The new app builds go to the stores. Posters and handouts are printed, not hung up | New app, still one phone per bundle |
+| 8 | Second quiet hour, after some days of `learn` | **K0:** [known phones and the new pages](../../pasofi-routeros/portal/known-phones/README.md#install-on-k0), then its switch on `on` | Phones come back by themselves |
+| 9 | At least two quiet days later | **G0:** [the same](../../pasofi-routeros/portal/known-phones/README.md#install-on-g0), one file at a time | The same |
+| 10 | Third quiet hour, when both sites are quiet | **`PASOFI_PHONES_PER_BUNDLE=on`**, recreate `prepaid-access`. At once [the trial with real phones](../../docs/TWO_SITE_HOTSPOT_ACCEPTANCE.md#several-phones-on-one-bundle-at-both-sites). If it holds, hang up the new posters the same day | The number of phones, on every page |
+| 11 | A quiet time after that | K0: [`free-time-on.rsc`](../../pasofi-routeros/portal/free-time/README.md#5-at-k0-switch-it-on). G0 some days later | 2 to 10 free minutes |
+
+**After step 1** compare the numbers in the administrators' bundle list with [the
+table](../../docs/SEVERAL_PHONES_PER_BUNDLE.md), and buy, redeem, connect and disconnect once with a test customer.
+
+**Until step 10 print no voucher cards.** They already carry the number of phones, and until then only one works.
+
+**Step 10 only when all of this is true.** Otherwise a page offers **Move my Wi-Fi to this phone**, and nothing happens
+after the tap:
+
+- Known phones are `on` at **both** sites, with the new pages in use.
+- `learn` has run for at least 24 hours since step 4, so every open connection knows its phone.
+- The health checks are those of step 5. Older ones report a phone that is just leaving.
+
+### The RADIUS listeners
+
+This tool leaves them alone, so step 4 is done by hand, one site after the other. K0 has `radius-api` and `radius`, G0
+has `radius-api-site02` and `radius-site02`.
+
+1. Stop the site's readiness job: `pamofi-radius-ensure.timer` at K0, `pasofi-radius-site02-ensure.timer` at G0. It
+   knows the exact image and files of today and would fail with the new ones.
+2. Recreate the listener with the `network` image of this release and the switch on `learn`. Wait until it is healthy.
+3. Recreate FreeRADIUS with `default.conf` and `rest.conf` of this release. It reads them only when it starts.
+4. Put the new image and paths into the site's readiness check ([K0](../../docs/CASH_HOTSPOT_LAUNCH.md#3-qualify-the-separate-radius-authority-and-its-ensure-timer);
+   at G0 the image is `PASOFI_RADIUS_SITE02_NETWORK_IMAGE_ID`). Run the service once, then start the timer again.
+5. Connect one phone at this site before you go on with the other.
+
+Later a switch is only a setting: recreate the listener, and the readiness check stays as it is.
+
+### Way back
+
+**If one part makes trouble, switch off that part.** No older version is needed for it:
+
+| Part | Do this | What happens |
+| --- | --- | --- |
+| Several phones | `PASOFI_PHONES_PER_BUNDLE=learn`, recreate `prepaid-access`. Take the posters down | Phones that are online stay online and are charged, 24 hours at most. No further phone gets a place beside another |
+| Known phones | That site's switch on `off`, recreate its listener. If several phones are `on`, switch them off too | Nobody new gets in by address |
+| Free time | [`free-time-off.rsc`](../../pasofi-routeros/portal/free-time/README.md#undo) at that router | Ten minutes again |
+
+**Back to the release before**, in this order:
+
+1. `PASOFI_PHONES_PER_BUNDLE=off`, recreate `prepaid-access`.
+2. Both known-phones switches on `off`, recreate both listeners, still with the image of this release.
+3. Wait until nothing is open that the older release does not know, 24 hours at most. [This
+   question](../../docs/SEVERAL_PHONES_PER_BUNDLE.md#back-to-a-release-without-this-feature) answers 0, and
+   `/ip hotspot active print` at both routers lists nobody with an address as the user name. If it cannot wait, the same
+   page says how to end the second connections, and those by address are ended at the routers.
+4. Run the saved `rollback_command`. It puts all services back at once, so buying can fail for some seconds.
+5. The RADIUS containers of both sites get their older image and files back, and the readiness checks their older
+   values, as [above](#the-radius-listeners).
+
+The database schema stays: the older release runs on it. The website, the apps and the router pages can stay too. They
+show today's words as long as the services name no number. Only the older **router pages** say ten free minutes: run
+`free-time-off.rsc` before they come back.
+
+Forward again is the same order from step 1. Then no migration is pending.
+
+### Tried
+
+On 2 January 2027 this order and the way back ran in a database lab: PostgreSQL 17.11 with production's database
+roles, and the services and RADIUS listeners of both releases as real processes. The routers, the phones and the internal
+gateway were imitated; the gateway followed its real route list. After every step two customers who had stayed
+online since before the release were still charged correctly, and at each site a new customer bought a code, connected,
+used data and disconnected.
+
+- The older services worked on the new schema, and the older listeners beside the new services.
+- Codes sold before the release worked afterwards and had their number of phones.
+- With known phones on `learn` and several phones `on`, a fourth phone was offered the move, and the tap was refused
+  without a reason. That is why step 10 needs `on` at both sites.
+- On the way back three phones on one bundle stayed online and were charged. The statement for the second connections
+  left the oldest one. Two phones that were still online when the older services came back were both charged,
+  without a hold.
+- The pages' newer request for a voucher code worked with the older services.
+- Forward again: no migration was pending, and four phones shared one bundle.
+
+Not in this lab: FreeRADIUS, the routers, real phones, the website itself and this tool.
 
 ## What apply does
 
@@ -172,7 +285,7 @@ These files may contain resolved configuration. They are mode `0600` inside a mo
 
 Before rolling back a release that included notification, check its current startup-unit enrollment. Use the protected handover for any enrolled worker, including when a historical rollback command lists it. For an unmanaged release, have the operator review the saved `rollback_command` and confirm the original Compose/env files still match the saved hashes, then execute that argument array on the same server. It uses the original exact images and binds, the complete original stack and the same explicit service list. Keep old images and source directories until acceptance is complete. This is an application rollback: it does not reverse migrations or restore an old database over subsequent payments, sales or invoices. If source/configuration drift prevents a safe rollback, stop and use the retained operational recovery procedure.
 
-If sign-in by Wi-Fi address was `on` at any site, prepare the rollback first. Set [both switches](../../pasofi-routeros/portal/known-phones/README.md#the-switch-on-the-server) to `off` and recreate both RADIUS listeners. Then end the connections that were opened by address at the routers, or wait for them, at most a day, while the new `network` still runs (`/ip hotspot active print` lists them with the address as the user name). Only when none is open, run the saved `rollback_command`. An older `network` takes such a phone for absent while it is connected, and the customer's account can end on hold; see [Undo](../../pasofi-routeros/portal/known-phones/README.md#undo).
+If sign-in by Wi-Fi address or several phones per bundle were `on`, prepare the rollback first: switch both off and wait until nothing is open that the older release does not know. [The way back](#way-back) has the order. An older `network` takes a phone that signed in by address for absent while it is connected, and the customer's account can end on hold; see [Undo](../../pasofi-routeros/portal/known-phones/README.md#undo).
 
 After successful apply, complete the release guide's API, authenticated catalogue, invoice delivery, real payment and physical router acceptance steps. Container health checks alone do not establish SMS/email provider delivery or physical network admission.
 

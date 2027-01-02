@@ -959,7 +959,7 @@ paths:
               required: [code]
               properties:
                 code: {type: string, maxLength: 64}
-                reopen: {type: boolean, description: 'Website only. Installed apps reject a cookie from this address and do not send it.'}
+                reopen: {type: boolean, description: 'Sent by the website and the apps. Apps from before this field reject a cookie from this address and do not send it.'}
       responses:
         '200':
           description: >-
