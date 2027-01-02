@@ -39,7 +39,8 @@ timers, remote router access (owner tunnel and router control), the
 [free time by line speed](../../../infra/free-time/README.md), the read-only queue checker (stuck grants, unresolved payment reviews,
 NAS without router control) and a daily RADIUS certificate expiry check. It
 also makes the owner tunnel guard wait for Tailscale after a restart. It
-reuses the alert unit installed by `install-alerts.sh`. See
+reuses the alert unit installed by `install-alerts.sh`. A site that is offline
+writes its own two emails, one when it goes and one when it is back. See
 [SITE_HEALTH.md](../../../infra/operations/SITE_HEALTH.md).
 
 ## Container log rotation

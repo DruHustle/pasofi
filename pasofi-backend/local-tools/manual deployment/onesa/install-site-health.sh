@@ -8,7 +8,8 @@
 # (only where infra/free-time is installed), and the read-only queue checker.
 # It also makes that guard wait for Tailscale when it starts. Daily: RADIUS
 # transport certificate expiry. Failures use the installed PasoFi alert unit,
-# which sends at most one alert per unit per 6 h.
+# which sends at most one alert per unit per 6 h. A site that is offline, and
+# its return, have their own emails (site-outage-mail.py).
 # Re-running is safe: it replaces only files it installed, never edits
 # /etc/pasofi/site-health.env after creating it, and refuses foreign files.
 set -euo pipefail
@@ -25,7 +26,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/pasofi-site-health.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 die() { printf 'install-site-health: %s\n' "$*" >&2; exit 1; }
 
-for source in "$here/site-health-check.sh" "$here/site-health.env.example" "$here/owner-hub-wait-for-tailscale.conf" "$checker_source"; do
+for source in "$here/site-health-check.sh" "$here/site-outage-mail.py" "$here/site-health.env.example" "$here/owner-hub-wait-for-tailscale.conf" "$checker_source"; do
     [[ -f "$source" ]] || die "Run from a complete checkout; missing $source"
 done
 if [[ -f "$units/pasofi-alert@.service" ]]; then
@@ -46,6 +47,7 @@ fi
 
 cp "$here/site-health-check.sh" "$tmp/pasofi-site-health"
 cp "$checker_source" "$tmp/check.mjs"
+cp "$here/site-outage-mail.py" "$tmp/"
 printf '%s\n' "$marker" >"$tmp/.managed-by-install-site-health"
 cat >"$tmp/pasofi-site-health@.service" <<EOF
 $marker
@@ -58,6 +60,8 @@ OnFailure=$alert@%n.service
 Type=oneshot
 EnvironmentFile=-/etc/pasofi/site-health.env
 ExecStart=/usr/local/sbin/pasofi-site-health %i
+# 3: the site is offline and its own email is out, so no general alert as well.
+SuccessExitStatus=3
 TimeoutStartSec=3m
 NoNewPrivileges=yes
 EOF
@@ -89,14 +93,16 @@ sed "s#^PASOFI_NODE=.*#PASOFI_NODE=$node#" "$here/site-health.env.example" >"$tm
 bash -n "$tmp/pasofi-site-health"
 cp "$here/owner-hub-wait-for-tailscale.conf" "$tmp/"
 
-# name source destination mode
+# name source destination mode, in this order: the check needs its helper, and
+# the unit that accepts its exit code 3.
 targets=(
-    "script|$tmp/pasofi-site-health|$script|0755"
     "lib|$tmp/.managed-by-install-site-health|$lib/.managed-by-install-site-health|0644"
     "lib|$tmp/check.mjs|$lib/check.mjs|0644"
+    "lib|$tmp/site-outage-mail.py|$lib/site-outage-mail.py|0644"
     "unit|$tmp/pasofi-site-health@.service|$units/pasofi-site-health@.service|0644"
     "unit|$tmp/pasofi-site-health@.timer|$units/pasofi-site-health@.timer|0644"
     "unit|$tmp/pasofi-radius-cert-expiry.timer|$units/pasofi-radius-cert-expiry.timer|0644"
+    "script|$tmp/pasofi-site-health|$script|0755"
 )
 guard_unit="$units/pasofi-owner-hub-guard.service"
 guard=0
@@ -147,7 +153,7 @@ for instance in "${instances[@]}"; do
 done
 sudo -n systemctl enable --now pasofi-radius-cert-expiry.timer </dev/null
 # One immediate run of each, so the operator sees today's state. A first site
-# failure is logged as "failure 1 of 2"; the certificate check alerts at once
+# failure is logged as "failure 1 of 2", a site without contact as "run 1 of 2"; the certificate check alerts at once
 # while any RADIUS certificate is within 45 days of expiry.
 for instance in "${instances[@]}" radius-certs; do
     sudo -n systemctl start "pasofi-site-health@$instance.service" </dev/null || true
