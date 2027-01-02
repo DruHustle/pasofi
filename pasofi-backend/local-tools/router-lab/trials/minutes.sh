@@ -20,7 +20,8 @@ for row in "2 2 3" "5 5 7" "9 8 10"; do set -- $row
   # a guest who takes the free minutes now gets this number
   P "$N" new >/dev/null; P "$N" trial >/dev/null; left=$(docker exec $R sh -c ". /lab/router/lib.sh; act" | grep -i "$(printf '02:00:00:00:01:%02X' "$N")" | sed -n 's/.* left \([0-9a-z]*\).*/\1/p'); g=$(mins "$left"); [ -n "$m" ] && between "${g:-x}" "$((m-1))" "$m" 2>/dev/null; ok $? "a guest at $1 Mbit/s gets $m minutes: ${left:-not online}"; N=$((N+1))
 done
-F stop >/dev/null; F setlim 7m; sleep 40; r=$(F lim); [ "$r" = 7m ]; ok $? "the service is away for 40 s: the last number stays, $r"
+# The last answer may still be on its way when the service stops. Only then the mark of 7 minutes is set, and ten questions without an answer must leave it alone.
+F stop >/dev/null; sleep 10; F setlim 7m; sleep 40; r=$(F lim); [ "$r" = 7m ]; ok $? "the service is away for 50 s: the last number stays, $r"
 P "$N" new >/dev/null; P "$N" trial >/dev/null; P "$N" probe | grep -q ': online'; ok $? "and a guest still gets his free minutes"
 F serve "$FAST" >/dev/null; sleep 60; r=$(settle | tr '\n' ' '); m=$(mins "${r%% *}"); between "$m" 8 10; ok $? "the service is back: the number follows the line again, $r"
 say "measured $(F log 60 | grep '"mbit"' | tail -5 | sed 's/.*"mbit": \([0-9.]*\).*/\1/' | tr '\n' ' ')"; say "$(F flog 4 | tr '\n' '|')"
