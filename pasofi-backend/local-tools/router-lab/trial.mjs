@@ -14,19 +14,19 @@ const out = env.LAB_RESULTS = join(results, trial.name); rmSync(out, { recursive
 const hidden = [[lab, 'LAB'], [gatewayAddress(), 'GATEWAY'], ...tunnelAddresses().map(a => [a, 'TUNNEL'])], clean = text => hidden.reduce((t, [a, b]) => t.replaceAll(a, b), text);
 const say = text => console.log(`${new Date().toISOString().slice(11, 19)} ---- ${text}`);
 let child = null; // the step that runs now, in a process group of its own
-const end = signal => { try { if (child) process.kill(-child.pid, signal); } catch { /* it has just ended */ } };
+const end = (signal, step = child) => { try { if (step) process.kill(-step.pid, signal); } catch { /* it has just ended */ } };
 // Runs one step, shows and keeps its output, and stops it after so many minutes.
 function step(name, minutes, command) {
   say(`${name}, at most ${minutes} minutes`);
   return new Promise(done => {
     const start = Date.now(), lines = [], file = createWriteStream(join(out, `${name}.txt`), { flags: 'a' }); let stopped = false;
-    child = spawn(command[0], command.slice(1), { cwd: lab, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const mine = child = spawn(command[0], command.slice(1), { cwd: lab, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     const take = line => { const l = clean(line); lines.push(l); console.log(l); file.write(l + '\n'); };
     for (const stream of [child.stdout, child.stderr]) createInterface({ input: stream }).on('line', take);
-    const limit = setTimeout(() => { stopped = true; take(`STOPPED: it took longer than ${minutes} minutes`); end('SIGTERM'); setTimeout(end, 8000, 'SIGKILL').unref(); }, minutes * 60000);
+    const limit = setTimeout(() => { stopped = true; take(`STOPPED: it took longer than ${minutes} minutes`); end('SIGTERM', mine); setTimeout(end, 8000, 'SIGKILL', mine).unref(); }, minutes * 60000);
     child.on('error', e => take(String(e)));
-    child.on('exit', () => setTimeout(end, 10000, 'SIGKILL').unref()); // whatever it has left behind in its group
-    child.on('close', code => { clearTimeout(limit); child = null; file.end(); done({ code, stopped, lines, text: lines.join('\n'), seconds: Math.round((Date.now() - start) / 1000) }); });
+    child.on('exit', () => setTimeout(end, 10000, 'SIGKILL', mine).unref()); // whatever it has left behind in its group, never the next step
+    child.on('close', (code, signal) => { if (signal && !stopped) take(`STOPPED: ended by ${signal}`); clearTimeout(limit); child = null; file.end(); done({ code, stopped, lines, text: lines.join('\n'), seconds: Math.round((Date.now() - start) / 1000) }); });
   });
 }
 const tool = (...a) => [process.execPath, join(lab, 'lab.mjs'), ...a], passed = r => r.code === 0 && /ALL AS EXPECTED/.test(r.text) && !/(^|[^A-Z])WRONG |THE TRIAL STOPPED/m.test(r.text);
