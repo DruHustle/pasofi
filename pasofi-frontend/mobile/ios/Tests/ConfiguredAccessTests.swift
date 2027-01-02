@@ -556,7 +556,7 @@ final class ConfiguredAccessTests: XCTestCase {
         app.launch()
         guard returnHome(app), let baseline = header(app, screen: "navigation-home") else { return }
         let destinations = [
-            ("History", "Your activity", "history"),
+            ("History", "History", "history"),
             ("Account", "Your account", "account"),
             ("Redeem voucher", "Redeem a voucher", "voucher"),
             ("Check usage", "Your usage", "usage")
@@ -567,8 +567,10 @@ final class ConfiguredAccessTests: XCTestCase {
                 XCTFail("Home did not expose " + label); return
             }
             entry.tap()
-            let title = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", heading)).firstMatch
-            let contentReady = title.waitForExistence(timeout: 22)
+            let titles = app.staticTexts.matching(NSPredicate(format: "label ==[c] %@", heading))
+            let contentReady = titles.firstMatch.waitForExistence(timeout: 22)
+            // The tab at the bottom may carry the same word; the heading is the upper one.
+            let title = titles.allElementsBoundByIndex.min { $0.frame.minY < $1.frame.minY } ?? titles.firstMatch
             guard header(app, screen: screen, baseline: baseline) != nil else { return }
             if contentReady {
                 if screen == "history" || screen == "account" {
