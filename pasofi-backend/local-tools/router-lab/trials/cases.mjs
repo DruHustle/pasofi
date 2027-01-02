@@ -16,7 +16,7 @@ const S = key => {
     on: n => x('ip', 'netns', 'exec', `p${n}`, 'curl', '-s', '-m', '4', '-o', '/dev/null', '-w', '%{http_code}', 'http://connectivitycheck.gstatic.com/generate_204') === '204',
     // The router's page asks with a word: again (by itself), start (tap), take (Move my Wi-Fi to this phone).
     words: (n, q) => { const o = s.ph(n, 'login', `${q}-${mac(n)}`, ''); return /data-error="([^"]*)"/.exec(o)?.[1] ?? (/Connected|onesa.eu\/status/.test(o) ? 'IN' : o.slice(0, 120)); },
-    api: (n, m, p, b) => s.guest(n, 'api', m, p, ...(b ? [JSON.stringify(b)] : [])), grant: n => /'grantId': '([0-9a-f-]{36})'/.exec(s.api(n, 'GET', '/network/session'))?.[1],
+    api: (n, m, p, b) => s.guest(n, 'api', m, p, ...(b ? [JSON.stringify(b)] : [])), grant: n => /'session': \{.*?'(?:grantId|id)': '([0-9a-f-]{36})'/.exec(s.api(n, 'GET', '/network/session'))?.[1],
     customer: n => /"customer": "([0-9a-f-]{36})"/.exec(x('cat', `/run/guest-p${n}.json`))?.[1],
     kick: n => s.ros(`/ip hotspot active remove [find where mac-address="${mac(n)}"]`),
     async enter(n, code) { s.ph(n, 'new'); x('rm', '-f', `/run/guest-p${n}.json`); for (let i = 1; ; i++) { const o = s.guest(n, 'enter', code); tag(o); if (/signed in in/.test(o)) return true; if (i === 3) return false; await sleep(5); } },
