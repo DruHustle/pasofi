@@ -198,7 +198,9 @@ test('a payment that turned out unpaid can be tried again or cancelled', async (
   await page.evaluate(() => { (window as unknown as { stripeLost: boolean }).stripeLost = true; });
   await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click();
   await expect(page.getByText('We could not tell whether this payment went through.', { exact: false })).toBeVisible(); await expect(cancel(page)).toHaveCount(0);
-  await page.clock.runFor(4 * 60_000); await expect(cancel(page)).toBeVisible();
+  // It asks to wait, so the same payment cannot be sent once more meanwhile.
+  const pay = page.getByRole('button', { name: 'Pay $5.00', exact: true }); await expect(pay).toBeDisabled();
+  await page.clock.runFor(4 * 60_000); await expect(cancel(page)).toBeVisible(); await expect(pay).toBeEnabled();
   // Nothing tells the customer to wait beside a button that tries again.
   await expect(page.getByText('wait for it before you try again', { exact: false })).toHaveCount(0); await expect(page.getByText('We have not received this payment yet.', { exact: true })).toBeVisible(); await expect(page.getByText('Checking payment', { exact: true })).toHaveCount(0);
   await expect(again(page).or(page.getByRole('button', { name: 'Pay $5.00', exact: true })).first()).toBeVisible();

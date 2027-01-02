@@ -245,6 +245,8 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
     await page.evaluate(()=>(window as any).finishPaymentSheet());
     if(outcome==='failed')await expect(page.getByText('Checking payment',{exact:true})).toBeVisible();
     await expect(page.getByText(outcome==='cancelled'?'Payment cancelled. You can retry the same saved checkout.':outcome==='failed'?'We could not tell whether this payment went through. This page updates by itself; wait for it before you try again.':'Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
+    // It asks to wait, so the same payment cannot be sent once more meanwhile.
+    if(outcome==='failed')await expect(page.getByRole('button',{name:'Pay $1.00',exact:true})).toBeDisabled();
     if(outcome!=='cancelled')await expect.poll(()=>verifiedStatusCalls,{timeout:10_000}).toBeGreaterThan(statusReadsBeforeSheet);else expect(verifiedStatusCalls).toBe(statusReadsBeforeSheet);
     await expect(page.getByText('Ready to connect',{exact:true})).toHaveCount(0);await expect(page.locator('.feedback-success')).toHaveCount(0);expect(checkoutCalls).toBe(1);
     expect(await page.evaluate(()=>JSON.stringify(sessionStorage)+JSON.stringify(localStorage))).not.toContain(clientSecret);
@@ -256,6 +258,12 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
     expect(calls).toHaveLength(readiness.length+1);expect(calls.at(-1)?.method).toBe('present');
     for(const call of readiness)expect(call.keys).not.toContain('clientSecret');
     expect(presentations[0].keys).toContain('clientSecret');
+    if(outcome==='failed'){
+      // Nor does the sheet open by itself when the customer looks elsewhere and comes back.
+      await page.getByRole('navigation',{name:'Account navigation'}).getByRole('button',{name:'History',exact:true}).click();await expect(page.getByRole('button',{name:'Pay $1.00',exact:true})).toHaveCount(0);
+      await page.getByRole('button',{name:/^Your checkout is saved/}).click();await expect(page.getByRole('button',{name:'Pay $1.00',exact:true})).toBeDisabled();
+      await page.waitForTimeout(1_000);expect(await page.evaluate(()=>(window as any).paymentBridgeCalls.filter((call:{method:string})=>call.method==='present').length)).toBe(1);
+    }
   });
 }
 
