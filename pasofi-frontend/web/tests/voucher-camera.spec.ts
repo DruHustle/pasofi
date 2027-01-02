@@ -151,14 +151,12 @@ test('the hotspot can still be chosen by hand', async ({ page }) => {
   expect(state.credentials.map(({ nasId }) => nasId)).toEqual([kuwadzana.nasId]);
 });
 
-test('the address the router leads to after the sign-in opens Usage, and the Wi-Fi window says where to find it later', async ({ page }, info) => {
+test('the address the router leads to after the sign-in opens Usage, and Usage speaks of nothing but usage', async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Linux; Android 14; SM-A155F; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0.0.0 Mobile Safari/537.36' }));
   const state = await phone(page); state.connected = true;
   await page.goto(`${origin}/connect#usage?nas=${lawfield.nasId}`);
-  await expect(page).toHaveURL(/\/connect#usage$/);
-  const line = page.locator('.customer-follow-usage'); await expect(line).toHaveText('To check it later, open login.pasofi.mobile.onesa.eu on PasoFi Wi-Fi.');
-  for (const width of [320, 375, 820]) { await page.setViewportSize({ width, height: 812 }); await expect(line).toBeVisible(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true); await page.screenshot({ path: info.outputPath(`usage-${width}.png`), fullPage: true }); }
-  await expect(page.getByRole('link', { name: 'See this phone’s bundle' })).toHaveCount(0);
+  await expect(page).toHaveURL(/\/connect#usage$/); await expect(page.getByTestId('usage-remaining')).toBeVisible();
+  await expect(page.locator('.customer-follow-usage')).toHaveCount(0); await expect(page.getByText('login.pasofi', { exact: false })).toHaveCount(0);
 });
 
 for (const router of [true, false]) test(`Usage in a browser that holds nothing ${router ? 'leads to the router’s page about this phone' : 'never leads to the router from elsewhere'}`, async ({ page }) => {

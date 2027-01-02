@@ -491,7 +491,8 @@ test('a guest on the Wi-Fi portal opens an existing account only when no bundle 
   await page.evaluate(() => { location.hash = '#usage'; });
   await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('1.000 GB');
-  await expect(page.locator('[data-entitlement-id="' + entitlementId + '"]')).toBeVisible();
+  // One bundle stands once on this page.
+  await expect(page.locator('.customer-bundle-list')).toHaveCount(0);
   expect(portal.signedIn).toBe(false);
 
   await signIn();
@@ -589,7 +590,8 @@ test('signing up from the reminder on the Wi-Fi portal returns to the balance wi
   await expect(page).toHaveURL(captive + '/#usage');
   await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('1.000 GB');
-  await expect(page.locator('[data-entitlement-id="' + entitlementId + '"]')).toBeVisible();
+  // One bundle stands once on this page.
+  await expect(page.locator('.customer-bundle-list')).toHaveCount(0);
   // The bundle is safe in the account now, so nothing asks to keep it.
   await expect(reminder).toHaveCount(0);
   expect(await fits(page)).toBe(true);

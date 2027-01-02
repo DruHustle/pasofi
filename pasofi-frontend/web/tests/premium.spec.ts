@@ -274,7 +274,7 @@ test('the captive entry is lightweight and reaches voucher redemption without re
   await expect(page.getByText('Connected', { exact: true })).toHaveCount(0); await noOverflow(page);
   await page.goto('/#usage');
   await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
-  await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
+  await expect(page.locator('.usage-note')).toHaveText(/^Starts when you first go online\. Lasts 7 days\. Start by .+\.$/); await expect(page.locator('[data-entitlement-id]')).toHaveCount(0);
   expect(state.sessionCreates).toBe(1); expect(state.redemptions).toBe(1);
   await expect(page.getByText('Connected', { exact: true })).toHaveCount(0); await noOverflow(page);
 });
@@ -353,7 +353,7 @@ for (const fault of ['one failed bundle read', 'a lasting fault and a read-only 
     await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toBeVisible();
     failing = false; await page.getByRole('button', { name: 'Refresh bundles', exact: true }).click();
   }
-  await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
+  await expect(page.locator('.usage-note')).toContainText('Start by');
   await expect(page.getByText('Your bundle list could not be refreshed.', { exact: false })).toHaveCount(0);
   expect(state.redemptions).toBe(1);
 });

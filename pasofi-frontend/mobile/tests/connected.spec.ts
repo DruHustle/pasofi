@@ -323,7 +323,9 @@ test('qualified mobile API session and voucher redemption use credentialed HTTPS
   }
   await voucher.fill('abcd-efgh 2345-6789');
   await expect(voucher).toHaveAttribute('aria-invalid', 'false');
-  await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click(); await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
+  // One bundle that has not started says everything once: how much, when it starts, how long it lasts and until when it can start.
+  await expect(page.getByTestId('usage-bundle-time')).toHaveText('Not started'); await expect(page.locator('.usage-note')).toHaveText(/^Starts when you first go online\. Lasts 7 days\. Start by .+\.$/); await expect(page.locator('[data-entitlement-id]')).toHaveCount(0);
   const sections = page.getByRole('navigation', { name: 'History sections' });
   await expect(sections.getByRole('button')).toHaveText(['Purchases', 'Usage']); await expect(sections.getByRole('button', { name: 'Usage', exact: true })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');

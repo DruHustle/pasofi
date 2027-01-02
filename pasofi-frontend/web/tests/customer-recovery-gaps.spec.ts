@@ -87,8 +87,20 @@ test('a link from another hotspot replaces the one saved for an unfinished sign-
   // A second link within two minutes does not sign in by itself, so what it
   // preselects is what the customer connects to.
   await page.goto(reconnectTo(goromonzi.nasId));
-  await expect(page.getByLabel('Where are you?')).toHaveValue(goromonzi.nasId);
+  await expect(page.getByText(`Hotspot: ${goromonzi.siteName}`, { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Connect now', exact: true }).click();
+  await expect.poll(() => state.requested).toEqual([kuwadzana.nasId, goromonzi.nasId]);
+});
+
+test('the hotspot that the router named is not asked for, and after a failed try it can still be changed', async ({ page }) => {
+  const state = await wifi(page); state.connected = false;
+  const choice = page.getByLabel('Where are you?'), change = page.getByRole('button', { name: 'Choose my hotspot instead', exact: true });
+  await page.goto(reconnectTo(kuwadzana.nasId)); await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible();
+  await page.goto(reconnectTo(kuwadzana.nasId));
+  await expect(page.getByText(`Hotspot: ${kuwadzana.siteName}`, { exact: true })).toBeVisible(); await expect(choice).toHaveCount(0);
+  await change.focus(); await page.keyboard.press('Enter');
+  await expect(choice).toHaveValue(kuwadzana.nasId); await expect(change).toHaveCount(0);
+  await choice.selectOption(goromonzi.nasId); await page.getByRole('button', { name: 'Connect now', exact: true }).click();
   await expect.poll(() => state.requested).toEqual([kuwadzana.nasId, goromonzi.nasId]);
 });
 

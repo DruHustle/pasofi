@@ -259,7 +259,7 @@ test('a balance that is being read again is not called a failure', async ({ page
   let slow = false;
   await paidPhone(page, { bundle: waiting(), before: async path => { if (slow && path === '/api/usage') await new Promise(done => setTimeout(done, 2_500)); return false; } });
   await page.addInitScript(text => { const look = () => { if (document.body?.innerText.includes(text)) (window as unknown as { told: boolean }).told = true; requestAnimationFrame(look); }; look(); }, noBalance);
-  await page.goto('/#usage'); await expect(page.getByText('Ready · time starts when you connect', { exact: true })).toBeVisible();
+  await page.goto('/#usage'); await expect(page.locator('.usage-note')).toContainText('Starts when you first go online');
   await page.goto('/#history'); await expect(page.getByRole('heading', { name: 'History', exact: true })).toBeVisible();
   // What was read on Usage is out of date as Connect opens, and the next answer takes its time.
   slow = true; await page.goto('/#wifi'); await expect(page.getByText('Checking your connection', { exact: true })).toBeVisible();

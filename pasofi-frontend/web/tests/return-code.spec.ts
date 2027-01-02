@@ -43,6 +43,8 @@ test('Usage shows the code of a bundle in one line, to copy or to scan', async (
   await page.goto('/#usage');
   await expect(line(page).locator('p').first()).toHaveText(`Your code ${code}`);
   await expect(line(page)).toContainText('Keep it. It opens your bundle on any phone.');
+  // One bundle stands here once.
+  await expect(page.locator('.customer-bundle-list')).toHaveCount(0);
   // By keyboard as well.
   await line(page).getByRole('button', { name: 'Copy code' }).focus(); await page.keyboard.press('Enter');
   await expect(line(page).getByRole('status')).toHaveText('Code copied.'); expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(code);
@@ -80,6 +82,7 @@ test('next to a bundle without a code, the page does not promise that the code i
   await phone(page, { bundles: [bundle(first, code, { activated_at: inDays(-1) }), bundle(second)] });
   await page.goto('/#usage'); await expect(line(page)).toContainText('Lost your bundle? Call PasoFi with this code.');
   await expect(line(page)).not.toContainText('It opens your bundle');
+  await expect(page.locator('.customer-bundle-list')).toBeVisible();
 });
 
 for (const [what, options] of Object.entries({
@@ -90,7 +93,8 @@ for (const [what, options] of Object.entries({
   'vouchers that are switched off': { vouchers: false, bundles: [bundle(first, code)] },
 })) test(`there is no line for ${what}`, async ({ page }) => {
   await phone(page, options as Parameters<typeof phone>[1]);
-  await page.goto('/#usage'); await expect(page.getByTestId('live-usage')).toBeVisible(); await expect(page.locator('.customer-bundle-list')).toBeVisible();
+  const bundles = page.waitForResponse(response => /\/api\/(v2\/)?access/.test(response.url()));
+  await page.goto('/#usage'); await bundles; await page.waitForLoadState('networkidle'); await expect(page.getByTestId('usage-remaining')).toBeVisible();
   await expect(line(page)).toHaveCount(0); await expect(page.getByText('Your code', { exact: false })).toHaveCount(0);
 });
 

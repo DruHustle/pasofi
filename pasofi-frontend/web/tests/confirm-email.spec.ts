@@ -2,8 +2,9 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import { usageCustomerId as customerId, usageSnapshot } from './usage-fixture';
 
 // A new account works for seven days before its address is confirmed. The
-// session names that address. Account reminds the customer with a card, Home and
-// Connect to Wi-Fi with one line, and the screens for choosing and buying never.
+// session names that address. Account reminds the customer with a card, Home with
+// one line, and the screens for choosing, buying and connecting never. The hotspot's
+// own site opens at Connect to Wi-Fi, so there that page has the line (hotspot-onesa.spec.ts).
 const address = 'new.customer@example.com';
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, json: body });
 async function setup(page: Page, session: Record<string, unknown>, answers: { status: number; body: unknown }[] = []) {
@@ -71,15 +72,15 @@ test('a new email that cannot be sent says so and can be tried again', async ({ 
   expect(sent).toHaveLength(2);
 });
 
-// A sign-up on the router page ends on Connect to Wi-Fi and may never reach Account.
-for (const [screen, name] of [['home', 'Home'], ['wifi', 'Connect to Wi-Fi']]) test(`${name} names the seven days in one line and can send a new email`, async ({ page }, testInfo) => {
+// Many customers never open Account.
+test('Home names the seven days in one line and can send a new email', async ({ page }, testInfo) => {
   const { sent, unexpected } = await setup(page, { guest: false, unconfirmedEmail: address });
-  await page.goto('/#' + screen);
+  await page.goto('/#home');
   await expect(line(page).locator('p').first()).toHaveText(lineText);
   await expect(reminder(page)).toHaveCount(0);
   expect(sent).toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await line(page).scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`${screen}.png`) });
+  await line(page).scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath('home.png') });
   const send = line(page).getByRole('button', { name: 'Send a new email', exact: true });
   await send.click();
   await expect(line(page).getByRole('status')).toHaveText('Sent. Look in your spam folder too.');
@@ -87,6 +88,12 @@ for (const [screen, name] of [['home', 'Home'], ['wifi', 'Connect to Wi-Fi']]) t
   expect(sent.map(request => request.body)).toEqual([{ email: address }]);
   expect(unexpected).toEqual([]);
   expect(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]))).not.toContain('example.com');
+});
+
+test('Connect to Wi-Fi is about connecting, and says nothing about the email', async ({ page }) => {
+  await setup(page, { guest: false, unconfirmedEmail: address });
+  await page.goto('/#wifi'); await expect(page.locator('.connection-state')).toBeVisible(); await page.waitForLoadState('networkidle');
+  await expect(line(page)).toHaveCount(0); await expect(page.getByText(address, { exact: false })).toHaveCount(0);
 });
 
 test('Home keeps the line without asking for the session again, and loses it with the account', async ({ page }) => {

@@ -63,8 +63,8 @@ test('a router page link tells Safari which hotspot this phone joined', async ({
   // The id leaves the address bar at once, so Back and sharing never repeat it.
   await expect(page).toHaveURL(/\/connect#bundles$/);
   await page.goto('/#wifi');
-  const choice = page.getByLabel('Where are you?');
-  await expect(choice).toHaveValue(lawfield.nasId, { timeout: 15_000 });
+  // The router has named the hotspot, so the page does not ask for it.
+  await expect(page.getByText(`Hotspot: ${lawfield.siteName}`, { exact: true })).toBeVisible({ timeout: 15_000 }); await expect(page.getByLabel('Where are you?')).toHaveCount(0);
   // Preselecting prepares nothing; the customer still decides to connect.
   await page.waitForTimeout(500);
   expect(state.credentials).toEqual([]);
@@ -81,7 +81,7 @@ test('Home opens Connect to Wi-Fi at the joined hotspot, and one tap connects th
   await page.goto('/#home');
   const { origin } = new URL(page.url());
   await page.getByRole('region', { name: 'Quick actions' }).getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
-  await expect(page.getByLabel('Where are you?')).toHaveValue(lawfield.nasId, { timeout: 15_000 });
+  await expect(page.getByText(`Hotspot: ${lawfield.siteName}`, { exact: true })).toBeVisible({ timeout: 15_000 });
   await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Router sign-in' })).toBeVisible({ timeout: 15_000 });
   expect(state.credentials).toEqual([{ siteId: lawfield.siteId, nasId: lawfield.nasId }]);

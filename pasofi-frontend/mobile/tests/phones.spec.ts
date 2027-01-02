@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { allowing, allPlacesTaken, customerId, nextForFive, older, phoneService, placeFree, thisPhoneOnline } from '../../web/tests/phones-on-bundle';
+import { allowing, allPlacesTaken, customerId, forOnePhone, nextForFive, older, phoneService, placeFree, thisPhoneOnline } from '../../web/tests/phones-on-bundle';
 import { capabilities, nativeApp, reply, test } from './native-app';
 import { voucherField } from './voucher-field';
 
@@ -70,6 +70,9 @@ for (const allowed of [2, 3, 4, 5]) test(`this phone online: Connect and Usage s
   await others.click(); await expect(page.getByText('Taking your other phones offline…', { exact: true })).toBeVisible();
   expect(state.disconnects).toEqual([{ grantId: '11111111-1111-4111-8111-111111111111', others: true }]);
   if (allowed === 3) await fits(page, page.getByTestId('live-usage'), info.outputPath('usage-online.png'));
+  // The router confirms it. One phone alone shares with nobody.
+  state.example = () => { const answers = allowing(thisPhoneOnline, allowed)(); answers.usage.phones.inUse = 1; return answers; };
+  await expect(phones(page)).toContainText(`In use on 1 of ${allowed} phones`, { timeout: 15_000 }); await expect(page.getByText('shared by your phones', { exact: false })).toHaveCount(0);
 });
 for (const [allowed, example, title, text] of [
   ...[3, 4, 5].map(allowed => [allowed, placeFree, `In use on 1 of ${allowed} phones`, 'If this phone is online, there is nothing to do.'] as const),
@@ -109,6 +112,31 @@ test('one code in one place, for the way back and for the other phones', async (
 for (const guest of [true, false]) test(`a bundle paid by card: ${guest ? 'a guest signs up here and signs in there' : 'somebody with an account is not asked'}`, async ({ page, appURL }) => {
   await app(page, appURL, { example: placeFree, guest }); await open(page, 'Check usage'); await expect(phones(page)).toBeVisible();
   await expect(page.getByText('For your other phones, sign up here, then sign in there.', { exact: true })).toHaveCount(guest ? 1 : 0); await expect(code(page)).toHaveCount(0);
+});
+
+// A family shares one code. It ends when one of them signs up, so that is said before the button, wherever one can sign up.
+const ends = 'After that, sign in on your other phones too. The code stops working.', signUp = (page: Page) => main(page).getByRole('button', { name: 'Sign up or sign in', exact: true });
+const screens = { Account: (page: Page) => tab(page, 'Account'), History: (page: Page) => tab(page, 'History'), 'Redeem voucher': (page: Page) => open(page, 'Redeem voucher') };
+for (const [screen, go] of Object.entries(screens)) test(`before signing up under ${screen}, a guest with a shared code reads what it means for the other phones`, async ({ page, appURL }, info) => {
+  await app(page, appURL, { example: thisPhoneOnline }); await go(page);
+  const line = page.getByText(screen === 'Account' ? `Sign up to keep what you bought here. ${ends}` : ends, { exact: true }); await expect(line).toHaveCount(1); await expect(signUp(page)).toBeVisible();
+  const above = (await line.boundingBox())!, button = (await signUp(page).boundingBox())!; expect(button.y).toBeGreaterThanOrEqual(above.y + above.height);
+  await expect(page.getByText('Have an account? Sign in first.')).toHaveCount(0); await fits(page, main(page), info.outputPath('code-ends.png'));
+});
+for (const [what, example] of [['a bundle paid by card', placeFree], ['a code for one phone', forOnePhone(thisPhoneOnline)], ['nothing bought', null]] as const) test(`with ${what} nobody reads that a code ends`, async ({ page, appURL }) => {
+  await app(page, appURL, { example });
+  for (const [screen, go] of Object.entries(screens)) { await go(page); await expect(signUp(page), screen).toBeVisible(); await page.waitForTimeout(300); await expect(page.getByText('The code stops working.', { exact: false }), screen).toHaveCount(0); }
+});
+test('the other phone reads that the bundle is in an account now, and is not called signed out', async ({ page, appURL }, info) => {
+  const state = await app(page, appURL, { example: thisPhoneOnline }); await open(page, 'Check usage'); await expect(page.getByTestId('usage-remaining')).toBeVisible();
+  state.moved = true;
+  const notice = page.getByText('This bundle is now in an account. This phone stays online. Sign in to see it here.', { exact: true });
+  await expect(notice).toBeVisible({ timeout: 15_000 }); await expect(notice).toHaveAttribute('role', 'status');
+  const nothingElse = async () => { await expect(page.getByText(/signed out|no longer shows your bundle|sign-in has ended|Sign up to keep/i)).toHaveCount(0); await expect(main(page).getByRole('button', { name: /^Sign (up or sign )?in$/ })).toHaveCount(1); await expect(page.getByRole('button', { name: 'Continue without signing in', exact: true })).toBeVisible(); };
+  await nothingElse(); await fits(page, main(page), info.outputPath('in-an-account.png'));
+  // The app opened later knows neither the bundle nor the connection, and claims neither.
+  await page.evaluate(() => sessionStorage.clear()); await page.goto(appURL);
+  for (const screen of ['Check usage', 'Connect to Wi-Fi'] as const) { await open(page, screen); await expect(page.getByText('What you had here is now in an account. Sign in to see it here.', { exact: true }), screen).toHaveCount(1); await nothingElse(); }
 });
 
 const enterCode = async (page: Page) => { await open(page, 'Redeem voucher'); await (await voucherField(page)).fill('ABCDEFGHJKLMNPQR'); await main(page).getByRole('button', { name: 'Redeem voucher', exact: true }).click(); };

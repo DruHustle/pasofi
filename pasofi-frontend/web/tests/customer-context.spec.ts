@@ -264,7 +264,8 @@ for (const guest of [true, false]) test(`a ${guest ? 'guest' : 'signed-in custom
   await expect(page.getByRole('button', { name: 'View my bundles', exact: true })).toBeVisible();
   // Only a guest is offered Sign in beside the voucher; nobody is asked for a recovery key.
   await expect(page.getByText('Have an account? Sign in first.', { exact: true })).toHaveCount(guest ? 1 : 0);
-  await expect(page.getByText('Your bundle’s time starts when you first connect.', { exact: true })).toBeVisible();
+  // The page after it says when the time starts, and can say it rightly.
+  await expect(page.getByText('time starts when you first connect', { exact: false })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /recover/i })).toHaveCount(0);
   await page.getByRole('button', { name: 'View my bundles', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();

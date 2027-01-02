@@ -470,7 +470,7 @@ for (const platform of ['ios', 'android'] as const) {
     // The Android system-browser deep link is asynchronous. Wait for the
     // server-side session exchange and protected history read, not a fixed delay.
     await expect.poll(() => established && readHistory, { timeout: 15000 }).toBe(true);
-    await expect(page.getByText('Bundle reference: '+orderId)).toBeVisible({ timeout: 10000 });
+    await expect(page.locator(`[data-entitlement-id="${orderId}"]`)).toBeVisible({ timeout: 10000 }); await expect(page.getByText('Bundle reference', { exact: false })).toHaveCount(0);
     await expect(page.getByRole('heading',{name:'History',exact:true})).toBeVisible();
     expect(readHistory).toBe(true);expect(established).toBe(true);
     expect(authorizations).toBe(1);

@@ -69,6 +69,8 @@ test('a code whose bundle runs on another phone says so, with one button in sigh
   await page.goto('/#voucher'); await enterCode(page);
   await expect(shown(page)).toHaveText(inUse);
   await connectedHere(page); await expect(page.getByText('Your bundle is back.')).toHaveCount(0);
+  // That connection is not this phone's: nothing counts it here, and the one button moves it.
+  await expect(page.getByText('used on this connection', { exact: false })).toHaveCount(0); await expect(page.getByRole('button', { name: 'Disconnect', exact: true })).toHaveCount(0);
   // Somebody who is online here in another window has nothing to worry about.
   await expect(page.getByText(nobodyKnows, { exact: true })).toBeVisible();
   // The first button of the page itself, without scrolling, also on a narrow phone.
@@ -87,8 +89,21 @@ test('a code whose bundle runs on another phone says so, with one button in sigh
   await page.reload(); await expect(shown(page)).toHaveText(inUse);
   await move(page).focus(); await page.keyboard.press('Enter');
   await expect.poll(() => state.disconnects).toEqual([{ grantId: '33333333-3333-4333-8333-333333333331', move: true }]);
-  await expect(page.getByText('Waiting for your earlier connection to end, then connecting this phone…')).toBeVisible();
+  // One sentence while it moves, and the way to stop it.
+  await expect(page.getByText('Moving your Wi-Fi to this phone. This can take a minute.', { exact: true })).toHaveCount(1);
+  for (const text of ['Your bundle is back.', 'Disconnecting…', 'Waiting for your earlier connection', 'Check connection']) await expect(page.getByText(text, { exact: false })).toHaveCount(0);
+  await expect(page.locator('.customer-detail-grid').getByRole('button')).toHaveText(['Cancel']);
   await connectedHere(page); await expect(move(page)).toHaveCount(0);
+  await page.screenshot({ path: info.outputPath('moving-390.png') });
+});
+
+test('the bundle is back with its tick only once this phone is online, and that is said once', async ({ page }) => {
+  // The balance of this window already names the connection that this phone made.
+  const state = await phone(page, { who: empty }); await page.goto('/#voucher'); await enterCode(page);
+  await expect(page.locator('.feedback')).toHaveText('Your bundle is back.'); await expect(page.locator('.success-mark')).toHaveCount(0);
+  await page.evaluate(({ id, connection }) => localStorage.setItem('pasofi.thisPhone.v1', JSON.stringify({ customerId: id, signIn: Date.now() - 1000, mine: connection, grant: connection })), { id: holder, connection: '33333333-3333-4333-8333-333333333332' });
+  state.connection = { id: 2, since: ago(0), reports: true }; await again(page);
+  await expect(shown(page)).toHaveText('Connected'); await expect(page.locator('.feedback-success')).toHaveText('Your bundle is back.'); await expect(page.locator('.success-mark')).toHaveCount(1);
 });
 
 for (const scale of [1.5, 2]) test(`the button to move stays whole with letters at ${scale * 100} percent`, async ({ page }, info) => {
@@ -117,7 +132,7 @@ test('the phone’s own old connection ends by itself, and the phone goes online
 test('a bundle that runs nowhere comes back as before', async ({ page }) => {
   await phone(page, { who: empty });
   await page.goto('/#voucher'); await enterCode(page);
-  await expect(page.locator('.feedback-success')).toHaveText('Your bundle is back.');
+  await expect(page.locator('.feedback')).toHaveText('Your bundle is back.'); await expect(page.locator('.success-mark')).toHaveCount(0);
   await expect(shown(page)).toHaveText('Not connected yet'); await expect(move(page)).toHaveCount(0);
 });
 
