@@ -61,6 +61,11 @@ ways to connect**. It always asks with `again-`, which starts no new bundle and 
 **Other ways to connect** opens the rest of the page under these words as its heading. "Wait for tomorrow or buy
 a bundle" would be wrong there: whoever sees this button has a bundle, or nobody knows yet.
 
+**A voucher redeemed in another window.** Its bundle has never connected, so neither the router nor PasoFi
+can tell that it belongs to this phone, and the page has to say "Wait for tomorrow or buy a bundle". The same
+sentence therefore goes on with "Voucher already redeemed? Enter its code again." That brings the bundle
+into this window, and nobody pays twice.
+
 Nothing is sent by itself after a refused sign-in, and not within 15 seconds after an
 accepted one, so the page cannot run in circles when a connection does not hold. One
 exception: `alogin.html` ended a running connection for a sign-in from the website, and that

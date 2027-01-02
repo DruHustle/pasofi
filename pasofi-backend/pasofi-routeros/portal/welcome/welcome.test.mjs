@@ -347,7 +347,15 @@ test('the first page works without its script, and names no number of free minut
 });
 test('a device that has used its free time is told so, and the policy script grants the time the pages promise', async () => {
   const page = render(await read('login.html'), { trial: 'no' });
-  assert.match(page, /<h1>You have used up your free minutes for today\.<\/h1><p>Wait for tomorrow or buy a bundle to continue\.<\/p>/);
+  assert.match(page, /<h1>You have used up your free minutes for today\.<\/h1><p>Wait for tomorrow or buy a bundle to continue\. Voucher already redeemed\? Enter its code again\.<\/p>/);
+  // A voucher redeemed in another window has never connected, so the router cannot know of it. The sentence that
+  // says "buy" therefore says in the same place that nobody has to buy twice, also after PasoFi answered "none".
+  for (const site of [{}, { siteLabel: 'Lawfield Farm', nasId: '0f8d7a52-8f9e-4c71-9b0b-3c2f6f1a2b3c' }]) {
+    const told = await firstVisit('no', { answers: ['PF:none'] }, site);
+    assert.equal(told.text(), 'Wait for tomorrow or buy a bundle to continue. Voucher already redeemed? Enter its code again.');
+  }
+  // With free minutes left nobody has to buy, so nothing is said.
+  assert.doesNotMatch(render(await read('login.html'), { trial: 'yes' }), /already redeemed/);
   assert.match(page, /Free minutes return after 24 hours\./);
   assert.doesNotMatch(render(await read('login.html'), { trial: 'yes' }), /used up your free/);
   // The start value, and the upper limit in the trial user profile. portal/free-time changes only the first.
@@ -372,7 +380,7 @@ test('one first button signs in, signs up or reconnects, and carries no device a
     // Under the button: one bundle works on every device. Below: the same button reconnects,
     // also for a customer who bought without an account and so has nothing to sign in with.
     assert.match(page, /Sign in or sign up<\/a><p class="fine">Buy once, use it on all your devices\. Sign in on each one\. One device can be online at a time\.<\/p>/);
-    assert.match(page, /Had a bundle\? Tap Sign in or sign up to see what is left\. A bundle bought on this phone needs no account\. To buy a voucher, ask your local PasoFi agent\./);
+    assert.match(page, /Had a bundle\? Tap Sign in or sign up to see what is left\. A bundle bought on this phone needs no account\. To buy a voucher, ask a PasoFi agent\./);
     assert.doesNotMatch(page, /Reconnect my bundle/);
     assert.doesNotMatch(page, /http-equiv="refresh"/);
   }
