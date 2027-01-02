@@ -50,6 +50,8 @@ test('every bundle says how many phones may use it at once, under one line that 
 });
 for (const [bundle, words] of [[/^Buy 2 GB/, '1 phone'], [/^Buy 5 GB/, '2 phones at once'], [/^Buy 20 GB/, '3 phones at once'], [/^Buy 40 GB/, '4 phones at once'], [/^Buy 80 GB/, '5 phones at once']] as const) test(`the summary before paying says ${words}`, async ({ page, appURL }) => {
   await app(page, appURL); await checkout(page, bundle, 'Cash with an agent'); await expect(page.locator('.customer-order-summary')).toContainText(words);
+  // Before the customer asks for the code the number is there to read, once, on a small phone as on a tablet.
+  for (const width of [820, 320]) { await page.setViewportSize({ width, height: 740 }); await expect(main(page).getByText(words).filter({ visible: true }), `at ${width}`).toHaveCount(1); }
   // The smallest bundle costs less than an online payment may.
   await page.getByRole('button', { name: 'Online payment', exact: true }).click(); await expect(page.locator('.summary-tile')).toHaveCount(words === '1 phone' ? 0 : 1);
   if (words !== '1 phone') await expect(page.locator('.summary-tile')).toContainText(`· ${words}`);

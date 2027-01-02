@@ -49,6 +49,8 @@ for (const [bundle, words] of [['mini', '1 phone'], ['flex', '2 phones at once']
   await phone(page); await page.goto(`/#checkout?bundle=${bundle}`);
   await expect(page.locator('.summary-tile')).toContainText(`· ${words}`); await expect(page.getByText(onePhone)).toHaveCount(0);
   await page.goto(`/#receipt?bundle=${bundle}`); await expect(page.locator('.customer-order-summary')).toContainText(words); await expect(page.getByText(onePhone)).toHaveCount(0);
+  // Before the customer asks for the code the number is there to read, once, on a small phone as on a wide screen.
+  for (const width of [320, 1100]) { await page.setViewportSize({ width, height: 760 }); await expect(main(page).getByText(words).filter({ visible: true }), `at ${width}`).toHaveCount(1); expect(await noOverflow(page)).toBe(true); }
 });
 test('the summary of a service without the number keeps its words', async ({ page }) => {
   await phone(page, { sells: false }); await page.goto('/#checkout?bundle=week');
