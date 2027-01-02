@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { networkRequestLifetimeMs } from './network-request';
-import type { UsageSnapshot } from './usage-contract';
+import { phonesOf, type UsageSnapshot } from './usage-contract';
 
 // Whether the customer's running connection is on this phone.
 //
@@ -37,8 +37,11 @@ export function noteSignInHere(customerId: string, from: number) {
   write({ customerId, from, until: Date.now() + networkRequestLifetimeMs + slackMs });
 }
 
-function whose({ customerId, asOf, session }: UsageSnapshot, openedAt: number | null): ThisPhone {
+function whose(usage: UsageSnapshot, openedAt: number | null): ThisPhone {
+  const { customerId, asOf, session } = usage, phones = phonesOf(usage);
   if (!session) return 'unknown';
+  // With several phones on one bundle the service shows a window its own connection only.
+  if (phones && phones.allowed > 1) return 'yes';
   const note = read(customerId);
   // The router's word comes first: this phone stood before its sign-in page while the connection went on.
   if (note.elsewhere === session.grantId) return 'no';

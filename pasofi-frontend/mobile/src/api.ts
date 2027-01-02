@@ -4,7 +4,8 @@ import { NativeApiError, nativeApiResponse, usesNativeCustomerApi } from './nati
 export { usesNativeCustomerApi } from './native-api';
 
 export class ApiError extends Error {
-  constructor(public status: number, public code: string, public retryAfterMs?: number) { super(code); }
+  /** `newerCode`: the customer’s newest code opens all their bundles. */
+  constructor(public status: number, public code: string, public retryAfterMs?: number, public newerCode = false) { super(code); }
 }
 export const mobileApiOrigin = (() => {
   const configured = import.meta.env.VITE_PAMOFI_API_BASE_URL?.trim();
@@ -34,9 +35,9 @@ async function request<T>(path: string, init: RequestInit | undefined, read: (re
     if (usesNativeCustomerApi) {
       const response = await nativeApiResponse(mobileApiOrigin, path, init, responseType, controller.signal);
       if (response.status >= 300) {
-        const body = response.data as { error?: unknown } | null;
+        const body = response.data as { error?: unknown; newerCode?: unknown } | null;
         const delay = response.retryAfterMs;
-        throw new ApiError(response.status, typeof body?.error === 'string' && /^[a-z][a-z0-9_]{0,79}$/.test(body.error) ? body.error : 'request_failed', typeof delay === 'number' && Number.isFinite(delay) && delay > 0 ? Math.min(delay, 300_000) : undefined);
+        throw new ApiError(response.status, typeof body?.error === 'string' && /^[a-z][a-z0-9_]{0,79}$/.test(body.error) ? body.error : 'request_failed', typeof delay === 'number' && Number.isFinite(delay) && delay > 0 ? Math.min(delay, 300_000) : undefined, body?.newerCode === true);
       }
       if (responseType === 'json') return (response.status === 204 ? undefined : response.data) as T;
       if (response.contentType !== 'application/pdf' || typeof response.data !== 'string' || response.data.length > 4 * Math.ceil((2 * 1024 * 1024) / 3) || !/^[A-Za-z0-9+/]*={0,2}$/.test(response.data)) throw new ApiError(502, 'invalid_invoice_pdf');
@@ -50,7 +51,7 @@ async function request<T>(path: string, init: RequestInit | undefined, read: (re
       const body = await response.json().catch(() => null);
       const retryAfter = response.headers.get('Retry-After');
       const delay = retryAfter ? /^\d+$/.test(retryAfter) ? Number(retryAfter) * 1000 : Date.parse(retryAfter) - Date.now() : NaN;
-      throw new ApiError(response.status, typeof body?.error === 'string' ? body.error : 'request_failed', Number.isFinite(delay) && delay > 0 ? Math.min(delay, 300_000) : undefined);
+      throw new ApiError(response.status, typeof body?.error === 'string' ? body.error : 'request_failed', Number.isFinite(delay) && delay > 0 ? Math.min(delay, 300_000) : undefined, body?.newerCode === true);
     }
     return await read(response);
   } catch (error) {

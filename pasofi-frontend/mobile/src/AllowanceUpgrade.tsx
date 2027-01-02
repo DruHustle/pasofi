@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError } from './api';
 import { messageFor } from './business';
+import { sharedPhones } from './usage-contract';
+import { phonesElsewhere } from './phones-in-use';
 
 type Session = { id: string; state: 'pending' | 'active' | 'uncertain'; disconnectRequested: boolean };
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -22,7 +24,7 @@ export default function AllowanceUpgrade({ owner, verify, invalid, recover, invo
       if (identity.customerId !== expected) throw new ApiError(401, 'session_changed');
       if (!accepts()) return;
       setMember(identity.guest === false);
-      const result = await api<{ customerId: string; session: Session | null }>('/api/network/session');
+      const result = await api<{ customerId: string; session: Session | null; phones?: unknown }>('/api/network/session');
       if (!accepts()) return;
       if (result.customerId !== expected) throw new ApiError(401, 'session_changed');
       if (result.session !== null && (!result.session || typeof result.session.id !== 'string' || !uuid.test(result.session.id)
@@ -31,24 +33,25 @@ export default function AllowanceUpgrade({ owner, verify, invalid, recover, invo
       if (!accepts()) return;
       if (disconnect && result.session) {
         await api('/api/network/disconnect', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ grantId: result.session.id }) });
-        if (accepts()) setMessage('Disconnect requested. Check again for confirmed final status.');
+        if (accepts()) setMessage('Disconnect requested. Check again in a minute.');
       } else if (accepts()) {
+        const phones = sharedPhones(result), elsewhere = phones && phonesElsewhere(phones);
         setSession(result.session);
-        setMessage(result.session ? result.session.disconnectRequested ? 'Disconnect is awaiting confirmation.' : 'Your current connection can still be disconnected.' : 'No current hotspot session.');
+        setMessage(result.session ? result.session.disconnectRequested ? 'Disconnecting…' : 'This phone is connected.' : elsewhere ? `${elsewhere.title}.` : 'This phone is not connected.');
       }
     } catch (error) {
       if (!accepts()) return;
-      setMessage(messageFor(error, 'Your connection could not be checked. You can retry this read without starting another connection.'));
+      setMessage(messageFor(error, 'Your connection could not be checked.'));
       if (error instanceof ApiError && error.status === 401) current.current.invalid(expected);
     } finally { if (accepts()) setBusy(false); }
   }
   useEffect(() => { setSession(null); setMember(false); setMessage(''); void check(); return () => { ++sequence.current; }; }, [owner]);
   return <><section className="workspace-card notice" role="status" aria-labelledby="allowance-upgrade-heading">
     <h3 id="allowance-upgrade-heading">Update PasoFi to continue</h3>
-    <p>This account has a bundle that needs the latest PasoFi version. Install the latest app, or reload PasoFi on the web. Your purchases and saved checkout details are safe.</p>
+    <p>Your bundle needs the latest PasoFi version. Update the app, or reload this page.</p>
     <button type="button" className="secondary" onClick={recover}>Open Account</button>
-    {owner && <><button type="button" className="secondary" disabled={busy} onClick={() => void check()}>Check current connection</button>
-      {session && <button type="button" className="secondary" disabled={busy || session.disconnectRequested} onClick={() => void check(true)}>Disconnect current session</button>}</>}
+    {owner && <><button type="button" className="secondary" disabled={busy} onClick={() => void check()}>Check my connection</button>
+      {session && <button type="button" className="secondary" disabled={busy || session.disconnectRequested} onClick={() => void check(true)}>Disconnect</button>}</>}
     {message && <p>{message}</p>}
   </section>{member && invoices}</>;
 }

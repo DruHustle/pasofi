@@ -20,7 +20,7 @@ const webShortcuts = {
 };
 export type CustomerShortcut = keyof typeof webShortcuts;
 
-export default function MobileCustomer({ service, close, initialTab = 'access', navigationVersion = 0, checkoutEntryVersion = 0, handoffReturn, registrationTab, usedRegistration, requestedBundleId = null, shortcut, recovering = false, startConnect, onStartConnect, paidWaiting, goHome = close, goBundles = close, onUnconfirmedEmail, onScreen, accountBack }: { service: MobileService; close: () => void; initialTab?: CustomerTab; navigationVersion?: number; checkoutEntryVersion?: number; handoffReturn: number; registrationTab:CustomerTab|null; usedRegistration:()=>void; requestedBundleId?: string | null; shortcut?: CustomerShortcut; recovering?: boolean; startConnect?: boolean; onStartConnect?: () => void; paidWaiting?: PaidWaiting | null; goHome?: () => void; goBundles?: () => void; onUnconfirmedEmail?: (email: string) => void; onScreen?: (screen: CustomerTab | null) => void; accountBack?: RefObject<() => boolean> }) {
+export default function MobileCustomer({ service, close, initialTab = 'access', navigationVersion = 0, checkoutEntryVersion = 0, handoffReturn, registrationTab, usedRegistration, requestedBundleId = null, shortcut, recovering = false, startConnect, onStartConnect, paidWaiting, severalPhones, goHome = close, goBundles = close, onUnconfirmedEmail, onScreen, accountBack }: { service: MobileService; close: () => void; initialTab?: CustomerTab; navigationVersion?: number; checkoutEntryVersion?: number; handoffReturn: number; registrationTab:CustomerTab|null; usedRegistration:()=>void; requestedBundleId?: string | null; shortcut?: CustomerShortcut; recovering?: boolean; startConnect?: boolean; onStartConnect?: () => void; paidWaiting?: PaidWaiting | null; severalPhones?: boolean; goHome?: () => void; goBundles?: () => void; onUnconfirmedEmail?: (email: string) => void; onScreen?: (screen: CustomerTab | null) => void; accountBack?: RefObject<() => boolean> }) {
   const [localMessage, setMessage] = useState('');
   // A failed sign-in return can arrive while the app is still starting. It stays
   // until the customer acts, not until the service check that is under way ends.
@@ -63,11 +63,11 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
       // Behind the staff page waits Account, with the way back to it.
       if(reason==='staff'){setActiveTab('recovery');setScreen('account');}
       setFailedReturns(n=>n+1);setAccountExists(reason==='existing');setSignInMessage(reason==='staff'
-      ? 'This is a PasoFi staff account. Staff sign in on PasoFi Staff, which opens in your browser.'
+      ? 'This is a PasoFi staff account. Sign in on PasoFi Staff.'
       : reason==='email'
-        ? 'Your account is ready. Confirm your email first: open the link in the email we sent you, then sign in here. Look in your spam folder too.'
+        ? 'Your account is ready. Open the link in the email we sent you, then sign in. Look in your spam folder too.'
       : reason==='existing'
-        ? 'You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.'
+        ? 'What you bought here without signing in cannot move to that account. If you sign in now, you lose it.'
         : fault ? `Sign-in could not finish. ${fault}` : 'Sign-in could not finish. Please try again.');},working=>{if(mounted)setSigningIn(working);})
       .then(stop=>{if(mounted)setNativeReturnReady(true);return stop;})
       .catch(()=>{if(mounted){setNativeReturnFailed(true);setNativeReturnReady(true);}return ()=>{};});
@@ -80,7 +80,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     service.ensureFresh();
     // The shared loader invalidates its public check on the same boundary.
     // Never retain a previous customer's workspace across account changes.
-    return onSessionChange(() => { setMessage('Your account changed. Refreshing the current account…'); setAttempt(value => value + 1); });
+    return onSessionChange(() => { setMessage('Your account changed.'); setAttempt(value => value + 1); });
   }, [service.ensureFresh]);
   useEffect(() => { if (loading || capabilities) setMessage(''); }, [loading, capabilities]);
   useEffect(() => { if (screen === 'onesa') { setSignInMessage(''); setAccountExists(false); } }, [screen]);
@@ -140,12 +140,12 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     </section>}
     {showShortcutFallback ? <section className="workspace" aria-labelledby="mobile-shortcut-heading">
       <h2 id="mobile-shortcut-heading">{webShortcut.title}</h2>
-      <p role="status">{accountDisabled ? 'This feature is currently unavailable in the app. You can continue on the PasoFi website.' : message}</p>
+      <p role="status">{accountDisabled ? 'This is not available in the app right now.' : message}</p>
       {/* The website needs the same connection, so it only helps when the app itself is switched off. */}
       <div className="purchase-actions">{accountDisabled
         ? <a className="primary" href={`https://pasofi.mobile.onesa.eu/${webShortcut.path}`} target="_blank" rel="noopener noreferrer">{webShortcut.action}</a>
         : <button className="primary" onClick={retryService}>Try again</button>}</div>
-    </section> : accountDisabled ? <div className="mobile-notice"><div><p role="status">Your account cannot be opened in this app yet. You can open it on the PasoFi website.</p>{webAccountEntry}</div></div>
+    </section> : accountDisabled ? <div className="mobile-notice"><div><p role="status">Your account cannot be opened in this app yet.</p>{webAccountEntry}</div></div>
       : message && !accountExists && <div className="mobile-notice"><div><p role="status">{message}</p>{!signInMessage && <button className="mobile-primary" onClick={retryService}>Try again</button>}</div></div>}
     {/* Without the service check there is no account to show, but staff still find their way in. */}
     {onAccount && !capabilities && (openingFailed || accountSlow) && <StaffEntry />}
@@ -161,7 +161,7 @@ export default function MobileCustomer({ service, close, initialTab = 'access', 
     </section> : screen === 'onesa' ? nativeReturnReady
       ? <OnesaSignIn key={`${signUp ? 'sign-up' : 'sign-in'}-${failedReturns}`} signUp={signUp} openNow={openNow} signingIn={signingIn} opened={() => setOpenNow(false)} staffOpened={() => navigate('recovery')} resumeRegistration={Boolean(registrationTab)} usedRegistration={usedRegistration} destination={activeTab} close={() => { setSignUp(false); setScreen('account'); }} managedReturnReady={!nativeReturnFailed} />
       : <p role="status">Preparing sign-in…</p>
-      : screen === 'account' ? <CustomerAccess key={`account-${attempt}`} capabilities={capabilities} initialTab={activeTab} requestedBundleId={bundle} onNavigate={(next, chosen) => { setActiveTab(next); if (chosen !== undefined) setBundle(chosen || null); }} onBuyData={goBundles} onKeepBundle={usesNativeCustomerApi ? () => { keepGuestPurchases(); openSignIn(true); } : undefined} onSignIn={usesNativeCustomerApi ? signUpOrIn : undefined} close={close} onUnconfirmedEmail={onUnconfirmedEmail} authEntry={authEntry} staffEntryDue={accountSlow} startConnect={startConnect} onStartConnect={onStartConnect} paidWaiting={paidWaiting} /> : screen === 'recover' ? <div className="customer-workspace"><UseRecoveryKey opened={() => { setActiveTab('recovery'); setScreen('account'); }} close={close} /></div>
+      : screen === 'account' ? <CustomerAccess key={`account-${attempt}`} capabilities={capabilities} initialTab={activeTab} requestedBundleId={bundle} onNavigate={(next, chosen) => { setActiveTab(next); if (chosen !== undefined) setBundle(chosen || null); }} onBuyData={goBundles} onKeepBundle={usesNativeCustomerApi ? () => { keepGuestPurchases(); openSignIn(true); } : undefined} onSignIn={usesNativeCustomerApi ? signUpOrIn : undefined} close={close} onUnconfirmedEmail={onUnconfirmedEmail} authEntry={authEntry} staffEntryDue={accountSlow} startConnect={startConnect} onStartConnect={onStartConnect} paidWaiting={paidWaiting} severalPhones={severalPhones} /> : screen === 'recover' ? <div className="customer-workspace"><UseRecoveryKey opened={() => { setActiveTab('recovery'); setScreen('account'); }} close={close} /></div>
       : <Handoff close={() => setScreen('account')} recovered={() => setScreen('account')} />}</div>}
     <nav className="mobile-nav" aria-label="Account navigation">
       {/* Same destinations as the website: Home and Bundles return to the app's screens. */}

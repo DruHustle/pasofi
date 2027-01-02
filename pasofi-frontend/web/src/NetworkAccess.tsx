@@ -9,8 +9,10 @@ import { endsIn, hasEnded } from './page-clock';
 import { SuccessNote } from './SuccessMark';
 import { askRouter, routerConnectPage, routerOrigin, type RouterAnswer } from './router-reachability';
 import { type UsageSnapshot, dataAmount } from './LiveUsage';
+import { phonesOf } from './usage-contract';
+import { nextPhones, phonesElsewhere, phonesHere } from './phones-in-use';
 import { captiveBrowser, forgetAutomaticReconnect, pendingReconnectLifetimeMs, recentAutomaticReconnect, recordAutomaticReconnect, type ReconnectRequest } from './reconnect';
-import { chooseHotspot, linkedHotspot, readHotspotHint, rememberHotspot } from './hotspot-hint';
+import { applePhone, chooseHotspot, linkedHotspot, readHotspotHint, rememberHotspot } from './hotspot-hint';
 import { noteSignInHere, type ThisPhone } from './this-phone';
 
 /** What a blocked customer can read out, so that PasoFi finds the purchase under review at once. */
@@ -60,7 +62,7 @@ const signedInElsewhere = 'Your Wi-Fi is still signed in on another connection, 
 const onlineWithinMs = 5 * 60_000, arrivedForMs = 15_000;
 const disconnectingMessage = 'Disconnecting. This usually takes under a minute.';
 // These speak about the prepared details, so they go when the details do.
-const signingInMessage = 'Signing you in to PasoFi Wi-Fi…', readyMessage = 'Your Wi-Fi is ready for this phone. Choose Connect now to finish.', readyManuallyMessage = 'Your Wi-Fi is ready for this phone. Finish with the connection details below.';
+const signingInMessage = 'Signing you in to PasoFi Wi-Fi…', readyMessage = 'Your Wi-Fi is ready. Tap Connect now.', readyManuallyMessage = 'Your Wi-Fi is ready. Use the details below.';
 // After a connection ends, the router's next page leads back here by itself. Someone who
 // has just chosen Disconnect wanted that, so this first link waits for their own tap. The
 // next person who signs in on this phone has chosen nothing yet.
@@ -91,7 +93,7 @@ export function useConfirmedHotspot(usage: UsageSnapshot | null, fresh: boolean)
 }
 export default function NetworkAccess({ customerId, capabilities, usage, fresh, unverified = false, lineLost = false, bundleComing = false, refreshing, refresh, onUpgradeRequired, onBuyData, reconnect = null, onReconnectHandled, connect = null, onConnectHandled, endGuest, onOnline, thisPhone = 'unknown', onNotThisPhone, autoSubmit = true }: { customerId: string; capabilities: Capabilities; usage: UsageSnapshot | null; fresh: boolean; unverified?: boolean; lineLost?: boolean; /** A paid bundle may be on its way into this balance. */ bundleComing?: boolean; refreshing: boolean; refresh: () => Promise<void>; onUpgradeRequired?: () => void; onBuyData?: () => void; reconnect?: ReconnectRequest | null; onReconnectHandled?: () => void; connect?: ConnectRequest | null; onConnectHandled?: () => void; endGuest?: (error: unknown) => boolean; onOnline?: () => void; thisPhone?: ThisPhone; onNotThisPhone?: (grantId: string) => void; autoSubmit?: boolean }) {
   const captive = useMemo(() => captiveBrowser(), []);
-  const [sites, setSites] = useState<NetworkPoint[]>([]), [nasId, setNasId] = useState(''), [hintedNas, setHintedNas] = useState<string | null>(null);
+  const [sites, setSites] = useState<NetworkPoint[]>([]), [nasId, setNasId] = useState('');
   const [sitesLoading, setSitesLoading] = useState(true), [sitesError, setSitesError] = useState(false), [sitesAttempt, setSitesAttempt] = useState(0);
   const [credentials, setCredentials] = useState<(Credential & { shownUntil: number }) | null>(null);
   const [showPassword, setShowPassword] = useState(false);
@@ -104,7 +106,12 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   const [notYet, setNotYet] = useState(false), [choosing, setChoosing] = useState(false);
   const byItself = useRef(false);
   const submitOnReady = useRef(false), promptOnReady = useRef(false), loginForm = useRef<HTMLFormElement>(null), handledReconnect = useRef<ReconnectRequest | null>(null);
-  const session = usage?.customerId === customerId ? usage.session : null;
+  const listed = usage?.customerId === customerId ? usage.session : null, phones = usage?.customerId === customerId ? phonesOf(usage) : null, shared = phones && phones.allowed > 1 ? phones : null;
+  // With several phones on one bundle the service shows this window's own connection only, and a new sign-in may take its
+  // place at any time. So one that went silent, or that the router has just shown to be `over`, is nothing to wait for.
+  const [over, setOver] = useState<{ grantId: string; at: number } | null>(null);
+  const session = shared && listed && !listed.disconnectRequested && !listed.accountingAnomaly && (listed.state === 'pending'
+    ? request.current?.siteId !== listed.siteId || request.current?.nasId !== listed.nasId : !listed.connected || listed.grantId === over?.grantId) ? null : listed;
   const noDataRemaining = usage?.customerId === customerId && (usage.contractVersion === 2 ? usage.hasUsableAllowance !== true : usage.totals.remainingBytes === '0');
   const signInBlocked = noDataRemaining || !!usage?.hold.active || !!session && (
     session.state !== 'pending' || session.disconnectRequested || session.accountingAnomaly || !!session.lastAccountingAt ||
@@ -150,7 +157,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
           || !retrying.current && movedSince(saved, result.accessPoints));
         if (removed || moved) clearRequest();
         const hinted = hintedPoint(result.accessPoints);
-        setSites(result.accessPoints); setSitesError(false); setHintedNas(hinted?.nasId ?? null);
+        setSites(result.accessPoints); setSitesError(false);
         setNasId(value => !removed && !moved && result.accessPoints.some(site => site.nasId === value) ? value : hinted ? hinted.nasId : result.accessPoints.length === 1 ? result.accessPoints[0].nasId : '');
       }
     } catch (error) { if (current()) { setSitesError(true); throw error; } }
@@ -224,7 +231,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
         return askForDetails(selected);
       });
       if (!isCurrent(revision)) return;
-      if (!validity.current.allowed || validity.current.revision !== verifiedRevision) { if (attempt) return goOn(); setMessage('Account status changed while preparing sign-in. Check the connection, then retry the prepared request safely.'); return; }
+      if (!validity.current.allowed || validity.current.revision !== verifiedRevision) { if (attempt) return goOn(); setMessage('Your account changed. Check the connection, then try again.'); return; }
       const url = new URL(result.loginUrl);
       if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/login' || result.siteId !== selected.siteId || result.nasId !== selected.nasId || result.loginUrl !== selected.loginUrl || typeof result.username !== 'string' || typeof result.password !== 'string' || (capabilities.allowanceContractVersion === 2 && result.accessContractVersion !== 1 && result.accessContractVersion !== 2) || !Number.isFinite(Date.parse(result.expiresAt))) throw Error('invalid_connection_details');
       joining.current = Date.now(); noteSignInHere(customerId, request.current?.preparedAt || Date.now()); setCredentials({ ...result, shownUntil: endsIn(networkRequestLifetimeMs) }); await refresh();
@@ -247,7 +254,7 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
         }
         if (attempt) setNotYet(true);
         if (error instanceof ApiError && (error.status === 426 || error.code === 'upgrade_required')) { showProblem(messageFor(error)); onUpgradeRequired?.(); return; }
-        showProblem(expired ? 'Your prepared hotspot sign-in expired. Connect again to get fresh details.' : messageFor(error, 'Connection details could not be verified. Check status before retrying.'));
+        showProblem(expired ? 'Your sign-in details expired. Connect again.' : messageFor(error, 'PasoFi did not answer. Refresh, then try again.'));
         await refresh();
       }
     }
@@ -301,13 +308,15 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   // An earlier connection has to end first. The router led here, so this phone is not the one that is online;
   // without the router's word it may be, and then nothing here may say otherwise.
   const waiting = !!session && !retryPending, reconnecting = !!active && active.kind !== 'move' && waiting && !(active.kind === 'added' && connected);
-  const canMove = capabilities.networkAccess && fresh && !!session && !session.disconnectRequested && !retryPending && !usage?.hold.active && !noDataRemaining && active?.kind !== 'move' && !credentials;
+  const canMove = capabilities.networkAccess && fresh && !!session && !shared && !session.disconnectRequested && !retryPending && !usage?.hold.active && !noDataRemaining && active?.kind !== 'move' && !credentials;
   function cancelAutomatic() { setAutomatic(null); submitOnReady.current = false; promptOnReady.current = false; reconnectUsed(); setMessage(cancelledMessage); }
   /** Whether something in this balance happened after that moment here. Only the ages count: the phone's clock can be wrong. */
   const balanceReadAt = useMemo(() => Date.now(), [usage?.asOf]);
   const happenedSince = (at: string | null | undefined, moment: number) => !!usage && !!at && Date.parse(usage.asOf) - Date.parse(at) < balanceReadAt - moment;
   /** The router reported a connection of this customer after that moment. */
-  const onlineSince = (moment: number) => happenedSince(usage?.lastAccountingAt, moment);
+  const onlineSince = (moment: number) => happenedSince(shared ? listed?.lastAccountingAt : usage?.lastAccountingAt, moment);
+  // It went on all the same: the router let this phone back in by itself.
+  useEffect(() => { if (over && listed?.grantId === over.grantId && onlineSince(over.at)) setOver(null); }, [usage]);
   // A welcome-page link makes one automatic attempt per tab every two minutes.
   // While there is nothing to connect with, the link stays unused: the customer
   // may still sign in to an account with a bundle, or add one here. The last known
@@ -364,6 +373,8 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     if (active.tried && !onlineSince(active.tried)) return stop('PasoFi tried to connect you a moment ago. Tap Connect now to try again.');
     // A bundle added just now may not be in this balance yet.
     if (noDataRemaining) { if (!active.added || connected) stop('', false); return; }
+    // The router led here, so this phone is offline and its own earlier connection is over. The other phones are not in the way.
+    if (shared && waiting && connected && active.kind === 'reconnect') return setOver({ grantId: session.grantId, at: Date.now() });
     // A live connection: the router let this phone back in by itself, or the bundle is online somewhere else. Waiting changes neither.
     if (waiting && connected && active.kind !== 'added' && onlineSince(active.since)) return happenedSince(session.issuedAt, active.since - justBeforeMs) ? stop('', false) : notThisPhone();
     // Away from PasoFi Wi-Fi there is nothing to wait for. Connect now is not there while an earlier connection is listed.
@@ -424,7 +435,11 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   const throughRouter = hotspotPortal && !nasId && !choosing && sites.length > 1 && sites.every(site => new URL(site.loginUrl).origin === routerOrigin);
   // A text that asks for a tap names the button as it is called at that moment, and only while it is there.
   const canTapConnect = !session || retryPending;
-  const connectLabel = offlineStill || throughRouter ? 'Connect now' : retryPending ? 'Retry connection' : 'Connect to Wi-Fi';
+  const phonesNow = shared && (!session || retryPending) && !usage?.hold.active && !noDataRemaining ? phonesElsewhere(shared) : null;
+  const connectLabel = phonesNow ? 'Connect this phone' : offlineStill || throughRouter ? 'Connect now' : retryPending ? 'Retry connection' : 'Connect to Wi-Fi';
+  const said = phonesNow && !credentials ? message.replace('Connect now', connectLabel) : message;
+  // Other ways in are for somebody whom the button has not put online.
+  const triedHere = offlineStill || retryPending;
   // On a small phone the one button that is left to tap would otherwise sit below the screen.
   const screen = useRef<HTMLElement>(null);
   useEffect(() => { if (offlineStill) screen.current?.querySelector('.network-connect')?.scrollIntoView({ block: 'nearest' }); }, [offlineStill]);
@@ -432,7 +447,10 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
   const moveButton = <button className={elsewhere ? 'primary' : 'secondary'} disabled={busy || refreshing} onClick={() => void disconnect(true)}>Move my Wi-Fi to this phone</button>;
   return <section className="workspace-card" ref={screen}><div className="workspace-section-head"><h3>Connection</h3>{!elsewhere && checkButton}</div>
     {arrived && connected && thisPhone === 'yes' && <SuccessNote>You’re online. Your bundle is now active.</SuccessNote>}
-    <p className={`connection-state ${inUse || offlineStill ? 'not-yet' : connected && !reconnecting && !moving ? 'connected' : ''}`} role="status">{offlineStill || fresh && reconnecting ? 'Not connected yet' : !fresh ? 'Checking your connection' : usage?.hold.active ? 'Connection needs review' : !session ? 'Not connected' : session.disconnectRequested || connected && moving ? 'Disconnecting…' : connected ? elsewhere ? 'Your bundle is in use on another phone' : inUse ? 'Your bundle is in use' : 'Connected' : session.state === 'uncertain' ? 'Checking an interrupted connection' : usage?.connectivity === 'stale' ? 'Connection not confirmed' : 'Finish connecting'}</p>
+    <p className={`connection-state ${inUse || offlineStill ? 'not-yet' : connected && !reconnecting && !moving ? 'connected' : ''}`} role="status">{offlineStill || fresh && reconnecting ? 'Not connected yet' : !fresh ? 'Checking your connection' : usage?.hold.active ? 'Connection needs review' : phonesNow ? phonesNow.title : !session ? 'Not connected' : session.disconnectRequested || connected && moving ? 'Disconnecting…' : connected ? elsewhere ? 'Your bundle is in use on another phone' : inUse ? 'Your bundle is in use' : 'Connected' : session.state === 'uncertain' ? 'Checking an interrupted connection' : usage?.connectivity === 'stale' ? 'Connection not confirmed' : 'Finish connecting'}</p>
+    {shared && fresh && connected && !session.disconnectRequested && <p className="network-phones" data-testid="phones">{phonesHere(shared)}</p>}
+    {phonesNow && fresh && !active && !credentials && <p className="network-phones" data-testid="phones">{offlineStill ? `${phonesNow.title}.${phonesNow.full ? ` ${phonesNow.text}` : ''}` : phonesNow.text}</p>}
+    {phones?.next && fresh && !active && !credentials && <p className="network-phones">{nextPhones(phones.next)}</p>}
     {inUse && canMove && <div className="network-in-use">
       <p>{elsewhere ? 'It may also be this phone’s old connection. That one ends by itself in about two minutes.' : 'If this phone is online, there is nothing to do. If not, move your Wi-Fi here.'}</p>
       {moveButton}
@@ -440,36 +458,32 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
     </div>}
     {elsewhere && !canMove && checkButton}
     {/* An ordinary disconnect clears by itself within a minute; only these two need a person. */}
-    {(usage?.hold.active || session?.accountingAnomaly) && <p className="notice">Your remaining data is safe. A previous connection needs review before another can start. Ask an agent for help; do not buy another bundle to clear this review.{reviewedPurchase(usage?.hold) && <> Tell them: <strong>{reviewedPurchase(usage?.hold)}</strong>.</>}</p>}
-    {/* Nobody can tell here whether the phone is on PasoFi Wi-Fi, so this never says that it is elsewhere. */}
-    {!session && !active && capabilities.networkAccess && !credentials && !nasId && sites.length > 1 && usage && !noDataRemaining && !usage.hold.active && !(offlineStill && message === joinFirst) && <div className="customer-connection-guide" role="status"><p>{throughRouter ? 'One more step: tap Connect now.' : `One more step: choose your hotspot, then tap ${connectLabel}.`}</p><small>Your phone has to be on the PasoFi Wi-Fi.</small></div>}
-    {session && !reconnecting && <p>{dataAmount(session.chargedBytes)} used on this connection. It can stay on until {localDate(session.deadline)}.</p>}
+    {(usage?.hold.active || session?.accountingAnomaly) && <p className="notice">PasoFi has to check your last connection first. Your data is safe; do not buy again. Ask an agent.{reviewedPurchase(usage?.hold) && <> Tell them: <strong>{reviewedPurchase(usage?.hold)}</strong>.</>}</p>}
+    {session && !reconnecting && <p>{dataAmount(session.chargedBytes)} used on this connection.</p>}
     {/* Connecting and disconnecting wait for a confirmed balance; say so instead of leaving a disabled button unexplained. */}
-    {!fresh && unverified && !(active && (lineLost || !navigator.onLine)) && <p className="notice" role="status">We can’t confirm your balance right now, so connecting has to wait. PasoFi keeps checking by itself.</p>}
-    {capabilities.networkAccess && fresh && noDataRemaining && !bundleComing && !session && !usage?.hold.active && <div className="notice"><p role="status">{usage?.contractVersion === 2 ? 'You have no bundle left to connect with.' : 'You have no data left.'} Buy a bundle to get back online.</p>{onBuyData && <button className="secondary" onClick={onBuyData}>Browse bundles</button>}</div>}
-    {message && <p className={message === problem ? 'feedback feedback-problem' : 'feedback'} role="status">{message}{message === cancelledMessage && canTapConnect && ` Choose ${connectLabel} when you are ready.`}</p>}
+    {!fresh && unverified && !(active && (lineLost || !navigator.onLine)) && <p className="notice" role="status">We can’t confirm your balance right now. PasoFi keeps checking.</p>}
+    {capabilities.networkAccess && fresh && noDataRemaining && !bundleComing && !session && !usage?.hold.active && <div className="notice"><p role="status">{usage?.contractVersion === 2 ? 'You have no bundle left.' : 'You have no data left.'}</p>{onBuyData && <button className="secondary" onClick={onBuyData}>Browse bundles</button>}</div>}
+    {message && <p className={message === problem ? 'feedback feedback-problem' : 'feedback'} role="status">{said}</p>}
     {/* It asks for a tap, so it goes with that tap and with the button. */}
-    {pausedFor === customerId && !active && !credentials && canTapConnect && <p className="feedback" role="status">You chose Disconnect earlier. Choose {connectLabel} to go online again.</p>}
+    {pausedFor === customerId && !active && !credentials && canTapConnect && <p className="feedback" role="status">You chose Disconnect earlier.</p>}
     {(active && (!waiting || reconnecting || active.kind === 'move') || (busy && submitOnReady.current)) && <div className="notice network-automatic" role="status"><p>{active?.kind === 'move' ? 'Waiting for your earlier connection to end, then connecting this phone…' : reconnecting ? 'Reconnecting. This can take up to 2 minutes. Keep this page open.' : 'Connecting you to PasoFi Wi-Fi…'}</p><button className="secondary" onClick={cancelAutomatic}>Cancel</button></div>}
     {canMove && !inUse && <div className="network-move"><p>Not online on this phone? Phones can change their private Wi-Fi address, which leaves your bundle signed in under the old one.</p>{moveButton}</div>}
-    {!capabilities.networkAccess && <p className="notice">New hotspot connections are paused.{session ? " You can still check or disconnect your current session." : " Ask your PasoFi agent when service is available."}</p>}
+    {!capabilities.networkAccess && <p className="notice">New hotspot connections are paused.</p>}
     {capabilities.networkAccess && !credentials && sitesLoading && <p role="status">Loading hotspot locations…</p>}
-    {capabilities.networkAccess && !credentials && sitesError && !active && <div className="notice"><p role="alert">Hotspot locations could not be loaded. Try again to choose where to connect.</p><button className="secondary" disabled={busy || sitesLoading} onClick={() => setSitesAttempt(value => value + 1)}>Retry locations</button></div>}
-    {capabilities.networkAccess && !credentials && !sitesLoading && !sitesError && sites.length === 0 && <div className="notice"><p role="status">No hotspot locations are available yet. Ask your PasoFi agent for help or check again.</p><button className="secondary" disabled={busy} onClick={() => setSitesAttempt(value => value + 1)}>Refresh locations</button></div>}
+    {capabilities.networkAccess && !credentials && sitesError && !active && <div className="notice"><p role="alert">Hotspot locations could not be loaded.</p><button className="secondary" disabled={busy || sitesLoading} onClick={() => setSitesAttempt(value => value + 1)}>Retry locations</button></div>}
+    {capabilities.networkAccess && !credentials && !sitesLoading && !sitesError && sites.length === 0 && <div className="notice"><p role="status">No hotspot locations are available yet.</p><button className="secondary" disabled={busy} onClick={() => setSitesAttempt(value => value + 1)}>Refresh locations</button></div>}
     {capabilities.networkAccess && !credentials && !sitesLoading && !sitesError && sites.length > 0 && canTapConnect && <form className="form-grid" onSubmit={prepare}>
-      {throughRouter ? null : sites.length === 1 ? <p>You are connecting at <strong>{sites[0].siteName}</strong>.</p> : <><label>Where are you?<select required value={nasId} onChange={event => { setNasId(event.target.value); setCredentials(null); clearRequest(); }} disabled={busy || !!session}><option value="">Select a hotspot</option>{sites.map(site => <option value={site.nasId} key={site.nasId}>{sites.filter(other => other.siteId === site.siteId).length > 1 ? `${site.siteName} · ${site.name}` : site.siteName}</option>)}</select></label>{!!hintedNas && nasId === hintedNas && <small className="network-hotspot-hint">Chosen from the PasoFi Wi-Fi this phone joined. Change it if you have moved.</small>}</>}
+      {throughRouter ? null : sites.length === 1 ? <p>Hotspot: <strong>{sites[0].siteName}</strong></p> : <label>Where are you?<select required value={nasId} onChange={event => { setNasId(event.target.value); setCredentials(null); clearRequest(); }} disabled={busy || !!session}><option value="">Select a hotspot</option>{sites.map(site => <option value={site.nasId} key={site.nasId}>{sites.filter(other => other.siteId === site.siteId).length > 1 ? `${site.siteName} · ${site.name}` : site.siteName}</option>)}</select></label>}
       {throughRouter ? <button type="button" className="primary network-connect" disabled={busy || !canShowCredentials || !!active} onClick={connectThroughRouter}>{busy ? 'Connecting…' : connectLabel}</button>
         : <button className={offlineStill ? 'primary network-connect' : 'primary'} disabled={busy || !canShowCredentials || !nasId || (!!session && !retryPending)}>{busy ? 'Connecting…' : connectLabel}</button>}
-      {throughRouter && <p className="network-iphone-hint">If a PasoFi Wi-Fi page opens, tap the button that says you have a bundle, or “Sign in or sign up”.</p>}
       {/* With Private Relay on, Safari resolves the router-only sign-in name through Apple and the step fails. Only some routers make iOS offer Use Without Private Relay, so name the switch. */}
-      <p className="network-iphone-hint">iPhone not connecting? In Settings › Wi-Fi, tap ⓘ next to PasoFi and turn off Limit IP Address Tracking, then try again.</p>
+      {triedHere && applePhone() && <p className="network-iphone-hint">iPhone not connecting? In Settings › Wi-Fi, tap ⓘ next to PasoFi and turn off Limit IP Address Tracking, then try again.</p>}
       {throughRouter ? <button type="button" className="text-button" disabled={busy} onClick={() => setChoosing(true)}>Choose my hotspot instead</button>
-        : canShowCredentials && <button type="button" className="text-button" disabled={busy || !nasId} onClick={() => void prepareManually()}>Sign in manually instead</button>}
+        : triedHere && canShowCredentials && <button type="button" className="text-button" disabled={busy || !nasId} onClick={() => void prepareManually()}>Sign in manually instead</button>}
     </form>}
     {capabilities.networkAccess && credentials && canShowCredentials && <div className="private-value">
       <h4>Finish hotspot sign-in</h4>
       {formOrigins.includes(new URL(credentials.loginUrl).origin) ? <>
-        <p>Connect securely to your PasoFi hotspot. Your connection details are filled in for you.</p>
         <form ref={loginForm} action={credentials.loginUrl} method="post" onSubmit={leavingPage}>
           <input type="hidden" name="username" value={credentials.username} />
           <input type="hidden" name="password" value={credentials.password} />
@@ -481,15 +495,14 @@ export default function NetworkAccess({ customerId, capabilities, usage, fresh, 
           <input type="hidden" name="dst" value={`${location.origin}/connect#usage?nas=${credentials.nasId}`} />
           <button className="primary" type="submit">Connect now →</button>
         </form>
-      </> : <p>This location needs a manual sign-in. Open the connection details below to continue.</p>}
-      <p>These details work for up to two minutes.</p>
+      </> : <p>This location needs a manual sign-in.</p>}
       <details><summary>Manual connection details</summary>
         {/* A captive sign-in window cannot open a second tab; copy the details first, then open the page here. */}
         {captive ? <a className="secondary button-link" href={credentials.loginUrl} rel="noreferrer">Open registered hotspot sign-in</a> : <a className="secondary button-link" href={credentials.loginUrl} target="_blank" rel="noopener noreferrer">Open registered hotspot sign-in ↗</a>}
-        <p>Enter these temporary details only on the registered hotspot page.</p>
+        <p>They work for two minutes, and only on the PasoFi sign-in page.</p>
         <label>Hotspot username<input readOnly autoComplete="off" value={credentials.username} onFocus={event => event.target.select()} /></label>
         <label>Hotspot password<input readOnly type={showPassword ? 'text' : 'password'} autoComplete="off" value={credentials.password} onFocus={event => event.target.select()} /></label>
-        <div className="purchase-actions"><button className="secondary" onClick={() => setShowPassword(value => !value)}>{showPassword ? 'Hide hotspot password' : 'Show hotspot password'}</button><button className="secondary" onClick={async () => { try { await navigator.clipboard.writeText(credentials.password); setMessage('Hotspot password copied. Paste it only into the registered hotspot sign-in page.'); } catch { setShowPassword(true); setMessage('Select the hotspot password and copy it manually.'); } }}>Copy hotspot password</button></div>
+        <div className="purchase-actions"><button className="secondary" onClick={() => setShowPassword(value => !value)}>{showPassword ? 'Hide hotspot password' : 'Show hotspot password'}</button><button className="secondary" onClick={async () => { try { await navigator.clipboard.writeText(credentials.password); setMessage('Hotspot password copied.'); } catch { setShowPassword(true); setMessage('Select the hotspot password and copy it manually.'); } }}>Copy hotspot password</button></div>
       </details>
       <button className="text-button" onClick={() => setCredentials(null)}>Hide connection details</button>
     </div>}

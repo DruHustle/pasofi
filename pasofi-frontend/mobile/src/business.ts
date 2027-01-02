@@ -11,7 +11,7 @@ export type Capabilities = {
   invoices?: boolean; invoiceEmail?: boolean; invoiceSms?: boolean;
   staffSales: boolean; paperCashReceipts?: boolean; agentDigitalSales?: boolean; agentCheckoutRecovery?: boolean; deliverySms: boolean; networkAccess: boolean; mobileCookies: boolean; nativeCustomerApiVersion?: number;
 };
-export type Product = { id: string; price_minor: number; currency: string; validity_seconds: number } & AllowanceTerms;
+export type Product = { id: string; price_minor: number; currency: string; validity_seconds: number; /** Read it with `phoneCount`. */ phones?: number } & AllowanceTerms;
 export type TimeOnlyProduct = Product & TimeOnlyAllowance;
 export type MeteredProduct = Product & MeteredAllowance;
 export function validProduct(value: unknown): value is Product {
@@ -50,11 +50,11 @@ export function messageFor(error: unknown, ownText?: string, options: { readOnly
   if (error instanceof ApiError && error.code === 'no_connection') return ownText ?? 'No connection. Check your signal and try again.';
   const fallback = ownText ?? 'This request could not be completed. Please try again.';
   if (!(error instanceof ApiError)) return fallback;
-  if (error.code === 'session_changed') return 'Your account changed. Close the app and open it again before continuing.';
+  if (error.code === 'session_changed') return 'Your account changed. Close the app and open it again.';
   if (error.code === 'upgrade_required' || error.status === 426) return 'Update PasoFi to access this bundle. Your purchases are safe.';
   if (error.code === 'onesa_sign_in_required') return 'Sign in again to keep this purchase with your PasoFi account.';
   // A wrong sign-in code is answered with 401 too, and signing in again would not help.
-  if (error.code === 'invalid_handoff') return 'This sign-in code did not work. It may have expired or already been used. Create a new one on your other device.';
+  if (error.code === 'invalid_handoff') return 'This sign-in code did not work. Create a new one on your other device.';
   if (error.status === 401) return 'Your session or verification has expired. Sign in again to continue.';
   if (error.status === 403) return 'Your account is not allowed to do this. If it should be, ask PasoFi or your administrator.';
   if (error.status === 429) return 'Too many attempts. Wait a minute before trying again.';
@@ -62,21 +62,21 @@ export function messageFor(error: unknown, ownText?: string, options: { readOnly
     invalid_agent_checkout: 'This agent checkout link is invalid. Ask your agent for the complete link.',
     agent_checkout_not_found: 'This agent checkout could not be verified. Ask your agent for a new link.',
     agent_checkout_expired: 'This agent checkout link has expired. Ask your agent for a new link.',
-    agent_checkout_claimed: 'This agent checkout is already in use. Resume the saved checkout in the account and browser that started it.',
-    agent_checkout_unavailable: 'This agent checkout is not available for a new payment. Ask your agent to check its status.',
+    agent_checkout_claimed: 'This agent checkout is already in use. Continue it where you started it.',
+    agent_checkout_unavailable: 'This offer is not available. Ask your agent.',
     agent_checkout_terms_mismatch: 'This offer no longer matches your agent’s checkout. Ask your agent for a new link.',
-    agent_checkout_storage_unavailable: 'This device could not save the agent checkout safely. Enable session storage, then reopen the link.',
-    agent_checkout_owner_changed: 'The account for this agent checkout changed. Sign in to the intended account and reopen the link.',
+    agent_checkout_storage_unavailable: 'This device could not save the offer. Allow cookies, then open the link again.',
+    agent_checkout_owner_changed: 'You changed the account. Open your agent’s link again.',
     agent_checkout_source_mismatch: 'The order does not match the saved agent checkout. Check the original purchase with support before paying again.',
-    logout_pending: 'Sign-out is waiting for confirmation. Reconnect, then close the app and open it again to finish signing out.',
+    logout_pending: 'You are not signed out yet. Reconnect, then close the app and open it again.',
     session_retry_expired: 'That unfinished account setup has expired. Try again.',
     ...storageFaults,
-    native_customer_disabled: 'Account access is paused for this app. Check the service connection again.',
-    credential_contract_conflict: 'Your earlier hotspot sign-in was prepared before this update. Keep the original request and wait for its expiry before preparing another connection; do not start a second request.',
-    no_usable_entitlement: 'Your account has no bundle eligible for a new hotspot session. Check the remaining data and validity of your bundles.',
-    accounting_review_required: 'Your previous connection needs an accounting review. Contact your PasoFi agent before reconnecting.',
-    session_pending_or_active: 'A hotspot session is still open. Check its status before starting another connection.',
-    cookie_not_kept: usesNativeCustomerApi ? 'PasoFi could not keep the account in private app storage. Close and reopen the app, then retry. No voucher or payment was submitted.' : 'This browser did not keep the account cookie. Allow cookies for the configured PasoFi service, then retry. No voucher or payment was submitted.',
+    native_customer_disabled: 'Account access is paused for this app. Try again later.',
+    credential_contract_conflict: 'Your earlier sign-in is still open. Wait until it ends, then connect again.',
+    no_usable_entitlement: 'You have no bundle left that can connect.',
+    accounting_review_required: 'PasoFi has to check your last connection first. Ask a PasoFi agent.',
+    session_pending_or_active: 'A connection is still open. Refresh, then try again.',
+    cookie_not_kept: usesNativeCustomerApi ? 'PasoFi could not use the storage on this phone. Close and reopen the app, then try again. Nothing was paid or redeemed.' : 'This browser did not keep its cookie. Allow cookies for PasoFi, then try again. Nothing was paid or redeemed.',
     version_conflict: 'This record changed while you were reviewing it. Refresh and review the current details.',
     staff_changed: 'This staff record changed. Refresh and review the latest details.',
     insufficient_inventory: 'There is not enough stock for this sale. Refresh inventory or ask an administrator to allocate stock.',
@@ -86,11 +86,11 @@ export function messageFor(error: unknown, ownText?: string, options: { readOnly
     pairing_expired: 'The customer’s code has expired. Ask the customer to show a new one.',
     invalid_pairing: 'That code could not be verified. Check the code and the site.',
     invalid_voucher: 'The voucher could not be verified. Check all characters and try again.',
-    voucher_unavailable: 'This voucher is expired, replaced, or unavailable. Ask the selling agent to review the receipt.',
-    quote_still_valid: 'The quote is still valid. Review its terms or check payment status; no purchase retry details were discarded.',
-    payment_attempt_exists: 'A payment attempt already exists for this order. Check its verified status; the saved purchase is preserved and no new charge was started.',
+    voucher_unavailable: 'This voucher is expired or replaced. Ask the agent who sold it.',
+    quote_still_valid: 'This price is still valid. Check your saved purchase.',
+    payment_attempt_exists: 'A payment for this order already exists. Check its status. You were not charged again.',
     payment_in_progress: 'This payment has already started, so it cannot be cancelled. You will not be charged twice.',
-    order_not_payable: 'This order cannot begin payment. Check its verified status, or ask the service to close an expired unused quote.',
+    order_not_payable: 'This order cannot be paid. Check its status.',
     pairing_unavailable: 'This code is not valid here, has expired or was already used. Ask the customer to show a new one.',
     refund_payout_pending: 'A cash refund is reserved against this shift. Complete its cash return before closing the shift.',
     refund_payout_not_prepared: 'Reserve the approved refund against an open cash shift before returning money.',
@@ -107,32 +107,33 @@ export function messageFor(error: unknown, ownText?: string, options: { readOnly
     reference_not_found: 'This code was not found. Check every letter and number, or ask the customer to show a new one.',
     cash_selection_required: 'Choose an available bundle before you ask for a code.',
     pairing_required: 'Scan or type the customer’s code first.',
-    bundle_unavailable: 'This bundle version is unavailable. Refresh the published catalogue before choosing another.',
+    bundle_unavailable: 'This bundle is no longer sold. Refresh, then choose another one.',
     invalid_phone: 'Check the customer phone number and use the supported international format.',
     card_not_activated: 'This card isn’t active yet. Pay a PasoFi agent and ask them to scan it, then redeem it again.',
-    invalid_or_used: 'This code did not work. Check every letter and number. It may already be used, or too old to start. A used code’s bundle is on the phone, browser or account that used it. Still stuck? Show the card or receipt to a PasoFi agent.',
+    invalid_or_used: 'This code did not work. Check every letter and number. It may be used already, or too old. Still stuck? Show the card or receipt to a PasoFi agent.',
     voucher_expired: 'This voucher has expired. It had to be started within 30 days.', bundle_expired: 'This bundle has expired. It had to be started within 30 days.',
     voucher_used_up: 'This bundle is used up.',
     voucher_in_account: 'This voucher is in a PasoFi account. Sign in to use it.',
     voucher_signed_in: 'This voucher was used without an account. To get its bundle back, sign out and enter the code again.',
-    voucher_window_in_use: 'You already have a bundle or a payment here, so nothing was changed. Enter this code again when yours is used up.',
-    voucher_needs_help: 'We can bring this bundle back with you. Please call PasoFi on +263 715 092 221.',
+    voucher_window_in_use: 'You already have a bundle or a payment here. Enter this code again when yours is used up.',
+    voucher_needs_help: error.newerCode ? 'This code is older. Enter your newest code. It opens all your bundles.' : 'We can bring this bundle back with you. Please call PasoFi on +263 715 092 221.',
+    voucher_needs_account: 'Sign up on the phone that paid, then sign in here. Or call PasoFi on +263 715 092 221.',
     voucher_open_limit: 'This code was entered too often today. Try again tomorrow, or call PasoFi on +263 715 092 221.',
     quote_expired: 'This price quote has expired. Review a new order before paying.',
-    time_only_unavailable: 'Unlimited bundles aren’t available at this hotspot yet. Any Unlimited bundle you already have is safe; use it at a hotspot that offers Unlimited.',
+    time_only_unavailable: 'Unlimited bundles don’t work at this hotspot yet. Use yours at a hotspot that offers Unlimited.',
     time_only_site_unavailable: 'Unlimited bundles aren’t sold at this location yet. Choose a data bundle instead.',
     time_only_ecocash_unsupported: 'EcoCash can’t pay for Unlimited bundles. Choose another payment method or buy from a PasoFi agent.',
     nas_selection_required: 'Choose the PasoFi hotspot you’re at, then connect.',
     nas_control_unavailable: 'This hotspot isn’t ready for sign-in yet. Ask your PasoFi agent for help.',
-    network_disabled: 'New hotspot connections are paused. You can still check or disconnect a current connection.',
+    network_disabled: 'New connections are paused.',
     voucher_redemption_disabled: 'Voucher redemption is paused. Keep your code and redeem it when service resumes.',
     agent_checkout_closed: 'This agent checkout is closed. Ask your agent for a new link.',
     method_not_qualified: 'This payment method isn’t available for this bundle or location right now. Choose another payment method.',
-    payment_pending: 'A payment for this order is still being confirmed. Check its verified status before paying again.',
-    order_not_expirable: 'This order can no longer be cancelled. Check its verified payment status.',
+    payment_pending: 'This payment is still being confirmed. Do not pay again.',
+    order_not_expirable: 'This order can no longer be cancelled. Check its status.',
     checkout_expired: 'This card payment has expired. Nothing was charged. Start a new order to buy this bundle.',
     checkout_paused: 'Card payments are paused at the moment. Nothing was charged. Start a new order later or buy from a PasoFi agent.',
-    idempotency_conflict: 'This retry no longer matches the original request. Restore the original details before retrying.',
+    idempotency_conflict: 'This no longer matches your saved request. Put the first details back, then try again.',
     session_already_exists: 'Sign out first, then enter the code again. If you bought something here without signing in, choose Sign up or sign in under Account to keep it.',
     invalid_ecocash_code: 'Enter the approval code from your EcoCash message, for example PP261226.1327.P50037.',
     ecocash_code_being_checked: 'We are already checking the code you sent for this order.',
@@ -175,4 +176,4 @@ export function onStaffSessionChange(listener: (kind: 'signed_in' | 'signed_out'
   return () => staffChannel?.removeEventListener('message', receive);
 }
 
-export { bundleDuration, bundleTerms } from './bundle-terms.ts';
+export { bundleDuration, bundleTerms, phoneCount, phonesAfter, phonesAtOnce } from './bundle-terms.ts';

@@ -14,3 +14,17 @@ export function bundleDuration(seconds: number) {
 export function bundleTerms(terms: AllowanceTerms | CamelAllowanceTerms, validitySeconds: number) {
   return `${allowanceDataLabel(terms)} · ${bundleDuration(validitySeconds)}`;
 }
+
+/** How many phones may use a bundle at once. The service says it once bundles differ in it. Until then
+ *  this is undefined, and every page keeps the words it had before. */
+export function phoneCount(terms: { phones?: unknown } | null | undefined): number | undefined {
+  const phones = terms?.phones;
+  return typeof phones === 'number' && Number.isInteger(phones) && phones >= 1 ? phones : undefined;
+}
+/** "1 phone", "3 phones at once". */
+export const phonesAtOnce = (phones: number) => phones === 1 ? '1 phone' : `${phones} phones at once`;
+/** The same for the end of a line of terms, such as "20 GB · 7 days · 3 phones at once". */
+export function phonesAfter(terms: { phones?: unknown } | null | undefined) {
+  const phones = phoneCount(terms);
+  return phones ? ` · ${phonesAtOnce(phones)}` : '';
+}

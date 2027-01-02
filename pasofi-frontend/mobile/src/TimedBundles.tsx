@@ -1,6 +1,6 @@
 import BundlePrice from './BundlePrice';
 import BundleQuantity, { durationQuantity } from './BundleQuantity';
-import type { TimeOnlyProduct } from './business';
+import { phoneCount, type TimeOnlyProduct } from './business';
 import './timed-bundles.css';
 
 // Planned offers are never Products and never receive a checkout callback.
@@ -50,11 +50,11 @@ export default function TimedBundles({ entries, checking = false, canBuy = false
       {entries.map(entry => {
         const offer = timedBundleTerms(entry);
         const duration = durationQuantity(offer.validity_seconds);
-        const label = `${duration.amount} ${duration.unit}`;
+        const label = `${duration.amount} ${duration.unit}`, phones = entry.kind === 'published' ? phoneCount(entry.product) : undefined;
         const actionLabel = checking ? `Checking ${label} unlimited bundle availability`
           : purchasable ? `Buy ${label} unlimited bundle` : `${label} unlimited bundle purchasing is not available`;
         return <li className="pf-bundle-card pf-timed-card" key={offer.id} aria-label={label}>
-          <BundleQuantity {...duration} headingLevel={headingLevel} />
+          <BundleQuantity {...duration} headingLevel={headingLevel} phones={phones} />
           <div className="pf-bundle-price"><BundlePrice minor={offer.price_minor} currency={offer.currency} /><span className="pf-timed-currency">{offer.currency}</span></div>
           {entry.kind === 'published' ? <button type="button" className="pf-card-button" disabled={!purchasable} aria-label={actionLabel}
             onClick={event => { if (purchasable) buy?.(entry.product, event.currentTarget); }}>
