@@ -50,19 +50,19 @@ checked before `on`.
 
 ## Order of a release
 
-| # | Step | Way back |
-| --- | --- | --- |
-| 1 | Migration `056` here and `011` in the network service | Not needed: the release before runs on them |
-| 2 | Identity | The older image, as long as the switch is not `on` |
-| 3 | Network service and both RADIUS listeners | The older images, as long as the switch is not `on` |
-| 4 | `prepaid-access`, with the switch `off` | The older image |
-| 5 | Compare the numbers in the administrators' bundle list with the table above | Correct them there |
-| 6 | Policies and the privacy text | The older text |
-| 7 | `learn`, then wait 24 hours, so that every open connection knows its phone | `off` |
-| 8 | The router pages and settings at both sites | The older pages: nothing asks for the new words yet |
-| 9 | Website, apps, printed cards and handouts | The older website: the new fields are not sent yet |
-| 10 | `on`, in a quiet hour | `learn` |
-| 11 | At once: two and three real phones on a test customer at one site. Then the help text and the poster | `learn` |
+It is one order together with the known phones and the free time: see [the
+release](../local-tools/manual%20deployment/RELEASE_DEPLOY.md#one-order-for-the-release-of-january-2027). What this feature
+needs there:
+
+- **Before `learn`:** migration `056` here and `011` in the network service, then identity, the network service and
+  `prepaid-access` of this version. The privacy text is live.
+- **`learn` for at least 24 hours** with both RADIUS listeners of this version, so that every open connection knows its
+  phone.
+- **Before `on`:** the numbers in the administrators' bundle list agree with the table above, or are corrected there. At
+  **both** sites the new router pages are in use and [known
+  phones](../pasofi-routeros/portal/known-phones/README.md#the-switch-on-the-server) are `on`. Without that the router's page
+  offers the move, but the tap does nothing. The health checks are updated. The posters are ready, and hang only
+  after the trial with real phones.
 
 Recreate `prepaid-access` after each change of the switch. It applies to all customers together.
 
@@ -73,13 +73,14 @@ place next to another one. The first phone that asks when no other connection is
 
 ### Back to a release without this feature
 
-Set the switch to `off` first and wait until no customer has two open connections:
+The whole way back is [in the release](../local-tools/manual%20deployment/RELEASE_DEPLOY.md#way-back). For this feature: set
+the switch to `off` first and wait until no customer has two open connections:
 
 ```sql
 SELECT count(*) FROM (SELECT customer_id FROM access_grants WHERE state<>'closed' GROUP BY 1 HAVING count(*)>1) two;
 ```
 
-Then change the image of `prepaid-access`, after it the network service and last identity. The schema stays.
+Then the older images can come back, all at once. The schema stays.
 
 If it cannot wait, both connections are still charged correctly and without a hold. But the older release does not end
 the second one when the shared data is used up, so each may use up its own reservation, for 24 hours at most. So first

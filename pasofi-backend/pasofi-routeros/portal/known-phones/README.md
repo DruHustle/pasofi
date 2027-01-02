@@ -50,9 +50,14 @@ because the router asks only once about it. It is online again when its sign-in 
 the page was open in that second, it may say "Not connected yet.", and connects within half a minute.
 
 **In an emergency set both to `off`.** From then on nobody new gets in by address. Phones that
-are already online that way stay until their connection ends, at most a day.
+are already online that way stay until their connection ends, at most a day. If [several phones per
+bundle](../../../docs/SEVERAL_PHONES_PER_BUNDLE.md#the-switch) are `on`, switch those off next:
+otherwise nobody can move a full bundle to another phone.
 
 ## The order at a site
+
+This is a part of [the one order of the release](../../../local-tools/manual%20deployment/RELEASE_DEPLOY.md#one-order-for-the-release-of-january-2027),
+which also says when the other site and several phones per bundle follow. At one site:
 
 1. The server and the website of the release. FreeRADIUS (`radius`, and `radius-site02` for the
    second site) reads its rules only when it starts. Recreate it too, if the release left it running:
@@ -191,7 +196,8 @@ same, the first page asks once for the phone's own bundle, and the phone does no
 ## Undo
 
 The quickest way needs no router: set [the switch on the server](#the-switch-on-the-server)
-to `off`, for each site that is to stop. To take a router's settings back as well, upload
+to `off`, for each site that is to stop. If several phones per bundle are on, [switch those
+off too](../../../local-tools/manual%20deployment/RELEASE_DEPLOY.md#way-back). To take a router's settings back as well, upload
 `known-phones-off.rsc`, then:
 
 ```

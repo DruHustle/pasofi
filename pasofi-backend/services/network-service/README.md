@@ -67,9 +67,10 @@ Both keys are 64 hex characters, never appear in an answer or a log, and are
 deleted with the phone after 30 days. A new `INTERNAL_NETWORK_SECRET` gives every phone
 a new key: then a phone counts as another one until its old connection has ended.
 
-Put the migration `011_phones_per_bundle.sql` first. Then this service and both
-listeners, then prepaid-access with its switch off. Before an older version of this
-service runs again, the ledger's switch must no longer be `on`.
+The migration `011_phones_per_bundle.sql` comes first. The place of this service and of both
+listeners in a release, and the way back, are in [the one
+order](../../local-tools/manual%20deployment/RELEASE_DEPLOY.md#one-order-for-the-release-of-january-2027). Before an older
+version of this service or of a listener runs again, the ledger's switch must no longer be `on`.
 
 ## Known phones
 
