@@ -15,6 +15,8 @@ power           | 15 |  5 |                 | node trials/cases.mjs power 61
 powerslow       | 20 |  9 |                 | node trials/cases.mjs powerslow 71
 data2           | 10 |  4 |                 | node trials/cases.mjs data2 81
 data5           | 12 |  5 |                 | node trials/cases.mjs data5 201
+data2big        | 30 | 17 |                 | node trials/cases.mjs data2big 221
+data5big        | 30 | 17 |                 | node trials/cases.mjs data5big 225
 silent          | 16 |  9 |                 | node trials/cases.mjs silent 91
 site2           | 18 |  8 | site2           | node trials/cases.mjs site2 101
 both            | 20 |  9 | site2           | node trials/cases.mjs both 111

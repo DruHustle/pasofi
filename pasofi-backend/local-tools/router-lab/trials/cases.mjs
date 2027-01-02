@@ -48,13 +48,14 @@ const uuid = () => crypto.randomUUID();
 const numbers = { mini: 1, flex: 2, week: 3, fortnight: 4, 'three-week-v1': 5, 'month-80gb-v1': 5, 'unlimited-day-v1': 1, 'unlimited-week-v1': 3, 'unlimited-month-v1': 5 };
 
 // The phones of one bundle use its data together. None of them asks for enough to empty it alone, so only the sum can end it.
-const dataEnds = async (count, bundle) => {
+// The virtual router passes about half a megabit a second to each side, so 50 MB take up to a quarter of an hour.
+const dataEnds = async (count, bundle, size = 3000000) => {
   const s = K, n = N(count), code = voucher(bundle); for (const i of n) await s.enter(i, code); const c = s.customer(n[0]), used = () => { const l = s.list(); return n.map(i => Number(/used (\d+)/.exec(s.who(i, l))?.[1] ?? 0)); }; if (!ok(n.every(i => s.paid(i)), `${count} phones are online`)) return;
-  const each = Math.round(4000000 / count); for (const i of n) s.x('sh', '-c', `(sh /lab/router/phone.sh ${i} load ${each} >/run/load-${i}.txt 2>&1 &)`);
-  const t = Date.now(); let most = n.map(() => 0), empty = null, off = null; while (off === null && Date.now() - t < 240000) { const u = used(); most = most.map((m, i) => Math.max(m, u[i])); if (most.reduce((a, b) => a + b) >= 3000000) empty ??= secs(t); const l = s.list(); if (!n.some(i => s.paid(i, l))) off = secs(t); await sleep(1); }
+  const each = Math.round((size * 1.2 + 400000) / count), long = Math.round(size / 40000) + 180; for (const i of n) s.x('sh', '-c', `(TO=${long} sh /lab/router/phone.sh ${i} load ${each} >/run/load-${i}.txt 2>&1 &)`);
+  const t = Date.now(); let most = n.map(() => 0), empty = null, off = null; while (off === null && Date.now() - t < long * 1000) { const u = used(); most = most.map((m, i) => Math.max(m, u[i])); if (most.reduce((a, b) => a + b) >= size) empty ??= secs(t); const l = s.list(); if (!n.some(i => s.paid(i, l))) off = secs(t); await sleep(1); }
   ok(off !== null && (empty === null || off - empty <= 75), 'all are offline within 75 s after the data is used up', `used up after ${empty ?? 'less than'} ${off} s, all offline after ${off} s`); const told = n.map(i => s.words(i, 'start')); ok(told.every(w => w === 'PF:used-up'), 'each is told that it is used up', told.join(' | '));
   await sleep(65); const b = one(c), parts = rows('prepaid', `SELECT (upload_high+download_high)::bigint s FROM access_grants WHERE customer_id='${c}'`).map(x => Number(x.s)), seen = parts.reduce((a, b) => a + b, 0);
-  ok(Number(b.used) === 3000000 && seen >= 3000000, 'charged exactly to its size', `${seen} bytes counted in all: ${parts.join(' + ')}`); ok(parts.every(p => p < 3000000) && parts.filter(p => p > 50000).length >= 2, 'no phone emptied it alone'); ok(!open(c).length, 'no place is left taken', place(c));
+  ok(Number(b.used) === size && seen >= size, 'charged exactly to its size', `${seen} bytes counted in all: ${parts.join(' + ')}; PasoFi carries ${seen - size}`); ok(parts.every(p => p < size) && parts.filter(p => p > 50000).length >= 2, 'no phone emptied it alone'); ok(!open(c).length, 'no place is left taken', place(c));
 };
 // One part of PasoFi after the other is stopped while three phones of a bundle for five are there; one of them loses its connection meanwhile, just after it has used data.
 const partsAway = async list => {
@@ -71,6 +72,8 @@ const cases = {
   async prepare() {
     exec('prepaid', readFileSync(join(here, 'more-bundles.sql'), 'utf8')); exec('network', 'DELETE FROM known_phones'); writeFileSync(file('away.txt'), ''); writeFileSync(file('holds.txt'), rows('prepaid', 'SELECT left(customer_id::text,8) c FROM network_account_holds').map(x => x.c + '\n').join(''));
     const p = packets(), old = rows('prepaid', 'SELECT id FROM access_grants').map(x => x.id).filter(id => !p.has(id)); writeFileSync(file('earlier.json'), JSON.stringify(old)); tag(`${old.length} earlier connections without packets, ${p.size} with`);
+    // Half a minute after its start the router sees that the line to PasoFi is up, and its rule then renews the entry of the sign-in server, which takes two seconds. The trials begin afterwards.
+    for (const s of [K, G]) { let up = ''; try { up = docker('inspect', '-f', '{{.State.Running}}', sites[s.key].container); } catch {} if (up !== 'true') continue; const k = await until(() => /^up/.test(s.ros(':put [/tool netwatch get [find comment~"re-bind"] status]')), 90); ok(k, `${s.key}: the router has seen that the line is up`, `${k?.t} s`); await sleep(4); }
     ok(K.on === undefined ? false : /./.test(K.list().join('')), 'the router answers', K.list().length + ' lines'); const r = docker('exec', `${project}-network-1`, 'node', '-e', readFileSync(join(lab, 'tools/rest-check.js'), 'utf8')); ok(/a 200/.test(r), 'PasoFi reaches the router', r);
   },
   // ---- a one-phone bundle moves to another phone and back, as PasoFi's page does it ----
@@ -96,6 +99,8 @@ const cases = {
   // ---- the data of two and of five phones ends ----
   async data2() { await dataEnds(2, 'lab-duo-3mb'); },
   async data5() { await dataEnds(5, 'lab-five-3mb'); },
+  async data2big() { await dataEnds(2, 'lab-duo-50mb', 50000000); },
+  async data5big() { await dataEnds(5, 'lab-five-50mb', 50000000); },
   // ---- the time of four phones ends, the customer has bought the next bundle on one of them ----
   async time() {
     const s = K, n = N(4), code = voucher('lab-five-4min'), next = voucher('lab-duo'); for (const i of n) await s.enter(i, code); const c = s.customer(n[0]); tag(s.guest(n[0], 'redeem', next)); for (const i of n) s.ph(i, 'load', 100000);
@@ -153,8 +158,8 @@ const cases = {
     const s = K, [st, cust, r1, a, b, h1, h2, h3] = N(8); s.ph(st, 'new'); const P = await phone(st, { fresh: true }); s.guest(st, 'join', voucher('lab-day')); let g = await P.window('androidChrome'); await g.staff('agent'); await sleep(2); const q = (m, p, body) => staffApi(g, m, p, body, m === 'POST' ? uuid() : undefined);
     const site = sites.K0.siteId, sh = async () => ((await q('GET', '/staff/cash-shifts?active=true&limit=20')).shifts ?? []).find(z => (z.siteId ?? z.site_id) === site); tag('shift', JSON.stringify(await q('POST', '/staff/cash-shifts', { siteId: site, currency: 'USD', openingMinor: 0 })).slice(0, 300)); const before = await sh(); if (!ok(before, 'the agent has an open cash shift', JSON.stringify(before).slice(0, 400))) return;
     // 1. a sale on the agent's page: a customer buys the bundle for two phones with cash
-    const Q = await phone(cust, { fresh: true }), w = await Q.window('androidChrome'); await w.page.goto(urls.app + '#bundles'); await until(async () => /Buy/.test((await w.text()).text), 40); await w.page.locator('[data-bundle-id="flex"] button').first().click(); await tapper(w).tap(/^Get a code for the agent$/, 'button'); const cash = await until(async () => /^[A-Z0-9]{10}$/m.exec((await w.text()).text)?.[0], 30); if (!ok(cash, 'the customer gets a cash code')) return; await agentSells(g, cash.v, (l, t) => tag(l, String(t).slice(0, 350)));
-    const e = await until(() => rows('prepaid', `SELECT e.phones,s.phones sold,s.price_minor cents FROM agent_sales s JOIN issued_vouchers v ON v.sale_id=s.id LEFT JOIN purchase_entitlements e ON e.source_voucher_id=v.id WHERE s.bundle_id='flex' AND s.payment_method='cash' AND s.sold_at>now()-interval '2 minutes' ORDER BY s.sold_at DESC LIMIT 1`)[0], 20); ok(e && e.v.sold === 2 && Number(e.v.cents) === 100, 'the sale carries two phones and one dollar', JSON.stringify(e?.v)); await sleep(3); const seen = await calm(w); ok(/2 phones/.test(seen), "the customer's page names two phones", seen.slice(0, 300)); await shot(w, 'money-customer'); await w.close();
+    const Q = await phone(cust, { fresh: true }), w = await Q.window('androidChrome'); await w.page.goto(urls.app + '#bundles'); await until(async () => /Buy/.test((await w.text()).text), 40); await w.page.locator('[data-bundle-id="flex"] button').first().click(); await sleep(2); const offer = await calm(w); ok(/2 phones at once/.test(offer), 'before paying the customer reads: 2 phones at once', offer.slice(0, 300)); await tapper(w).tap(/^Get a code for the agent$/, 'button'); const cash = await until(async () => /^[A-Z0-9]{10}$/m.exec((await w.text()).text)?.[0], 30); if (!ok(cash, 'the customer gets a cash code')) return; await agentSells(g, cash.v, (l, t) => tag(l, String(t).slice(0, 350)));
+    const e = await until(() => rows('prepaid', `SELECT e.phones,s.phones sold,s.price_minor cents FROM agent_sales s JOIN issued_vouchers v ON v.sale_id=s.id LEFT JOIN purchase_entitlements e ON e.source_voucher_id=v.id WHERE s.bundle_id='flex' AND s.payment_method='cash' AND s.sold_at>now()-interval '2 minutes' ORDER BY s.sold_at DESC LIMIT 1`)[0], 20); ok(e && e.v.sold === 2 && Number(e.v.cents) === 100, 'the sale carries two phones and one dollar', JSON.stringify(e?.v)); await sleep(3); const seen = await calm(w); ok(/Payment received/.test(seen) && /It opens your bundle on any phone\./.test(seen), 'after paying he has his code, for any phone', seen.slice(0, 300)); await shot(w, 'money-customer'); await w.close();
     // 2. refunds
     const A = sell('K0', 'flex'), B = sell('K0', 'week'), D = sell('K0', 'fortnight'); s.ph(r1, 'new'); tag(s.guest(r1, 'redeem', B.code)); ok(await s.enter(a, D.code) && await s.enter(b, D.code), 'two phones use the third bundle'); s.ph(a, 'load', 50000);
     // one refund by taps alone: the agent asks, the administrator approves, the agent gives the money back
