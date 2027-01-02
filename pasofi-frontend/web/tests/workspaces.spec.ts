@@ -339,13 +339,13 @@ test('administrators can reconcile recorded commission with the agent and the si
 });
 
 test('administrator can refresh, view and clear reported hotspot connections', async ({ page }) => {
-  let connected = true;
+  let connected = true, recent = true;
   await mock(page, async (route, path) => {
     if (path === '/api/staff/session') { await json(route, staff('admin')); return true; }
     if (path === '/api/admin/network/reviews') { await json(route, { reviews: [], hasMore: false }); return true; }
     if (path !== '/api/admin/network/connections') return false;
     const at = new Date().toISOString();
-    await json(route, { connections: connected ? [{ id: saleId, siteName: site.name, startedAt: at, lastAccountingAt: at, chargedBytes: '300', recent: true }] : [], truncated: false });
+    await json(route, { connections: connected ? [{ id: saleId, siteName: site.name, startedAt: at, lastAccountingAt: at, chargedBytes: '300', recent }] : [], truncated: false });
     return true;
   });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -358,7 +358,9 @@ test('administrator can refresh, view and clear reported hotspot connections', a
   await expect(page.getByRole('button', { name: 'Menu · Wi-Fi sessions', exact: true })).toHaveAttribute('aria-expanded', 'false');
   const connections = page.getByRole('region', { name: 'Hotspot connections' });
   await expect(connections.getByRole('list', { name: 'Open hotspot connections' })).toContainText(site.name);
-  await expect(connections.getByText('Recent accounting', { exact: true })).toBeVisible();
+  // Nothing but the place and the times while the reports arrive.
+  await expect(connections.getByText(/accounting|bytes|No recent report/)).toHaveCount(0);
+  recent = false; await connections.getByRole('button', { name: 'Refresh connections' }).click(); await expect(connections.getByText('No recent report', { exact: true })).toBeVisible();
   connected = false;
   await connections.getByRole('button', { name: 'Refresh connections' }).click();
   await expect(connections.getByText('Nobody is connected right now.')).toBeVisible();
