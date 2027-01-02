@@ -39,11 +39,14 @@ its own emails (`site-outage-mail.py`) in place of the general alert:
   account. It is never repeated: the Goromonzi router has 32 MB of memory. If
   there is no clear answer, the email names no cause. A router that restarts
   for another reason during an outage looks like a power cut too.
+- **Both sites at the same moment** point to the server's own connection, or to a
+  failure in the whole area. The emails then say that the other site lost contact
+  too, and blame a site only if its router restarted.
 - **If an email cannot be sent**, the run fails, the general alert is used and
   the next run tries again. If Oracle gives no answer within a minute, the email
   may be out, so the next try waits half an hour. The memory is written before
   each request and each email; if that fails, for example on a full disk, neither
-  is sent and the general alert is used.
+  is sent and the run fails.
 - While a site is offline the check ends with exit code 3, which the unit accepts
   (`SuccessExitStatus=3`), so `systemctl --failed` does not list it. The journal
   says `PasoFi Kuwadzana is offline since ...`.

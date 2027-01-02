@@ -184,6 +184,24 @@ class SiteHealth(unittest.TestCase):
         self.assertEqual((self.run_check('site01').returncode, self.mails()), (0, ''))
         self.assertFalse((self.fake / 'exec').exists())
 
+    def test_two_sites_that_go_at_the_same_moment_do_not_blame_the_site(self):
+        for age, together in ((350, True), (4000, False), (20, False)):
+            with self.subTest(age=age):
+                self.setUp()
+                other = self.fake / 'wg' / 'pfi-site02.latest-handshakes'
+                self.handshake(400)
+                other.write_text(f'KEYG0=\t{int(time.time()) - age}\n')
+                self.run_check('site01')
+                self.assertEqual(self.run_check('site01').returncode, 3)
+                self.assertEqual('Goromonzi lost contact at about the same time.' in self.mails(), together)
+                self.assertEqual('power or the internet connection at the site has failed' in self.mails(), not together)
+        self.setUp()
+        self.handshake(400)
+        (self.fake / 'wg' / 'pfi-site02.latest-handshakes').write_text(f'KEYG0=\t{int(time.time()) - 350}\n')
+        self.run_check('site02')
+        self.run_check('site02')
+        self.assertIn('Kuwadzana lost contact at about the same time.', self.mails())
+
     def test_a_server_problem_uses_the_general_alert_also_while_the_site_is_offline(self):
         self.state(SITE01[1], 'running unhealthy')
         self.assertIn('failure 1 of 2', self.run_check('site01').stdout)

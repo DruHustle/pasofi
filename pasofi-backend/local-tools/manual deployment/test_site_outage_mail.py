@@ -183,6 +183,52 @@ class WhenMailsGoOut(unittest.TestCase):
         self.assertEqual(codes.index(3), 1 + -(-1800 // 190))
         self.assertIsNone(site.state['sending'])
 
+    def test_a_new_outage_after_an_all_clear_without_an_answer_is_not_silent(self):
+        line = Line([(cat('01-05 10:00'), cat('01-05 10:30')), (cat('01-05 10:58'), cat('01-05 12:00'))])
+        answered, line.site.publish = line.publish, lambda *mail: answered(*mail) and ('back' not in mail[0] or None)
+        line.run(cat('01-05 09:00'), cat('01-05 10:58'))
+        self.assertEqual(line.titles(), ['offline', 'back online'])
+        line.site.publish = answered
+        line.run(cat('01-05 10:58'), cat('01-05 13:00'))
+        self.assertEqual(line.titles(), ['offline', 'back online'] * 2)
+        self.assertLess(line.mails[2][0], cat('01-05 11:08'))
+        self.assertIn('since about 10:58', line.mails[2][2])
+        self.assertRegex(line.mails[3][2], r'It was offline for 1 hour( \d minutes?)?, from 10:58')
+
+    def test_nor_when_the_second_try_was_refused(self):
+        line, answers = Line([(cat('01-05 10:00'), cat('01-05 10:30')), (cat('01-05 11:22'), cat('01-05 12:30'))]), []
+        answered = line.publish
+        line.site.publish = lambda *mail: answered(*mail) and (True if 'back' not in mail[0] else answers.append(1) or (None if len(answers) == 1 else False))
+        line.run(cat('01-05 09:00'), cat('01-05 11:22'))
+        self.assertGreater(len(answers), 1)
+        line.site.publish, before = answered, len(line.mails)
+        line.run(cat('01-05 11:22'), cat('01-05 12:00'))
+        self.assertEqual(line.titles()[before:], ['offline'])
+        self.assertIn('since about 11:22', line.mails[-1][2])
+
+    def test_an_unclear_offline_email_does_not_hold_up_the_all_clear(self):
+        line = Line([(cat('01-05 10:00'), cat('01-05 10:10'))])
+        answered, line.site.publish = line.publish, lambda *mail: answered(*mail) and ('back' in mail[0] or None)
+        line.run(cat('01-05 09:00'), cat('01-05 11:30'))
+        self.assertEqual(line.titles(), ['offline', 'back online'])
+        self.assertLess(line.mails[1][0], cat('01-05 10:32'))
+
+    def test_both_sites_at_once_are_not_blamed(self):
+        now = cat('01-05 10:00')
+        for boot, last in ((now - DAY, 'Goromonzi lost contact at about the same time, so the cause may not have been at the site.'),
+                           (now + 600, 'The router restarted at 10:10, which points to a power cut.')):
+            line = Line([], name='Kuwadzana', boot=boot)
+            line.now = now
+            for n, together in ((1, None), (2, 'Goromonzi'), (3, None)):    # the other site may return first
+                line.site.run('lost', now, now + n * 190, together)
+            for n in range(4, 12):
+                line.site.run('online', now + n * 190, now + n * 190)
+            self.assertEqual(line.titles(), ['offline', 'back online'])
+            self.assertIn("Goromonzi lost contact at about the same time. That points to the server's own connection", line.mails[0][2])
+            self.assertNotIn('at the site has failed', line.mails[0][2])
+            self.assertTrue(line.mails[1][2].endswith(last), line.mails[1][2])
+            self.assertEqual(line.site.state['together'], None)
+
     def test_a_server_fault_says_nothing_about_the_site(self):
         line, now = Line([]), cat('01-05 10:00')
         line.now = now

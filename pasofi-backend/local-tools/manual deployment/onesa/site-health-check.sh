@@ -48,8 +48,22 @@ container_ready() {
     esac
 }
 
+# Two sites that lose contact at the same moment point to this server's own
+# connection, or to the whole area, and not to either site.
+lost_together() { # handshake of this site; prints the other site's name, or nothing
+    local name=$site02_name age apart
+    local interface=${PASOFI_SITE02_INTERFACE:-pfi-site02} peer=${PASOFI_SITE02_PEER:-10.77.254.5}
+    if [[ "$mode" == site02 ]]; then
+        name=$site01_name interface=${PASOFI_SITE01_INTERFACE:-pfi-site01} peer=${PASOFI_SITE01_PEER:-10.77.254.2}
+    fi
+    age=$(handshake_age "$interface" "$peer")
+    [[ -n "$age" && "$1" =~ ^[1-9][0-9]*$ ]] || return 0
+    apart=$(( $(date +%s) - age - $1 ))
+    if (( age > max_age && ${apart#-} <= max_age )); then printf '%s' "$name"; fi
+}
+
 check_site() { # name nas-id interface peer ensure-timer container...
-    local name=$1 nas_id=$2 interface=$3 peer=$4 timer=$5 key handshake='' age count contact=unsure
+    local name=$1 nas_id=$2 interface=$3 peer=$4 timer=$5 key handshake='' age count contact=unsure together=''
     shift 5
     # Only the public key, allowed IPs and handshake time are read; the private
     # and preshared keys are never requested.
@@ -81,8 +95,11 @@ check_site() { # name nas-id interface peer ensure-timer container...
     if [[ -n "$timer" ]]; then
         systemctl is-active --quiet "$timer" || fail "$timer is not active, so stopped RADIUS containers are not recovered"
     fi
-    [[ "$contact" != lost ]] || offline=1
-    PASOFI_SITE_NAME=$name PASOFI_SITE_NAS_ID=$nas_id PASOFI_SITE_HEALTH_STATE_DIR=$state_dir \
+    if [[ "$contact" == lost ]]; then
+        offline=1
+        together=$(lost_together "$handshake")
+    fi
+    PASOFI_SITE_LOST_TOGETHER_WITH=$together PASOFI_SITE_NAME=$name PASOFI_SITE_NAS_ID=$nas_id PASOFI_SITE_HEALTH_STATE_DIR=$state_dir \
         PASOFI_SITE_FAILURES_BEFORE_ALERT=$site_failures PASOFI_SITE_STEADY_MINUTES=$steady_minutes \
         python3 "$outage_mail" "$mode" "$contact" "$handshake" || outage=$?
     # Anything but "offline, and the email is out" goes to the general alert.
