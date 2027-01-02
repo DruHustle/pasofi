@@ -44,7 +44,7 @@ test('account help covers sign-in on another device, a forgotten password, a sav
     // The router's other pages, and a page not yet replaced, call it Reconnect my bundle. A customer
     // who bought without an account has nothing to sign in with and must not be told to.
     const moved = articles.find(a => a.id === 'moved-phone').answer;
-    assert.match(moved, /on the PasoFi Wi-Fi page, choose Sign in or sign up, or Reconnect my bundle\. Sign in if it asks you to; a bundle bought on this phone needs no account\./);
+    assert.match(moved, /on the PasoFi Wi-Fi page, choose Sign up or sign in, or Reconnect my bundle\. Sign in if it asks you to; a bundle bought on this phone needs no account\./);
     assert.match(moved, /in use on as many phones as it allows, choose Move my Wi-Fi to this phone; another phone then goes offline\./);
     assert.match(articles.find(a => a.id === 'two-sites').answer, /online at once counts for all sites together/);
     assert.match(answer('help-scope'), /Do not enter payment details, voucher codes or passwords/);

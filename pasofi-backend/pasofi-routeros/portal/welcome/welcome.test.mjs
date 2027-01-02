@@ -475,17 +475,17 @@ test('one first button signs in, signs up or reconnects, and carries no device a
   for (const vars of [{ trial: 'no', mac: 'AA:BB:CC:DD:EE:FF', ip: '10.5.50.9' }, { trial: 'no', error: 'failed', mac: 'AA:BB:CC:DD:EE:FF' }]) {
     const page = render(source, vars);
     const actions = [...page.matchAll(/<a (?:id="bundle" )?class="button[^"]*" href="([^"]+)">([^<]+)<\/a>/g)];
-    assert.deepEqual(actions.map(match => match[2]), ['Sign in or sign up', 'View bundles', 'Redeem a voucher']);
+    assert.deepEqual(actions.map(match => match[2]), ['Sign up or sign in', 'View bundles', 'Redeem a voucher']);
     const link = actions[0];
     assert.match(link[0], /^<a id="bundle" class="button" /, 'only the first action is the main one');
     assert.equal(link[1], 'https://hotspot.pasofi.mobile.onesa.eu/connect#wifi?reconnect=1&amp;via=login.pasofi.mobile.onesa.eu');
     assert.doesNotMatch(link[1], /AA:BB|10\.5\.50|\$\(|username|password/);
     // The same button reconnects a customer who bought without an account and so has nothing to sign in with.
-    assert.match(page, /Sign in or sign up<\/a><p class="fine">Had a bundle on this phone\? Tap Sign in or sign up\.<\/p>/);
+    assert.match(page, /Sign up or sign in<\/a><p class="fine">Had a bundle on this phone\? Tap Sign up or sign in\.<\/p>/);
     assert.doesNotMatch(page, /Reconnect my bundle/);
     assert.doesNotMatch(page, /http-equiv="refresh"/);
   }
-  assert.doesNotMatch(render(source, { trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' }), /Sign in or sign up|Had a bundle/);
+  assert.doesNotMatch(render(source, { trial: 'yes', mac: 'AA:BB:CC:DD:EE:FF' }), /Sign up or sign in|Had a bundle/);
 });
 // Runs the static status.js against the rendered page, as the router serves both.
 function statusPage(template, vars, supportsModal = true, notes = new Map(), hash = '') {
@@ -710,7 +710,7 @@ test('site-specific pages keep every login, countdown and app link on its select
     assert.match(page, /href="https:\/\/portal\.example\.com\/connect#voucher"/);
   }
   for (const name of ['login.html', 'flogin.html']) {
-    assert.match(render(pages[name], { trial: 'no' }), /href="https:\/\/portal\.example\.com\/connect#wifi\?reconnect=1&amp;via=hotspot-lawfield\.example\.com">Sign in or sign up/);
+    assert.match(render(pages[name], { trial: 'no' }), /href="https:\/\/portal\.example\.com\/connect#wifi\?reconnect=1&amp;via=hotspot-lawfield\.example\.com">Sign up or sign in/);
   }
   assert.match(pages['alogin.html'], /content="0;url=https:\/\/hotspot-lawfield\.example\.com\/status"/);
   const installer = await buildInstall({ source: 'hotspot', target: 'flash/lawfield-welcome', profile: 'lawfield-https', site });
@@ -836,8 +836,8 @@ test('a bundle holder on welcome time stays online until the bundle sign-in', as
   const template = await read('status.html');
   const trial = render(template, { 'login-by': 'trial', 'session-time-left-secs': '200' });
   // Signing in to PasoFi needs internet, so this link must not end the free time.
-  assert.match(trial, /<a id="bundle" class="button secondary" href="https:\/\/hotspot\.pasofi\.mobile\.onesa\.eu\/connect#wifi\?reconnect=1&amp;via=login\.pasofi\.mobile\.onesa\.eu">I already have a bundle<\/a>/);
-  assert.doesNotMatch(render(template, { 'login-by': 'https', 'session-time-left-secs': '200' }), /I already have a bundle/);
+  assert.match(trial, /<a id="bundle" class="button secondary" href="https:\/\/hotspot\.pasofi\.mobile\.onesa\.eu\/connect#wifi\?reconnect=1&amp;via=login\.pasofi\.mobile\.onesa\.eu">I have a bundle<\/a>/);
+  assert.doesNotMatch(render(template, { 'login-by': 'https', 'session-time-left-secs': '200' }), /I have a bundle/);
 });
 
 // Runs the script of alogin.html. The window's notes stay between its steps.
@@ -896,7 +896,7 @@ test('the status page shows a bundle’s data left and end, in PasoFi’s own un
   assert.deepEqual(shown({ 'remain-bytes-total': '1899998120', radius18: 'PF:ends=2027-01-07T16:40:00Z;phones=1' }), ['1.899 GB', 'Thu 7 Jan, 18:40']);
   assert.deepEqual(shown({ 'remain-bytes-total': '1899998120', radius18: 'PF:ends=2027-01-07T16:40:00Z;later=5' }), ['1.899 GB', 'Thu 7 Jan, 18:40']);
   const paid = render(template, { 'login-by': 'mac' }), free = render(template, { 'login-by': 'trial' });
-  assert.match(paid, /Your bundle is active\.<\/p>/);
+  assert.match(paid, /You’re online\.<\/h1>\n\n<p id="connection-message" role="status"><\/p>/);
   assert.doesNotMatch(paid, /your free time/i);
   assert.match(free, /Buy or reconnect before your free time ends\./); assert.doesNotMatch(free, /Data left|id="ends"/);
 });

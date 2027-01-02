@@ -69,7 +69,7 @@ How the old connection ends when the address has changed:
 | RouterOS keepalive | about 2–3 min | The user profile's `keepalive-timeout` (RouterOS default `2m`) removes the old host once it stops answering. RouterOS sends Accounting-Stop and the reconciler closes the grant. |
 | No accounting | 3 min + one tick | A grant with no accounting for 3 minutes is reconciled the same way, which covers a lost Stop. |
 
-The welcome page's **Sign in or sign up** link opens
+The welcome page's **Sign up or sign in** link opens
 `/connect#wifi?reconnect=1&via=<router sign-in host>&nas=<hotspot id>` on the
 customer portal. The status page's session-ended dialog (paid sessions end at
 least daily, at the 24-hour Session-Timeout cap) and the logout page lead with
@@ -101,7 +101,7 @@ the balance. That needs internet, or the
 sites since 28 December 2026. The welcome trial still uses
 `T-$(mac)`; a rotated address can receive its free minutes again, which is
 the accepted cost of an anonymous welcome. RouterOS keeps that welcome session
-for the phone. **I already have a bundle** on the welcome status page opens the
+for the phone. **I have a bundle** on the welcome status page opens the
 customer portal and leaves the welcome running; the router pages end it when the
 bundle [connects](portal/welcome/README.md#connecting-a-bundle-during-welcome-time). Cookie login stays disabled, and
 sign-in by address is only a question to PasoFi, as above; 802.1X/Passpoint is out of scope.

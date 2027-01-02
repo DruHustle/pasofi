@@ -11,7 +11,7 @@ Seen at G0 on 21 Dec 2026:
 
 1. During the free minutes, iOS treats the network as online, so every PasoFi link in the sign-in window ("View bundles", "Redeem a voucher") opens in **Safari**.
 2. The customer buys or redeems there. Their guest session cookie is saved in Safari.
-3. After the welcome ends, the router's button (then **Reconnect my bundle**, now **Sign in or sign up**) opens inside the sign-in window. That window has never seen the Safari cookie, so My WiFi shows "Sign in".
+3. After the welcome ends, the router's button (then **Reconnect my bundle**, now **Sign up or sign in**) opens inside the sign-in window. That window has never seen the Safari cookie, so My WiFi shows "Sign in".
 
 Before this change the only way back took eight steps. You closed the window, chose Use Without Internet, opened Safari and went to Usage. Then you tapped Connect to a hotspot, picked the location, tapped Connect to Wi-Fi and tapped Connect now.
 
@@ -62,7 +62,7 @@ The id travels in the fragment, so it never reaches a server. When the app opens
 
 **Bought or redeemed in Safari, and the welcome time has ended:**
 
-1. In the Wi-Fi window, tap **Sign in or sign up**, then **Copy link for Safari**.
+1. In the Wi-Fi window, tap **Sign up or sign in**, then **Copy link for Safari**.
 2. Tap **Cancel**, then **Use Without Internet**.
 3. In Safari, touch and hold the address bar, then tap **Paste and Go**. PasoFi connects the phone.
 

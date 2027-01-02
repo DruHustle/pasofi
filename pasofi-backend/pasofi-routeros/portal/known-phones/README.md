@@ -70,7 +70,7 @@ which also says when the other site and several phones per bundle follow. At one
 
 Customers who are still unknown then lose nothing: **I have a bundle** on the first page, or the code of
 their voucher, brings the bundle back. When the free minutes are used up, the same button is called
-**Sign in or sign up**. After that one sign-in the phone is known.
+**Sign up or sign in**. After that one sign-in the phone is known.
 
 Do steps 3 and 4 in a quiet hour and tell the agents beforehand:
 

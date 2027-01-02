@@ -51,7 +51,7 @@ Expect two entries and `92.5.170.138`. Wait five minutes, so that phones and the
 router drop older answers. Then use a phone with mobile data off whose free time
 is over:
 
-1. On the PasoFi page tap **Sign in or sign up**, then **Sign up or sign in**. The
+1. On the PasoFi page tap **Sign up or sign in**, and again on the next page. The
    sign-up form opens without a warning; on a phone that has used an account, the
    sign-in form does.
 2. Open `https://example.com`. It must stay blocked.

@@ -102,7 +102,7 @@ there and the [free time can follow the line](../free-time/README.md): "2 to 10 
 
 When no trial is offered, this device has used its free time, so `login.html`
 says "You have used up your free minutes for today. Wait for tomorrow or buy
-a bundle to continue." and leads with **Sign in or sign up**. After a refused sign-in the second sentence is
+a bundle to continue." and leads with **Sign up or sign in**. After a refused sign-in the second sentence is
 left out: the refusal says nothing about the bundle, for example while a service is being replaced. The button
 opens the customer portal at `/connect#wifi?reconnect=1&via=<HotSpot host>`,
 where a new customer can create an account and a customer with a bundle is
@@ -202,11 +202,11 @@ without JavaScript. An ordinary visit, first sign-in or log out is unchanged.
 After a connection by address (`login-by` is `mac`) `logout.html` waits three seconds first,
 because RouterOS refuses every sign-in of that phone for up to 1.5 seconds.
 
-**I already have a bundle** on the status page opens the customer portal and
+**I have a bundle** on the status page opens the customer portal and
 leaves the free time running, so that signing in never waits for the router.
 
 Release the website before these pages. Either half alone behaves as before,
-except that **I already have a bundle** needs both.
+except that **I have a bundle** needs both.
 
 Checked on 1 January 2027 in Chromium and WebKit against a virtual RouterOS 7.25.1 with a
 stand-in for PasoFi's RADIUS server: every answer in the first table, the limit of eight
@@ -454,7 +454,7 @@ placeholders with the inspected values. Only these four fields are accepted:
 | `siteLabel` | Required for `--release`. The actual display name, such as `Lawfield Farm`; 1–80 printable characters. HTML and RouterOS template characters are escaped. |
 | `hotspotOrigin` | The verified HTTPS DNS origin served by that router's trusted HotSpot certificate. Its hostname must match the existing HotSpot profile. |
 | `appOrigin` | The separately qualified HTTPS customer-app origin. For post-welcome access, use the dedicated gateway portal and its reviewed exact-IP policy. |
-| `nasId` | Required for `--release`, optional otherwise: this router's NAS UUID in PasoFi network access (lower case). The **Sign in or sign up** and **Reconnect my bundle** links then name this hotspot, so the customer app picks it even when sites share one sign-in host. Omit it to leave the choice to the customer. |
+| `nasId` | Required for `--release`, optional otherwise: this router's NAS UUID in PasoFi network access (lower case). The **Sign up or sign in** and **Reconnect my bundle** links then name this hotspot, so the customer app picks it even when sites share one sign-in host. Omit it to leave the choice to the customer. |
 
 Use canonical lower-case DNS origins, with an optional final `/`. Credentials,
 explicit ports, path prefixes, queries, fragments, IP literals and matching
