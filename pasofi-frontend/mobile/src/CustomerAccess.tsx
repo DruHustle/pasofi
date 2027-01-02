@@ -46,6 +46,8 @@ let typedVoucher = '';
 const voucherFormatMessage = 'Enter the 16 characters on your voucher. Codes never use I, O, 0 or 1.';
 const confirmedForMs = 60_000, paidAgainMs = 5_000;
 const voucherRedeemed = 'Voucher redeemed. Your bundle is ready; its time starts when you first connect.', bundleBack = 'Your bundle is back.';
+// The same code once more, where it was added. Above a bundle that has nothing left the screen says that instead.
+const addedHere = 'You already added this voucher on this phone.', addedToAccount = 'This voucher was already redeemed into your account.';
 
 type Entitlement = { id: string; bundle_id: string; consumed_bytes: string; validity_seconds: number; purchased_at?: string; activated_at: string | null; revoked_at: string | null; start_by: string; /** The voucher code of an unfinished bundle. Absent without one, and from an older service. */ returnCode?: string } & AllowanceTerms;
 type CashPairingDetails = { bundleId: string; siteId?: string }; // Site is present only on saved legacy requests.
@@ -185,7 +187,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const [success, setSuccess] = useState('');
   const showSuccess = (text: string) => { setSuccess(text); setMessage(text); };
   // A code has opened the guest who holds its bundle: when that bundle was first used, or null. Said once the balance shows that there is something left.
-  const [reopened, setReopened] = useState<{ firstUsedAt: string | null } | null>(null), [firstUsed, setFirstUsed] = useState('');
+  const [reopened, setReopened] = useState<{ firstUsedAt: string | null } | null>(null), [firstUsed, setFirstUsed] = useState(''), [repeated, setRepeated] = useState('');
   // When that happened. What was online by then was not connected in this app.
   const [openedAt, setOpenedAt] = useState<number | null>(null);
   // A bundle that was paid with a cash code just now: the code that brings it back is shown with it, once.
@@ -736,7 +738,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
       }
       setPaidWaiting(false); setRecoveryReminder(true); setAdding(true);
       if (!entered) setPaidCode(result.entitlementId);
-      if (!paid?.found && result.replayed) setMessage(guestHere() ? 'You already added this voucher on this phone.' : 'This voucher was already redeemed into your account.'); else showSuccess(paid?.found ? paidBundleReady : receiptCode && !paid ? paymentAdded : voucherRedeemed);
+      if (!paid?.found && result.replayed) { setRepeated(result.entitlementId); setMessage(guestHere() ? addedHere : addedToAccount); } else showSuccess(paid?.found ? paidBundleReady : receiptCode && !paid ? paymentAdded : voucherRedeemed);
       // Nobody tapped anything for a bundle found by itself, so a customer who has moved on stays there.
       const watching = ['wifi', 'access'].includes(messageTab.current);
       if (!paid?.found || watching) connectNow(!result.replayed, here);
@@ -1273,9 +1275,12 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     setRecoveryReminder(true); showSuccess(bundleBack);
     if (reopened.firstUsedAt) setFirstUsed(new Date(reopened.firstUsedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' }));
   }, [reopened, balance, usable]);
+  const nothingLeft = !!owner && !busy && !adding && !!balance && !usable && !balance.session && !balance.hold.active && !paidWaiting && !paidUnknown;
+  // The same voucher once more, and its bundle is over: that is the answer, not that it was added before.
+  const again = access.find(item => item.id === repeated), ended = nothingLeft && (message === addedHere || message === addedToAccount) && !again?.revoked_at
+    ? messageFor(new ApiError(410, again && !again.activated_at ? 'voucher_expired' : 'voucher_used_up')) : '';
   // A phone that has never had a bundle here, perhaps because the app was installed again.
-  const emptyPhone = !checking && !memberSignInRequired && !bundleListUnavailable && access.length === 0
-    && (!owner || guest && !busy && !adding && !!balance && !usable && !balance.session && !balance.hold.active && !paidWaiting && !paidUnknown);
+  const emptyPhone = !checking && !memberSignInRequired && !bundleListUnavailable && access.length === 0 && (!owner || guest && nothingLeft);
   const showWaiting = tab !== 'recovery' || (!!owner && !guest);
   const unconfirmedEmail = owner && !guest && sessionProfile?.customerId === owner ? sessionProfile.unconfirmedEmail ?? '' : '';
   // The app's Home never asks for an account; it repeats what the account last said.
@@ -1291,7 +1296,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   const ecocashLabel = ecocashStep?.state === 'to_check' ? 'Being checked' : ecocashStep?.state === 'not_found' ? 'Payment not found' : ecocashStep?.state === 'confirmed' ? 'Payment received' : 'Not paid yet';
   // Only this app holds the bundle, and the hotspot's own window is another place. A new account takes it along; one that exists cannot.
   const known = accountKnown();
-  const keepReminder = recoveryReminder && guest && <aside className="notice customer-recovery-reminder">
+  const keepReminder = recoveryReminder && guest && !ended && <aside className="notice customer-recovery-reminder">
     <p>{known ? 'This bundle works only here, where you bought it. Next time, sign in before you buy.' : 'Sign up now, so this bundle also works at the hotspot when your free minutes are over.'}</p>
     <button type="button" className={known ? 'text-button' : 'secondary'} onClick={onKeepBundle ?? (() => selectTab('recovery'))}>Sign up</button>
   </aside>;
@@ -1344,7 +1349,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     {capabilities.demo && <p className="notice customer-demo-notice">Demonstration environment. These flows do not establish real customer payment, SMS delivery, or internet connectivity.</p>}
     {loading && <div className="customer-loading" role="status"><span className="customer-loading-dot" />Checking your account…</div>}
     {unknown && !loading && <p className="feedback feedback-problem" role="status">{unanswered}</p>}
-    {message && (showWaiting || message !== waitingNote.current) && !(notOnlineHere && message === bundleBack) && <p ref={feedback} key={message === failure.text ? `failed-${failure.times}` : message === success ? message : 'message'} className={message === failure.text ? 'feedback feedback-failed' : message === problem ? 'feedback feedback-problem' : message === success ? 'feedback feedback-success' : 'feedback'} role="status">{message === failure.text ? <FailureMark /> : message === success && <SuccessMark />}{message}</p>}
+    {message && (showWaiting || message !== waitingNote.current) && !(notOnlineHere && message === bundleBack) && <p ref={feedback} key={message === failure.text ? `failed-${failure.times}` : message === success ? message : 'message'} className={message === failure.text ? 'feedback feedback-failed' : message === problem || ended ? 'feedback feedback-problem' : message === success ? 'feedback feedback-success' : 'feedback'} role="status">{message === failure.text ? <FailureMark /> : message === success && <SuccessMark />}{ended || message}</p>}
     {!notOnlineHere && firstUsedLine}
     {paidWaiting && (tab === 'wifi' || tab === 'access') && <p className="feedback" role="status">{paidBundleWaiting}</p>}
     {!checking && !owner && memberSignInRequired && <div className="notice customer-session-notice"><p>You are signed out. Sign in to see your purchases, or continue without signing in. <button className="text-button" disabled={busy} onClick={() => void logout(close)}>Continue without signing in</button></p>{authEntry}</div>}

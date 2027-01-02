@@ -189,14 +189,37 @@ test('signing in to an account on the way does not lose the hotspot this phone i
   expect(state.credentials.map(({ nasId }) => nasId)).toEqual([lawfield.nasId]);
 });
 
-test('a voucher that was used up before does not pretend to connect', async ({ page }) => {
-  const state = await phone(page, { lateBalance: 1000 });
+const added = 'You already added this voucher on this phone.', usedUp = 'This bundle is used up.';
+/** The same code once more on the phone that added it before. `left`: what the phone can still use, from this bundle or another one. */
+async function sameCodeAgain(page: Page, { started = true, left = false } = {}) {
+  const day = 86400_000, at = (days: number) => new Date(Date.now() + days * day).toISOString();
+  const state = await phone(page, { lateBalance: left ? 0 : 1000 });
   await page.route('**/api/vouchers/redeem', route => { state.redeemed.push(route.request().postDataJSON()); return json(route, { entitlementId, replayed: true }); });
-  await page.goto(fromRouterPage); await scan(page).click();
-  await expect(page.getByText('You already added this voucher on this phone.', { exact: true })).toBeVisible();
+  await page.route(url => url.pathname === '/api/access', route => json(route, { customerId, entitlements: [{ id: entitlementId, bundle_id: 'flex', byte_limit: '5000000000', consumed_bytes: started ? '5000000000' : '0', validity_seconds: 604800, purchased_at: at(-31), activated_at: started ? at(-2) : null, revoked_at: null, start_by: at(started ? 20 : -1) }], hasMore: false, nextOffset: null }));
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.goto('/#voucher'); await scan(page).click();
+  return state;
+}
+test('a voucher that was used up before says so first and leads to the bundles', async ({ page }) => {
+  const state = await sameCodeAgain(page), says = page.getByText(usedUp, { exact: true });
+  await expect(says).toBeVisible();
   await expect(page.getByText('You have no data left. Buy a bundle to get back online.')).toBeVisible({ timeout: 5_000 });
+  // Nothing promises a way back, and the way on is on the first screen.
+  await expect(page.getByText(added, { exact: true })).toHaveCount(0); await expect(page.getByText('Sign up if you are new', { exact: false })).toHaveCount(0);
+  const answer = (await says.boundingBox())!, heading = (await page.getByRole('heading', { name: 'Connect to Wi-Fi', exact: true }).boundingBox())!;
+  expect(answer.y - heading.y - heading.height).toBeLessThan(80); await expect(page.getByRole('main').getByRole('button', { name: 'Browse bundles', exact: true })).toBeInViewport({ ratio: 1 });
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
   expect(state.credentials).toEqual([]);
+});
+test('a voucher that was added but never started in time is called expired, not used up', async ({ page }) => {
+  await sameCodeAgain(page, { started: false });
+  await expect(page.getByText('This voucher has expired. It had to be started within 30 days.', { exact: true })).toBeVisible();
+  await expect(page.getByText(usedUp, { exact: true })).toHaveCount(0); await expect(page.getByText(added, { exact: true })).toHaveCount(0);
+});
+test('the same voucher again, with a bundle that still has data, is not called used up', async ({ page }) => {
+  await sameCodeAgain(page, { left: true });
+  await expect(page.getByText(added, { exact: true })).toBeVisible(); await expect(page.getByLabel('Where are you?')).toBeVisible({ timeout: 8_000 });
+  await page.waitForTimeout(1_500); await expect(page.getByText(usedUp, { exact: true })).toHaveCount(0);
 });
 
 test('after a visit to another tab the account is asked again before a voucher is spent', async ({ page }) => {

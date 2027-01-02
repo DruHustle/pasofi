@@ -47,6 +47,8 @@ import SuccessMark, { FailureMark } from './SuccessMark';
 
 const voucherFormatMessage = 'Enter the 16 characters on your voucher. Codes never use I, O, 0 or 1.';
 const voucherRedeemed = 'Voucher redeemed. Your bundle is ready; its time starts when you first connect.';
+// The same code once more, where it was added. Above a bundle that has nothing left the screen says that instead.
+const addedHere = 'You already added this voucher on this phone.', addedToAccount = 'This voucher was already redeemed into your account.';
 const confirmedForMs = 60_000, paidAgainMs = 5_000;
 
 type Entitlement = { id: string; bundle_id: string; consumed_bytes: string; validity_seconds: number; purchased_at?: string; activated_at: string | null; revoked_at: string | null; start_by: string; /** The voucher code of an unfinished bundle. Absent without one, and from an older service. */ returnCode?: string } & AllowanceTerms;
@@ -252,7 +254,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   // A bundle was added, and the balance on this page is still the one from before it.
   const [adding, setAdding] = useState(false);
   // A code opened the guest who redeemed it, and their balance is not here yet.
-  const [reopened, setReopened] = useState(false);
+  const [reopened, setReopened] = useState(false), [repeated, setRepeated] = useState('');
   // When that happened. What was online by then was not connected in this window.
   const [openedAt, setOpenedAt] = useState<number | null>(null);
   // A bundle that was paid with a cash code just now: the code that brings it back is shown with it, once.
@@ -738,7 +740,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         // Nobody tapped anything, so a customer who has moved on stays there and keeps what they typed.
         setPaidWaiting(false); showSuccess(paidBundleReady);
         if (watching) connectNow(!result.replayed);
-      } else { setVoucherCode(''); if (result.replayed) setMessage(guestHere.current ? 'You already added this voucher on this phone.' : 'This voucher was already redeemed into your account.'); else showSuccess(receiptCode && !paid ? voucherRedeemed.replace('Voucher redeemed.', 'Payment received.') : voucherRedeemed); connectNow(!result.replayed); }
+      } else { setVoucherCode(''); if (result.replayed) { setRepeated(result.entitlementId); setMessage(guestHere.current ? addedHere : addedToAccount); } else showSuccess(receiptCode && !paid ? voucherRedeemed.replace('Voucher redeemed.', 'Payment received.') : voucherRedeemed); connectNow(!result.replayed); }
       // Both answers name their account. The connection screen reads the balance itself as it opens.
       if (watching || paid?.found) void usage.refresh();
       try { await loadAccess(id, revision); }
@@ -1272,14 +1274,17 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   }, [reopened, balance, usable]);
   // While a paid bundle is on its way, nothing here offers another one or another account.
   const nothingLeft = tab === 'wifi' && noBundleLeft && !paidWaiting && !paidUnknown;
-  const guestNothingLeft = nothingLeft && guestSession;
+  // The same voucher once more, and its bundle is over: that is the answer, and neither a sign-in nor "already added" helps.
+  const again = access.find(item => item.id === repeated), ended = nothingLeft && (message === addedHere || message === addedToAccount) && !again?.revoked_at
+    ? messageFor(new ApiError(410, again && !again.activated_at ? 'voucher_expired' : 'voucher_used_up')) : '';
+  const guestNothingLeft = nothingLeft && guestSession && !ended;
   // Where a bundle that is ready takes the customer next.
   const readyTab: CustomerTab = capabilities.networkAccess ? 'wifi' : 'access';
   // An order carries only its bundle ID; name it by the published terms when the catalogue has them.
   const orderTerms = (bundleId: string) => { const item = products.find(bundle => bundle.id === bundleId); return item ? bundleTerms(item, item.validity_seconds) : planName(bundleId); };
   const ecocashStep = ecocashManual && !['cancelled', 'reversed'].includes(ecocashManual.state) && !checkoutBlocked && !paymentVerified ? ecocashManual : null;
   const ecocashLabel = ecocashStep?.state === 'to_check' ? 'Being checked' : ecocashStep?.state === 'not_found' ? 'Payment not found' : ecocashStep?.state === 'confirmed' ? 'Payment received' : 'Not paid yet';
-  const keepReminder = recoveryReminder && owner && guestSession && <OnesaCustomerSignIn keep={readyTab === 'wifi' ? '/#wifi' : '/#usage'} guest />;
+  const keepReminder = recoveryReminder && owner && guestSession && !ended && <OnesaCustomerSignIn keep={readyTab === 'wifi' ? '/#wifi' : '/#usage'} guest />;
   const orderCard = order && <div className={`payment-status customer-payment-status ${paymentVerified ? 'is-confirmed' : payment?.fulfillmentState === 'reversed' || paymentFailed ? 'is-reversed' : ''}`}>
     <span className="customer-status-tag">{ecocashStep ? ecocashLabel : paymentLabel}</span>
     <h4>{orderTerms(order.bundle_id)} · {money(order.price_minor, order.currency)}</h4>
@@ -1341,7 +1346,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
     </ul></nav>;
   // A payment made on this very page is followed here and connects by itself, so the card stays out of its way.
   const showReady = !!readyBundle && !!owner && !upgradeRequired && (tab === 'receipt' ? readyBundle.redeemed || !pairing && !receipt : tab === 'purchase' && !paymentSent && !paymentVerified);
-  const feedbackLine = message && <p ref={feedback} tabIndex={-1} key={message === failure.text ? `failed-${failure.times}` : message === success ? message : 'message'} className={message === failure.text ? 'feedback feedback-failed' : message === problem ? 'feedback feedback-problem' : message === success ? 'feedback feedback-success' : 'feedback'} role="status">{message === failure.text ? <FailureMark /> : message === success && <SuccessMark />}{message}</p>;
+  const feedbackLine = message && <p ref={feedback} tabIndex={-1} key={message === failure.text ? `failed-${failure.times}` : message === success ? message : 'message'} className={message === failure.text ? 'feedback feedback-failed' : message === problem || ended ? 'feedback feedback-problem' : message === success ? 'feedback feedback-success' : 'feedback'} role="status">{message === failure.text ? <FailureMark /> : message === success && <SuccessMark />}{ended || message}</p>;
   return <section className="workspace customer-workspace" aria-labelledby="customer-heading" aria-busy={busy || loading} data-screen={tab}>
     {upgradeRequired && <AllowanceUpgrade owner={owner} verify={identity} invalid={invalidateAccount} recover={() => selectTab('recovery')} invoices={owner && capabilities.invoices ? <section className="workspace-card"><h3>Your paid invoices</h3><InvoiceHistory key={owner} scope="customer" ownerKey={owner} verify={identity} /></section> : null} />}
     {flow && <button className="pf-back" onClick={back} aria-label={toBundles ? 'Back to bundles' : 'Back'}><CustomerGlyph name="back" /><span>{toBundles ? 'Bundles' : 'Back'}</span></button>}

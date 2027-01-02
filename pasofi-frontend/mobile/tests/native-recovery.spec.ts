@@ -2179,8 +2179,9 @@ for (const guest of [true, false]) test(`a voucher that was used up before does 
   const answers = redeeming({ after: 1000 });
   const requests = await nativeApp(page, sent => sent.path === '/api/session' ? reply({ customerId, guest }) : sent.path === '/api/vouchers/redeem' ? reply({ entitlementId: usageEntitlementId, replayed: true }) : answers(sent), { nearby: true, hotspot: here.nasId });
   await scanVoucher(page, appURL);
+  // The first thing said is what matters now: not that the voucher was added before, but that nothing is left of it.
+  await expect(page.locator('.feedback')).toHaveText('This bundle is used up.'); await expect(page.getByText(/^You already added this voucher|^This voucher was already redeemed/)).toHaveCount(0);
   // Without an account nothing may speak of one.
-  await expect(page.getByText(guest ? 'You already added this voucher on this phone.' : 'This voucher was already redeemed into your account.', { exact: true })).toBeVisible();
   if (guest) await expect(page.getByText('your account', { exact: false })).toHaveCount(0);
   await expect(page.getByText('You have no data left. Buy a bundle to get back online.')).toBeVisible({ timeout: 5_000 });
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0); expect(asked(requests)).toBe(0);
