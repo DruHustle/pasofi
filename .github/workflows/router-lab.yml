@@ -1,0 +1,180 @@
+name: Router lab
+
+# PasoFi with a real (virtual) MikroTik router, made-up people and made-up phones: one machine for each trial, side by side.
+# What the trials are and how to run one by hand: pasofi-backend/local-tools/router-lab/README.md
+# A push to ci/router-lab runs all of them. A line "Trials: move duo" in the message of the pushed commit runs only those.
+
+on:
+  push:
+    branches: [ci/router-lab]
+  workflow_dispatch:
+    inputs:
+      trials:
+        description: Names from trials/list.txt, separated by spaces (empty for all)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pasofi-router-lab-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+    working-directory: pasofi-backend/local-tools/router-lab
+
+jobs:
+  build:
+    name: Build both versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+    steps:
+      - &checkout
+        name: Check out source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.22.1
+          cache: npm
+          cache-dependency-path: |
+            pasofi-backend/services/*/package-lock.json
+            pasofi-frontend/web/package-lock.json
+      - name: Plan the jobs, the longest trial first
+        id: plan
+        env:
+          CHOICE: "${{ github.event_name == 'workflow_dispatch' && format('Trials: {0}', inputs.trials) || github.event.head_commit.message }}"
+        run: |
+          jobs=$(node plan.mjs jobs)
+          echo "jobs=$jobs" >> "$GITHUB_OUTPUT"
+      - name: Fetch the live version
+        run: git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+      - name: Build the version under test and the live version
+        run: ./build.sh
+      - name: Pack what the trials need
+        # Public source, public packages and what is built from them. Keys, people and the router are made by each trial for itself.
+        run: |
+          test ! -e state && test ! -e download
+          find src/*/pasofi-frontend/web/node_modules -mindepth 1 -maxdepth 1 ! -name @playwright ! -name 'playwright*' -exec rm -rf {} +
+          tar --zstd -cf "$RUNNER_TEMP/built.tar.zst" src build
+          ls -lh "$RUNNER_TEMP/built.tar.zst"
+      - name: Hand it to the trials
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: built
+          path: ${{ runner.temp }}/built.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  trial:
+    name: ${{ matrix.id }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ matrix.minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.build.outputs.jobs) }}
+    env:
+      TRIAL: ${{ matrix.trial }}
+      TRIAL_ID: ${{ matrix.id }}
+      VERSIONS: ${{ matrix.versions }}
+      BROWSERS: ${{ matrix.browsers }}
+    steps:
+      - *checkout
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.22.1
+          package-manager-cache: false
+      - name: Take what was built
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: built
+          path: ${{ runner.temp }}
+      - name: Unpack it
+        run: tar --zstd -xf "$RUNNER_TEMP/built.tar.zst"
+      - name: Recover the hosted runner's Ubuntu mirror when archive DNS is unavailable
+        if: runner.environment == 'github-hosted'
+        run: |
+          mirrors=/etc/apt/apt-mirrors.txt
+          test -f "$mirrors" || exit 0
+          . /etc/os-release
+          [[ "$ID" == ubuntu && "$VERSION_CODENAME" == resolute ]] || exit 0
+          for host in archive.ubuntu.com azure.archive.ubuntu.com security.ubuntu.com; do
+            if timeout 4 getent ahosts "$host" >/dev/null; then exit 0; fi
+          done
+          # Only the transport changes. APT keeps its original suites, package and key policy.
+          mirror=https://mirrors.edge.kernel.org/ubuntu
+          receipt=$(mktemp "$RUNNER_TEMP/ubuntu-inrelease.XXXXXX")
+          trap 'rm -f "$receipt"' EXIT
+          for suite in "$VERSION_CODENAME" "$VERSION_CODENAME-updates" "$VERSION_CODENAME-backports" "$VERSION_CODENAME-security"; do
+            curl --fail --silent --show-error --proto '=https' --connect-timeout 5 --max-time 15 \
+              "$mirror/dists/$suite/InRelease" -o "$receipt"
+            gpgv --keyring /usr/share/keyrings/ubuntu-archive-keyring.gpg "$receipt"
+            grep -Fxq 'Origin: Ubuntu' "$receipt"
+            grep -Fxq "Suite: $suite" "$receipt"
+          done
+          sudo sed -E -i "s#https?://(azure\.archive|archive|security)\.ubuntu\.com/ubuntu#${mirror}#g" "$mirrors"
+      - name: Prepare the machine (KVM, parts of the kernel)
+        run: ./host.sh
+      - name: Fetch MikroTik's free test router from MikroTik
+        # It stays on this machine: it is in no artifact, no cache and no image that is passed on.
+        run: ./get-router.sh
+      - name: Make the container images
+        run: |
+          read -ra versions <<< "$VERSIONS"
+          ./images.sh "${versions[@]}"
+      - name: Install the browsers
+        if: matrix.browsers != ''
+        run: |
+          read -ra browsers <<< "$BROWSERS"
+          node src/now/pasofi-frontend/web/node_modules/playwright/cli.js install --with-deps "${browsers[@]}"
+      - name: Run the trial
+        run: node trial.mjs "$TRIAL"
+      - name: Keep the result
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: result-${{ matrix.id }}
+          path: pasofi-backend/local-tools/router-lab/results/${{ matrix.trial }}/result.json
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 3
+      - name: Keep the output, logs and pictures (made-up people and keys)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: logs-${{ matrix.id }}
+          path: pasofi-backend/local-tools/router-lab/results/${{ matrix.trial }}/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 3
+
+  table:
+    name: One table
+    needs: [build, trial]
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - *checkout
+      - name: Collect the results
+        continue-on-error: true # without any result the table still says which trials are missing
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: result-*
+          path: ${{ runner.temp }}/results
+      - name: One line for each trial
+        env:
+          JOBS: ${{ needs.build.outputs.jobs }}
+        run: node plan.mjs table "$RUNNER_TEMP/results" "$JOBS"
