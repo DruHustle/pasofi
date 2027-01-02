@@ -17,7 +17,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // The server answers these after its replay check or before any write, so the
 // saved request can never succeed. An empty text uses the shared wording.
 const rejectedRefund: Record<string, string> = {
-  refund_sale_unavailable: 'No cash sale of yours matches that reference. Choose the sale in Recent sales, or copy the reference from its receipt.',
+  refund_sale_unavailable: 'You have no cash sale with that reference. Choose the sale in Recent sales.',
   refund_site_forbidden: 'You can’t refund a sale from this site. Ask an administrator to check your access.',
   refund_already_requested: '', refund_usage_review_required: '',
   refund_access_unavailable: 'This voucher can no longer be withdrawn. Check its receipt with an administrator.',
@@ -26,7 +26,7 @@ const rejectedRefund: Record<string, string> = {
   shift_required: 'Open a cash shift at this sale’s site before you return the cash.',
   refund_unavailable: 'This refund is no longer available. Check the list below.',
   refund_already_decided: 'This refund already has a decision. Check the list below.',
-  refund_payout_already_prepared: 'The cash for this refund is already reserved. Check the list below before you return any money.',
+  refund_payout_already_prepared: 'The cash for this refund is already reserved. Check the list below first.',
   refund_already_paid: 'This refund is already recorded as paid. Don’t return the money again.',
 };
 const refundStates: Record<Refund['state'], string> = { requested: 'waiting for an administrator', approved: 'approved: return the cash', rejected: 'rejected', paying: 'cash reserved: record the return', paid: 'cash returned' };
@@ -112,7 +112,7 @@ export default function CashRefunds({ staff, users = [], bundleName = planName, 
   async function submit(event: React.FormEvent) {
     event.preventDefault(); if (busy || !confirmed) return;
     if (!draft) {
-      if (!selected && !uuid.test(saleId.trim())) { setMessage('Enter the full sale reference. Choose the sale in Recent sales, or copy the reference from its receipt.'); setConfirmed(false); return; }
+      if (!selected && !uuid.test(saleId.trim())) { setMessage('Enter the full sale reference, or choose the sale in Recent sales.'); setConfirmed(false); return; }
       if ((!selected || ['approved', 'rejected'].includes(action)) && reason.trim().length < 10) { setMessage('Give a reason of at least 10 characters.'); setConfirmed(false); return; }
     }
     const about = selected ? `${actionNames[action]} the refund of ${terms(selected)} from ${selected.siteName}` : `Ask for a refund of ${named || `sale ${saleId.trim()}`}`;
@@ -127,8 +127,8 @@ export default function CashRefunds({ staff, users = [], bundleName = planName, 
       const amount = money(result.refund.amountMinor, result.refund.currency);
       // Reserving is only half of it: the return is recorded in the same place.
       if (result.refund.state === 'paying') choose(result.refund, 'payout');
-      setMessage({ paying: `Cash reserved. Return ${amount} to the customer once, then record it here. Your shift stays open until then.`, paid: 'Cash return recorded. Don’t return the money again.',
-        requested: 'Sent to an administrator. Don’t return any cash until it is approved here.', approved: `Approved. ${agentName(result.refund) ?? 'The agent'} can now return ${amount} to the customer.`, rejected: 'Refund rejected. No cash is returned.' }[result.refund.state] ?? 'Saved. Check the list below.');
+      setMessage({ paying: `Cash reserved. Return ${amount} to the customer, then record it here.`, paid: 'Cash return recorded. Don’t return the money again.',
+        requested: 'Sent to an administrator. Don’t return cash until it is approved here.', approved: `Approved. ${agentName(result.refund) ?? 'The agent'} can now return ${amount} to the customer.`, rejected: 'Refund rejected. No cash is returned.' }[result.refund.state] ?? 'Saved. Check the list below.');
       onChanged?.();
       // The write is final. A failed reload is reported on its own.
       await refresh().catch(() => undefined);
@@ -145,7 +145,7 @@ export default function CashRefunds({ staff, users = [], bundleName = planName, 
         setDraft(null); setSelected(null);
         await refresh().catch(() => undefined);
       }
-      if (live.current) setMessage(stopped ? signInCheckMessage : !sent && !draft && !(error instanceof ApiError) ? 'Nothing was sent. Check your connection, then confirm again.' : (rejected && rejectedRefund[(error as ApiError).code]) || messageFor(error, rejected ? 'This refund step was not recorded. Review the details, then try again.' : 'No answer yet. Send it again to see the result; don’t return any cash twice.'));
+      if (live.current) setMessage(stopped ? signInCheckMessage : !sent && !draft && !(error instanceof ApiError) ? 'Nothing was sent. Check your connection, then confirm again.' : (rejected && rejectedRefund[(error as ApiError).code]) || messageFor(error, rejected ? 'Not saved. Check the details, then try again.' : 'No answer yet. Send it again; don’t return cash twice.'));
     } finally { writing.current = false; if (live.current) setBusy(false); }
   }
   /** Requests saved before they carried their own description are named from the list. */
@@ -159,19 +159,18 @@ export default function CashRefunds({ staff, users = [], bundleName = planName, 
   // Reason, confirmation and button follow once a sale is named.
   const started = !!draft || !!selected || !!saleId.trim();
   const showForm = staff.role === 'agent' || !!selected || !!draft;
-  return <section className="workspace-card"><div className="workspace-section-head">{staff.role === 'admin' ? <div><h3>Refunds</h3><p>Decide requests to withdraw unused vouchers. The agent returns the cash after you approve.</p></div>
-    : <p>Only an unused voucher can be refunded. An administrator approves it first; then you return the cash and record it.</p>}<button className="secondary" disabled={busy} onClick={load}>Refresh refunds</button></div>
+  return <section className="workspace-card"><div className="workspace-section-head">{staff.role === 'admin' ? <h3>Refunds</h3> : <p>Only unused vouchers can be refunded.</p>}<button className="secondary" disabled={busy} onClick={load}>Refresh refunds</button></div>
     {showForm && <form className="form-grid" onSubmit={submit}>
       <h4 ref={formHeading} tabIndex={-1}>{draft ? 'One refund step has no answer yet' : selected ? action === 'prepare' ? 'Prepare cash return' : action === 'payout' ? 'Record cash returned' : `${action === 'approved' ? 'Approve' : 'Reject'} refund` : 'Request a refund'}</h4>
-      {draft ? <div className="notice"><p><strong>{savedAbout(draft)}</strong>{typeof draft.body.note === 'string' && <><br />Your note: {draft.body.note}</>}</p><p>Send it again to see the result. It is counted once.</p></div> : <fieldset disabled={busy} onChange={() => setConfirmed(false)}>
+      {draft ? <div className="notice"><p><strong>{savedAbout(draft)}</strong>{typeof draft.body.note === 'string' && <><br />Your note: {draft.body.note}</>}</p><p>Send it again. It is counted once.</p></div> : <fieldset disabled={busy} onChange={() => setConfirmed(false)}>
         {selected ? <p><strong>{terms(selected)}</strong> · {selected.siteName}<br />{action === 'approved' || action === 'rejected' ? <>{agentName(selected) ? `Asked by ${agentName(selected)}: ` : 'The agent’s reason: '}{selected.reason}<br /></> : null}<small>Sale: {selected.saleId}</small></p>
           : named ? <p><strong>{named}</strong> {onChooseSale && <button type="button" className="text-button" onClick={onChooseSale}>Choose another sale</button>}</p>
             : <>{onChooseSale && <button type="button" className="secondary" onClick={onChooseSale}>Choose the sale</button>}
               <label>{onChooseSale ? 'Or enter its sale reference' : 'Refund sale reference'}<input required value={saleId} onChange={event => setSaleId(event.target.value)} autoComplete="off" spellCheck={false} /></label></>}
         {started && (!selected || ['approved', 'rejected'].includes(action)) && <label>{selected ? 'Your note to the agent' : 'Refund reason'}<textarea required minLength={10} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>}
-        {selected && action === 'prepare' && <p className="notice">Prepare only when the customer is present and you can return this amount. Preparation reserves the cash and prevents this shift from closing until the return is recorded.</p>}
+        {selected && action === 'prepare' && <p className="notice">This shift can’t be closed until the return is recorded.</p>}
       </fieldset>}
-      {started && <label className="check-label"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />{draft ? 'I will not return the cash a second time.' : selected && action === 'payout' ? `I have returned ${money(selected.amountMinor, selected.currency)} in cash to this customer.` : selected && action === 'prepare' ? 'The customer is present and I am ready to return the approved amount.' : 'I have checked this sale and confirm the recorded reason.'}</label>}
+      {started && <label className="check-label"><input type="checkbox" checked={confirmed} disabled={busy} onChange={event => setConfirmed(event.target.checked)} />{draft ? 'I will not return the cash a second time.' : selected && action === 'payout' ? `I have returned ${money(selected.amountMinor, selected.currency)} in cash to this customer.` : selected && action === 'prepare' ? 'The customer is here and I have this amount.' : 'I have checked this sale and the reason.'}</label>}
       {message && <p className="feedback" role="status">{shownMessage}</p>}
       {started && <button className="primary" disabled={busy || !confirmed}>{draft ? 'Send it again' : selected ? action === 'prepare' ? 'Reserve cash for refund' : action === 'payout' ? 'Confirm cash returned' : `${action === 'approved' ? 'Approve and withdraw unused access' : 'Reject refund'}` : 'Submit refund for approval'}</button>}
       {selected && !draft && <button type="button" className="secondary" disabled={busy} onClick={() => { setSelected(null); setConfirmed(false); setReason(''); }}>Cancel review</button>}
@@ -179,8 +178,8 @@ export default function CashRefunds({ staff, users = [], bundleName = planName, 
     <ActionResult text={showForm ? '' : message} />
     {canFilter && (staff.role === 'admin' || activeOnly || refunds.length > 0) && <label className="check-label"><input type="checkbox" checked={activeOnly} disabled={busy} onChange={event => void showPage(event.target.checked)} />Pending refunds only</label>}
     {readState === 'loading' && refunds.length === 0 && <p role="status">Loading refunds…</p>}
-    {readState === 'failed' && <p className="notice" role="status">{refunds.length ? 'Refunds could not be refreshed. These are the last confirmed records.' : 'Refunds could not be loaded. Choose Refresh refunds to try again.'}</p>}
-    {!refunds.length ? readState === 'ready' && <p>{activeOnly ? 'No pending refunds.' : 'No refund requests recorded.'}</p> : <ul className="audit-list">{ordered.map(refund => <li key={refund.id}><strong>{terms(refund)} · {(staff.role === 'admin' ? adminStates : refundStates)[refund.state] ?? refund.state}</strong><p>{agentName(refund) && staff.role === 'admin' ? `Asked by ${agentName(refund)}: ` : ''}{refund.reason}</p>{refund.decisionNote && <p>Administrator: {refund.decisionNote}</p>}<small>{refund.siteName} · {staffDate(refund.requestedAt)} · Sale: {refund.saleId}</small>
+    {readState === 'failed' && <p className="notice" role="status">{refunds.length ? 'Refunds could not be refreshed. This list may be old.' : 'Refunds could not be loaded. Choose Refresh refunds.'}</p>}
+    {!refunds.length ? readState === 'ready' && <p>{activeOnly ? 'No pending refunds.' : 'No refunds yet.'}</p> : <ul className="audit-list">{ordered.map(refund => <li key={refund.id}><strong>{terms(refund)} · {(staff.role === 'admin' ? adminStates : refundStates)[refund.state] ?? refund.state}</strong><p>{agentName(refund) && staff.role === 'admin' ? `Asked by ${agentName(refund)}: ` : ''}{refund.reason}</p>{refund.decisionNote && <p>Administrator: {refund.decisionNote}</p>}<small>{refund.siteName} · {staffDate(refund.requestedAt)} · Sale: {refund.saleId}</small>
       <div className="purchase-actions">{staff.role === 'admin' && refund.state === 'requested' && <><button className="secondary" disabled={busy || !!draft} onClick={() => choose(refund, 'approved')}>Review approval</button><button className="secondary" disabled={busy || !!draft} onClick={() => choose(refund, 'rejected')}>Review rejection</button></>}{staff.role === 'agent' && refund.state === 'approved' && <button className="secondary" disabled={busy || !!draft} onClick={() => choose(refund, 'prepare')}>Prepare cash return</button>}{staff.role === 'agent' && refund.state === 'paying' && <button className="secondary" disabled={busy || !!draft} onClick={() => choose(refund, 'payout')}>Record returned cash</button>}</div>
       {staff.role === 'admin' && <details><summary>Refund audit trail</summary><ol>{refund.events.map(entry => <li key={entry.sequence}>{entry.state} · {staffDate(entry.recordedAt)}<small>Actor: {entry.actorId}</small><small>Record hash: {entry.hash}</small></li>)}</ol><small>Audit head: {refund.auditHead}</small></details>}
     </li>)}</ul>}

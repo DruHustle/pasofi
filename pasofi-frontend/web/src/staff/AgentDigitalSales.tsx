@@ -4,10 +4,11 @@ import { QRCodeSVG } from 'qrcode.react';
 import { api, ApiError } from '../api';
 import { type Capabilities, type Product, type Site, type Staff, bundleTerms, finishMutation, messageFor, money, mutationIntent, staffDate } from '../business';
 import { lastSellingSite, pausedSales, pausedSiteId, sellingSiteId } from './selling-site';
+import { type PhoneTerms, termsWithPhones } from './phones';
 import { verifyStaff } from './staff-session';
 
 type Stock = { bundleId: string; quantity: number };
-type Quote = { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; validitySeconds: number } & CamelAllowanceTerms;
+type Quote = { bundleId: string; siteId: string; siteName: string; priceMinor: number; currency: string; validitySeconds: number } & PhoneTerms & CamelAllowanceTerms;
 type Checkout = {
   id: string; orderId: string | null; quote: Quote; createdAt: string; expiresAt: string; paidAt: string | null;
   simulation: boolean; stockState: 'none' | 'reserved' | 'consumed' | 'released';
@@ -61,7 +62,7 @@ const refusedLink: Record<string, string> = {
 };
 
 export default function AgentDigitalSales({ staff, capabilities, sites, products, stock, onInventoryChanged, refreshVersion = 0, showing, selectedSiteId, openShiftSites, onSite }: {
-  staff: Staff; capabilities: DigitalCapabilities | null; sites: Site[]; products: Product[]; stock: Stock[]; onInventoryChanged: () => void; refreshVersion?: number;
+  staff: Staff; capabilities: DigitalCapabilities | null; sites: Site[]; products: (Product & PhoneTerms)[]; stock: Stock[]; onInventoryChanged: () => void; refreshVersion?: number;
   /** False while another section is showing; its payment is then not checked in the background. */
   showing: boolean; selectedSiteId: string; openShiftSites: string[]; onSite: (siteId: string) => void;
 }) {
@@ -184,7 +185,7 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
       if (!active(expected)) return;
       finishMutation(owner, 'agent-checkout'); savedDraft.current = null; setPending(false); selected.current = result.checkout.id; rememberShown(result.checkout.id);
       accept(result, expected);
-      setMessage(link ? (result.replayed ? 'The original payment link was recovered. No extra sale was created.' : 'Payment link ready. Ask the customer to open it on their own device.') : 'The original sale was recovered. Check its payment status below.');
+      setMessage(link ? (result.replayed ? 'This is the same payment link. No second sale was made.' : 'Payment link ready.') : 'This is the same sale. Check its payment below.');
     } catch (error) {
       clearPrivateView(error, expected);
       const refused = error instanceof ApiError && error.status === 409 ? refusedLink[error.code] : undefined;
@@ -205,37 +206,35 @@ export default function AgentDigitalSales({ staff, capabilities, sites, products
   async function copy() {
     if (!handoff) return;
     const expected = boundary;
-    try { await navigator.clipboard.writeText(handoff.url); if (active(expected)) setMessage('Payment link copied. Share it with this customer.'); }
-    catch { if (active(expected)) setMessage('Copy is unavailable. Select the payment link to copy it manually.'); }
+    try { await navigator.clipboard.writeText(handoff.url); if (active(expected)) setMessage('Payment link copied.'); }
+    catch { if (active(expected)) setMessage('Select the payment link and copy it.'); }
   }
   if (!supported) return null;
   return <section className="workspace-card agent-digital-sales" aria-label="Payment links" aria-busy={busy}>
-    <p>The customer pays by card, Apple Pay or Google Pay on their own phone.</p>
-    {!selling && <p className="notice">New card and wallet sales are paused. You can still check existing payments.</p>}
+    {!selling && <p className="notice">New card and wallet sales are paused.</p>}
     {message && !!current && <p className="feedback" role="status">{message}</p>}
     {!current && <form className="form-grid" onSubmit={create} aria-label="Create customer payment link">
       <fieldset disabled={busy || pending || !selling}>
         <label>Selling at<select required value={siteId} onChange={event => onSite(event.target.value)}><option value="">Choose where you are</option>{pending && siteId && !sites.some(site => site.id === siteId) && <option value={siteId}>Site from saved request</option>}{sites.map(site => <option key={site.id} value={site.id} disabled={site.enabled === false}>{site.name}</option>)}</select></label>
         {pausedSite && <p className="notice">{pausedSales(sites, pausedSite)}</p>}
-        <label>Bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id} disabled={cashOnly(item)}>{bundleTerms(item, item.validity_seconds)} · {money(item.price_minor, item.currency)}{cashOnly(item) ? ' · cash only' : ''}</option>)}</select></label>
-        {product && <div className="summary-tile"><small>The customer pays</small><strong>{money(product.price_minor, product.currency)}</strong><span>{bundleTerms(product, product.validity_seconds)} · {available} in stock</span></div>}
+        <label>Bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}><option value="">Choose a bundle</option>{products.map(item => <option key={item.id} value={item.id} disabled={cashOnly(item)}>{termsWithPhones(item, item.validity_seconds)} · {money(item.price_minor, item.currency)}{cashOnly(item) ? ' · cash only' : ''}</option>)}</select></label>
+        {product && <div className="summary-tile"><small>The customer pays</small><strong>{money(product.price_minor, product.currency)}</strong><span>{termsWithPhones(product, product.validity_seconds)} · {available} in stock</span></div>}
       </fieldset>
       {pending && <p className="notice">One link is not confirmed yet. Trying again gives you the same link.</p>}
       {message && <p className="feedback" role="status">{message}</p>}
       <button className="primary" disabled={busy || (!pending && (!selling || !product || cashOnly(product) || !siteId || available < 1))}>{pending ? 'Try again' : 'Create payment link'}</button>
       {pending && <button type="button" className="secondary" disabled={busy} onClick={startAnother}>New payment link</button>}
-      <small>These sales do not add cash to your shift.</small>
     </form>}
     {current && <><div ref={panel} className="summary-tile" aria-label="Selected card or wallet sale">
-      <small>{bundleTerms(current.quote, current.quote.validitySeconds)} · {current.quote.siteName}</small><strong>{money(current.quote.priceMinor, current.quote.currency)}</strong>
+      <small>{termsWithPhones(current.quote, current.quote.validitySeconds)} · {current.quote.siteName}</small><strong>{money(current.quote.priceMinor, current.quote.currency)}</strong>
       <span role="status">{statusLabels[current.status]}</span>{current.simulation && <p className="notice">Test payment · no real money is collected.</p>}
-      {handoff && <><div className="agent-checkout-qr"><QRCodeSVG value={handoff.url} size={180} title="Customer payment link" /></div><label>Customer payment link<input readOnly value={handoff.url} autoComplete="off" onFocus={event => event.target.select()} /></label><button type="button" className="secondary" onClick={copy}>Copy payment link</button><small>The customer opens it on their own phone. It works for {linkMinutes(current)} minutes after it was made.</small></>}
-      {current.stockState === 'reserved' && <p>One bundle is held while this payment is checked. Ask the customer to resume their saved checkout instead of paying again.</p>}
-      {current.status === 'paid' && <p>The customer’s bundle and receipt are available in their own account.</p>}
+      {handoff && <><div className="agent-checkout-qr"><QRCodeSVG value={handoff.url} size={180} title="Customer payment link" /></div><label>Customer payment link<input readOnly value={handoff.url} autoComplete="off" onFocus={event => event.target.select()} /></label><button type="button" className="secondary" onClick={copy}>Copy payment link</button><small>For the customer’s own phone. Works for {linkMinutes(current)} minutes.</small></>}
+      {current.stockState === 'reserved' && <p>The payment is being checked. The customer must not pay again.</p>}
+      {current.status === 'paid' && <p>The bundle and receipt are in the customer’s account.</p>}
       <span>Commission: {money(current.commission.amountMinor, current.commission.currency)} · {commissionLabels[current.commission.state]}</span>
       <button type="button" className="secondary" disabled={busy} onClick={() => void inspect(current.id)}>Check this payment</button>
     </div><button type="button" className="primary" disabled={busy} onClick={startAnother}>New payment link</button></>}
-    <h4>Recent card and wallet sales</h4>{rows.length === 0 ? <p>{readState === 'loading' ? 'Loading card and wallet sales…' : readState === 'failed' ? 'Card and wallet sales could not be loaded. Choose Refresh to try again.' : 'No card or wallet sales recorded yet.'}</p> : <div className="table-scroll"><table className="stack-table"><thead><tr><th>Bundle</th><th>Site</th><th>Amount</th><th>Status</th><th>Commission</th><th>Details</th></tr></thead><tbody>{rows.map(item => <tr key={item.id}><td data-label="Bundle">{bundleTerms(item.quote, item.quote.validitySeconds)}<small>{staffDate(item.createdAt)}{item.simulation ? ' · Test' : ''}</small></td><td data-label="Site">{item.quote.siteName}</td><td data-label="Amount">{money(item.quote.priceMinor, item.quote.currency)}</td><td data-label="Status">{statusLabels[item.status]}</td><td data-label="Commission">{money(item.commission.amountMinor, item.commission.currency)}<small>{commissionLabels[item.commission.state]}</small></td><td data-label="Details"><button className="secondary" disabled={busy} onClick={() => { selected.current = item.id; rememberShown(item.id); if (item.id === current?.id) panel.current?.scrollIntoView({ block: 'center' }); else setHandoff(null); setCurrent(item); void inspect(item.id); }}>View payment details</button></td></tr>)}</tbody></table></div>}
+    <h4>Recent card and wallet sales</h4>{rows.length === 0 ? <p>{readState === 'loading' ? 'Loading card and wallet sales…' : readState === 'failed' ? 'Card and wallet sales could not be loaded. Choose Refresh.' : 'No card or wallet sales yet.'}</p> : <div className="table-scroll"><table className="stack-table"><thead><tr><th>Bundle</th><th>Site</th><th>Amount</th><th>Status</th><th>Commission</th><th>Details</th></tr></thead><tbody>{rows.map(item => <tr key={item.id}><td data-label="Bundle">{bundleTerms(item.quote, item.quote.validitySeconds)}<small>{staffDate(item.createdAt)}{item.simulation ? ' · Test' : ''}</small></td><td data-label="Site">{item.quote.siteName}</td><td data-label="Amount">{money(item.quote.priceMinor, item.quote.currency)}</td><td data-label="Status">{statusLabels[item.status]}</td><td data-label="Commission">{money(item.commission.amountMinor, item.commission.currency)}<small>{commissionLabels[item.commission.state]}</small></td><td data-label="Details"><button className="secondary" disabled={busy} onClick={() => { selected.current = item.id; rememberShown(item.id); if (item.id === current?.id) panel.current?.scrollIntoView({ block: 'center' }); else setHandoff(null); setCurrent(item); void inspect(item.id); }}>View payment details</button></td></tr>)}</tbody></table></div>}
     {nextOffset !== null && <button className="secondary" disabled={busy} onClick={() => void load(nextOffset)}>Load more card and wallet sales</button>}
   </section>;
 }

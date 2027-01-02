@@ -6,6 +6,7 @@ import Icon from '../Icon';
 import { normalizePrintedVoucher, printedVoucherUrl } from '../printed-voucher';
 import { pasofiContact } from '../support-contact';
 import type { Receipt } from './AgentWorkspace';
+import { phonesAtOnce, sameCodeOnEachPhone } from './phones';
 import './thermal-receipt.css';
 
 type ReceiptLayout = {
@@ -34,14 +35,15 @@ function ReceiptCopy({ receipt, paperWidth, copy, copies, reprint }: ReceiptLayo
         <h1>Voucher code</h1>
         <p className="thermal-voucher-code" aria-label={groups.join('-')}>{groups.map((group, index) => <span key={index}>{group}</span>)}</p>
         <QRCodeSVG value={printedVoucherUrl(code)} size={128} marginSize={4} role="img" title="Scan to open PasoFi voucher redemption" />
-        <p>Join PasoFi Wi-Fi. Scan the code or choose Redeem voucher and enter the code above.</p>
+        <p>Join PasoFi Wi-Fi. Scan the code, or enter it in Redeem voucher.</p>
+        {sameCodeOnEachPhone(sale) && <p>{sameCodeOnEachPhone(sale)}</p>}
       </section>}
       <dl>
         <div><dt>Receipt</dt><dd>{sale.id}</dd></div>
         <div><dt>Site</dt><dd>{sale.siteName}</dd></div>
         <div><dt>Agent</dt><dd>{sale.agentId}</dd></div>
         <div><dt>Sold</dt><dd>{staffDate(sale.soldAt)}</dd></div>
-        <div><dt>Bundle</dt><dd>{bundleTerms(sale, sale.validitySeconds)}</dd></div>
+        <div><dt>Bundle</dt><dd>{bundleTerms(sale, sale.validitySeconds)}{phonesAtOnce(sale) && <><br />{phonesAtOnce(sale)}</>}</dd></div>
         <div><dt>Start by</dt><dd>{staffDate(sale.startBy)}</dd></div>
         <div><dt>{sale.payment?.method === 'cash' ? 'Cash paid' : 'Sale amount'}</dt><dd><strong>{money(sale.priceMinor, sale.currency)} {sale.currency}</strong></dd></div>
       </dl>

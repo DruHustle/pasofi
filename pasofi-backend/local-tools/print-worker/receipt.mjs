@@ -111,6 +111,11 @@ function dataAllowance(sale) {
   return (bytes / unit).toString() + (fraction ? '.' + fraction : '') + ' ' + name;
 }
 
+// Only a service with several phones per bundle sends the number. A receipt is never refused because of it.
+function severalPhones(sale) {
+  return Number.isInteger(sale.phones) && sale.phones > 1 && sale.phones <= 5 ? sale.phones : 0;
+}
+
 function price(sale) {
   const minor = BigInt(sale.priceMinor);
   return sale.currency + ' ' + minor / 100n + '.' + (minor % 100n).toString().padStart(2, '0');
@@ -144,6 +149,7 @@ function voucherReceipt(job, { sale, code }, config, columns) {
   const lines = value => fold(value, columns).map(line => text(line)).join('');
   const qrUrl = qrOrigin + '/connect#voucher?code=' + encodeURIComponent(code);
   const codeDisplay = code.match(/.{4}/g).join('-');
+  const phones = severalPhones(sale);
   const markers = [sale.simulation && 'DEMO PAYMENT', job.reprint && 'DUPLICATE RECEIPT'].filter(Boolean);
   return heading(config.tagline, columns)
     + markers.map(marker => text(marker, { ...center, bold: true })).join('')
@@ -155,6 +161,7 @@ function voucherReceipt(job, { sale, code }, config, columns) {
     + separator
     + lines('Bundle ' + dataAllowance(sale))
     + lines('Valid for ' + duration(sale.validitySeconds))
+    + (phones ? lines(phones + ' phones at once') : '')
     + text('Redeem by') + lines(dateLabel(sale.startBy, config.timeZone))
     + text('Paid in cash ' + price(sale), { bold: true })
     + separator
@@ -166,6 +173,7 @@ function voucherReceipt(job, { sale, code }, config, columns) {
     + text('Join PasoFi Wi-Fi.')
     + text('Choose Redeem voucher.')
     + text('Scan the QR or enter the code.')
+    + (phones ? lines('Enter the same code on each phone.') : '')
     + text('Keep this code private.')
     + text(publicWebsite, center)
     + fold('Support ' + config.support, columns).map(line => text(line, center)).join('')

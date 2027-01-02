@@ -81,24 +81,24 @@ export const printStatus = {
 } as const;
 
 const printErrors: Record<string, string> = {
-  print_job_exists: 'This receipt already has a print request. Review its status before trying again.',
-  print_job_pending: 'An earlier print request is still in progress. Refresh the print history.',
-  print_job_already_started: 'This request already started. Refresh the history and check the printer.',
-  print_printer_busy: 'This printer is busy. The job remains queued. Try opening the print dialog again when the printer is free.',
-  print_dialog_open: 'Close the current print dialog before opening another.',
-  print_response_unverified: 'The print response could not be verified. Check print history. The voucher and original sale are still available.',
-  print_job_result_unavailable: 'Check the printer and print history. The browser could not save the print outcome.',
-  print_job_not_found: 'This print request is unavailable. Refresh print history and check the receipt.',
-  printer_not_available: 'This printer is switched off. Choose Connect under Printer first.',
-  printer_not_found: 'This printer is unavailable at the selected site.',
-  print_job_not_active: 'This print attempt has ended. Check print history for its outcome.',
-  print_voucher_unavailable: 'This voucher is no longer available for printing. Check its state on the private receipt.',
-  invalid_printer_settings: 'Check the printer name, paper width and copy count. Epson requires a private IPv4 address.',
+  print_job_exists: 'This receipt is already being printed. Refresh the print status.',
+  print_job_pending: 'An earlier copy is still being printed. Refresh the print status.',
+  print_job_already_started: 'This copy has already started. Check the printer.',
+  print_printer_busy: 'This printer is busy. Try again when it is free.',
+  print_dialog_open: 'Close the open print dialog first.',
+  print_response_unverified: 'No answer from the printer. Check the paper before you print again.',
+  print_job_result_unavailable: 'The result could not be saved. Check the paper before you print again.',
+  print_job_not_found: 'This print request is gone. Refresh the print status.',
+  printer_not_available: 'This printer is switched off. Choose Connect under Printer.',
+  printer_not_found: 'This printer is not at this site.',
+  print_job_not_active: 'This copy has ended. Refresh the print status.',
+  print_voucher_unavailable: 'This voucher can no longer be printed.',
+  invalid_printer_settings: 'Check the name, paper width, copies and address. An Epson printer needs a private IPv4 address.',
 };
 
 export function printMessage(error: unknown) {
   const reason = error instanceof Error ? printErrors[error.message] : undefined;
-  return reason ?? messageFor(error, 'Printing is unavailable. Check the printer settings or use the on-screen voucher and PDF.');
+  return reason ?? messageFor(error, 'Printing is unavailable. Show the voucher on the screen instead.');
 }
 
 function jsonRequest(method: 'POST' | 'PATCH', payload: unknown, key?: string): RequestInit {
@@ -193,9 +193,9 @@ export async function openSystemPrint(job: PrintJob, isCurrent: () => boolean) {
 }
 
 export function printJobFeedback(job: PrintJob) {
-  if (job.status === 'unknown') return 'Printing is unconfirmed. Check the paper before issuing a duplicate.';
-  if (job.status === 'failed') return 'Printing failed. Check the printer or give the customer the on-screen voucher.';
-  if (job.status === 'confirmed') return 'The printer confirmed this job.';
-  if (job.transport === 'epson_epos') return 'Queued for the site printer. Refresh print history to check its outcome.';
-  return 'Print request saved. Open the print dialog to submit it.';
+  if (job.status === 'unknown') return 'Check the paper before you print another copy.';
+  if (job.status === 'failed') return 'Printing failed. Check the printer or show the voucher on the screen.';
+  if (job.status === 'confirmed') return 'Printed.';
+  if (job.transport === 'epson_epos') return 'Sent to the printer.';
+  return 'Ready. Open the print dialog.';
 }

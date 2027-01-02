@@ -167,7 +167,7 @@ test('cash sale and invoice recovery reuse the original request after a lost res
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   }
   await page.setViewportSize({ width: 320, height: 844 });
-  await page.getByRole('checkbox', { name: /simulated sale/ }).check();
+  await page.getByRole('checkbox', { name: /This demo sale/ }).check();
   await page.getByRole('button', { name: 'Confirm demo sale' }).click();
   await expect(page.getByRole('button', { name: 'Check this sale' })).toBeVisible();
   await expect(page.getByLabel('Invoice email', { exact: true })).toBeDisabled();

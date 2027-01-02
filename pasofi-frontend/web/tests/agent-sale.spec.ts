@@ -124,7 +124,7 @@ test('a sale that never left the phone says so, and one without an answer is onl
   await expect(tile(page)).toContainText('Take exactly'); await expect(page.getByText('Don’t take cash again', { exact: false })).toHaveCount(0);
 
   state.offline = false; state.answer = 'lost'; await button(page, 'Confirm cash and activate card').click();
-  await say(page, 'One sale is not confirmed yet. Don’t take cash again. Checking it can’t sell it twice.');
+  await say(page, 'One sale is not confirmed yet. Don’t take cash again. Check it; it is counted once.');
   await expect(tile(page)).toContainText('Not confirmed yet'); await expect(scanButton(page)).toHaveCount(0);
   await expect(page.getByLabel('Or sell a new voucher')).toHaveCount(0); await expect(sellingAt(page)).toBeDisabled();
 
@@ -159,7 +159,7 @@ test('a clear answer about an unconfirmed sale is passed on, and a fault is not'
   state.answer = 'too_many_requests'; state.status = 429; await checkAgain(page);
   await say(page, 'Too many attempts. Wait a minute before trying again.');
   state.answer = 'commerce_unavailable'; state.status = 503; await checkAgain(page);
-  await say(page, 'PasoFi could not confirm this sale yet. Wait a moment, then check it again.');
+  await say(page, 'No answer yet. Wait a moment, then check it again.');
   await expect(tile(page)).toContainText('Not confirmed yet'); expect(new Set(state.sales.map(item => item.key)).size).toBe(1);
 });
 
@@ -227,13 +227,13 @@ test('Sell knows a shift is open or closed at once, also when the list cannot be
   state.shiftsDown = true; await button(page, 'Open shift').click();
   await expect(page.locator('.admin-page-head h3')).toHaveText('Sell');
   await expect(page.getByText('Shift open', { exact: true })).toBeVisible(); await expect(tile(page)).toContainText('Card 7K3Q-001');
-  await expect(page.locator('.sale-card')).not.toContainText('You have no open shift');
+  await expect(page.locator('.sale-card')).not.toContainText('Open a shift at');
 });
 
 test('a shift opened from Sell returns to the sale and checks the customer’s code again', async ({ page }) => {
   const state = await agentPhone(page, { shifts: [] });
   await enterCode(page, customerCode);
-  await expect(page.locator('.sale-card')).toContainText('You have no open shift at Kuwadzana.'); await expect(tile(page)).toHaveCount(0);
+  await expect(page.locator('.sale-card')).toContainText('Open a shift at Kuwadzana before you take cash.'); await expect(tile(page)).toHaveCount(0);
   await button(page, 'Open a shift').click();
   await expect(page.locator('.admin-page-head h3')).toHaveText('Cash shifts');
   const amount = page.getByLabel('Cash in your box now'); await expect(amount).toHaveValue('');
@@ -268,7 +268,7 @@ test('sales open while their status is still being checked are not called paused
 test('a refund waiting for its cash is announced on Sell and in the menu', async ({ page }) => {
   await agentPhone(page, { refunds: [{ id: refundId, saleId, siteName: 'Kuwadzana', bundleId: 'flex', amountMinor: 100, currency: 'USD', reason: 'Wrong bundle chosen', state: 'approved', requestedAt: now, decisionNote: 'Return the cash.', auditHead: 'a', events: [] }] });
   const menu = page.getByRole('button', { name: /^☰ Menu|^Menu · / });
-  await expect(menu).toContainText('Menu · Sell · 1 refund to return');
+  await expect(menu).toContainText('Menu · Sell · 1 refund');
   await openAgentSection(page, 'Refunds'); await expect(page.getByText('approved: return the cash', { exact: false })).toBeVisible();
 });
 

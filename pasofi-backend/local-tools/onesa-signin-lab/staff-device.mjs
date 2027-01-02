@@ -61,7 +61,7 @@ export async function staffDeviceJourney({ web, identityDir, webOrigin, identity
     await page.getByRole('button', { name: 'PasoFi agent', exact: true }).click();
     await page.waitForURL(url => url.pathname === '/admin');
     await offer.getByRole('button', { name: 'Turn on', exact: true }).click();
-    await expect(page.getByText('Done. PasoFi now asks for Face ID, your fingerprint or your screen lock.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Turned on.', { exact: true })).toBeVisible();
 
     // The next day: the access token and the proof are old, and the page was closed.
     const old = await db.query(`UPDATE onesa_session_renewals SET access_expires_at=now()-interval '1 day',staff_mfa_at=now()-interval '1 day',expires_at=now()+interval '89 days'

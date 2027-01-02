@@ -9,6 +9,9 @@ type Connection = {
   lastAccountingAt: string | null;
   chargedBytes: string;
   recent: boolean;
+  /** Of the bundle this connection uses. Only a service with several phones per bundle says so. */
+  phonesAllowed?: number;
+  phonesOnline?: number;
 };
 type Snapshot = { connections: Connection[]; truncated: boolean };
 
@@ -34,8 +37,7 @@ export default function HotspotConnections() {
     setChecking(true); setError(''); setAttempt(value => value + 1);
   }
   return <section className="workspace-card" aria-labelledby="hotspot-connections-heading">
-    <div className="workspace-section-head"><div><h3 id="hotspot-connections-heading">Hotspot connections</h3>
-      <p>Connections reported by PasoFi hotspot accounting.</p></div>
+    <div className="workspace-section-head"><h3 id="hotspot-connections-heading">Hotspot connections</h3>
       <button className="secondary" onClick={refresh} disabled={checking}>Refresh connections</button>
     </div>
     {checking && <p role="status">Checking hotspot connections…</p>}
@@ -44,10 +46,11 @@ export default function HotspotConnections() {
       {snapshot.connections.map(connection => <li key={connection.id}><div>
         <strong>{connection.siteName ?? 'Unregistered site'}</strong>
         <span>{connection.recent ? 'Recent accounting' : 'No recent accounting'}</span>
+        {(connection.phonesAllowed ?? 1) > 1 && <span>{connection.phonesOnline ?? 0} of {connection.phonesAllowed} phones online</span>}
         <small>Connected {staffDate(connection.startedAt)} · Last report {staffDate(connection.lastAccountingAt ?? connection.startedAt)}</small>
         <small>{new Intl.NumberFormat().format(BigInt(connection.chargedBytes))} bytes recorded</small>
       </div></li>)}
-    </ul> : <p>No open hotspot connections have been reported.</p>)}
-    {snapshot?.truncated && <p>Showing the 100 most recently reported connections.</p>}
+    </ul> : <p>Nobody is connected right now.</p>)}
+    {snapshot?.truncated && <p>Only the newest 100 are shown.</p>}
   </section>;
 }

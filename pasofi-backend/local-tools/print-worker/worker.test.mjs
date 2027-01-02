@@ -141,6 +141,26 @@ test('80 mm unlimited demo reprint uses the same voucher and makes precisely the
   assert.equal(elements.split(normalizedVoucher).length - 1, 2);
 });
 
+test('a bundle for several phones names the number and the same code, any other receipt stays as it was', () => {
+  const printed = (phones, paperWidth = 58) => {
+    const claim = cashClaim();
+    claim.job.paperWidth = paperWidth;
+    if (phones !== undefined) claim.receipt.sale.phones = phones;
+    return renderPrintElements(claim.job, claim.receipt, { ...config, paperWidth });
+  };
+  const today = printed(undefined);
+  for (const phones of [1, 0, 6, 2.5, '3', null]) assert.equal(printed(phones), today);
+  assert.doesNotMatch(today, /phones|each phone/);
+  for (const phones of [2, 3, 4, 5]) for (const paperWidth of [58, 80]) {
+    const elements = printed(phones, paperWidth);
+    assert.match(elements, new RegExp('Valid for 3 days&#10;</text><text [^>]+>' + phones + ' phones at once&#10;'));
+    const words = [...elements.matchAll(/<text [^>]+>([^<]*)&#10;<\/text>/g)].map(match => match[1]);
+    // A word is never cut: the narrow roll takes 30 letters a line.
+    assert.ok(words.join(' ').includes('Scan the QR or enter the code. Enter the same code on each phone. Keep this code private.'));
+    assert.ok(words.filter(line => /phone/.test(line)).every(line => line.length <= (paperWidth === 58 ? 30 : 42)));
+  }
+});
+
 test('test print has no voucher and the renderer refuses mismatched sale or unpaid data', () => {
   const { job, receipt } = cashClaim();
   const testJob = { ...job, kind: 'test', saleId: null, voucherId: null };

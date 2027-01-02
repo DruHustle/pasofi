@@ -97,6 +97,25 @@ public class ReceiptClaimTest {
         assertEquals(2, receipt.copies);
     }
 
+    @Test public void aBundleForSeveralPhonesNamesTheNumberAndTheSameCode() throws Exception {
+        JSONObject claim = receiptClaim();
+        sale(claim).put("phones", 3);
+        ReceiptClaim.Printable receipt = parse(claim);
+        assertEquals("flex · 7 d · 3 phones at once", receipt.rows.get(2));
+        assertEquals("Cash paid $1.50", receipt.rows.get(3));
+        assertEquals(Arrays.asList("Scan on PasoFi Wi-Fi to redeem", "Enter the same code on each phone."), receipt.notes);
+        sale(claim).put("simulation", true);
+        assertEquals("Cash paid $1.50 · Demo receipt", parse(claim).rows.get(3));
+        // One phone, no number, and anything that is not a number of phones: today's receipt.
+        java.util.List<String> today = parse(receiptClaim()).rows;
+        for (Object phones : new Object[]{1, 0, 6, -2, 2.5, "3", JSONObject.NULL}) {
+            JSONObject other = receiptClaim();
+            sale(other).put("phones", phones);
+            assertEquals(today, parse(other).rows);
+            assertEquals(Arrays.asList("Scan on PasoFi Wi-Fi to redeem"), parse(other).notes);
+        }
+    }
+
     @Test public void aTestJobHasNoVoucher() throws Exception {
         ReceiptClaim.Printable receipt = parse(testClaim());
         assertEquals(Arrays.asList("PasoFi", "Test receipt", "58 mm paper"), receipt.rows);
@@ -176,9 +195,14 @@ public class ReceiptClaimTest {
     }
 
     @Test public void layoutMatchesTheIOSReceiptAndItsQrCodeScans() throws Exception {
+        layoutFits(1);
+        layoutFits(5);
+    }
+
+    private static void layoutFits(int phones) throws Exception {
         JSONObject claim = receiptClaim();
         job(claim).put("copies", 2);
-        sale(claim).put("simulation", true);
+        sale(claim).put("simulation", true).put("phones", phones);
         ReceiptClaim.Printable receipt = parse(claim);
         ReceiptLayout layout = ReceiptLayout.of(receipt);
         assertEquals(960, layout.height);

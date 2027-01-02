@@ -30,7 +30,7 @@ function CheckCard({ staff, users, ready, verify }: { staff: Staff; users: Staff
   async function check(raw: string) {
     if (busy) return; const wanted = normalizePrintedVoucher(raw); clear();
     if (!voucherCharacters.test(wanted)) {
-      setCode(raw); setAnswer({ text: /^[A-Z0-9]{4}[0-9]{1,3}$/.test(wanted) ? 'That is the number of the card. Type the 16-character code printed below it, or find its purchase under Sales.' : 'That code is not complete. A voucher card has 16 letters and numbers.' }); return;
+      setCode(raw); setAnswer({ text: /^[A-Z0-9]{4}[0-9]{1,3}$/.test(wanted) ? 'That is the card’s number. Type the 16-character code below it, or find its purchase under Sales.' : 'That code is not complete. A voucher card has 16 letters and numbers.' }); return;
     }
     setCode(formatVoucherCode(wanted));
     if (!ready) { setWaiting(wanted); return; }
@@ -46,7 +46,7 @@ function CheckCard({ staff, users, ready, verify }: { staff: Staff; users: Staff
   return <section className="workspace-card">
     <h3>Check a card</h3>
     <CodeEntry scanLabel="Scan a card" label="Or type the 16-character code" value={code} busy={busy} onScan={scan} onChange={value => { setCode(value); clear(); }} onCheck={event => { event.preventDefault(); void check(code); }}>
-      <ActionResult text={waiting ? 'The code is kept and checked in a moment.' : answer.text} />
+      <ActionResult text={waiting ? 'Checking in a moment…' : answer.text} />
       {answer.saleId && <button type="button" className="secondary" disabled={sale.busy} onClick={event => void sale.openReceipt(answer.saleId!, event.currentTarget)}>Open this sale</button>}
     </CodeEntry>
     <div className="sale-opened">{sale.detail()}</div>
@@ -99,8 +99,8 @@ export default function VoucherCards({ staff, products, users, checks, ready, ve
     if (!unsold) { say(`Batch ${batch.label} has no unsold cards left to print.`, at); return; }
     const printed = printVoucherCards(sheet.batch, sheet.cards, agentName(sheet.batch.agentId));
     say(printed
-      ? `Printing ${printed} card${printed === 1 ? '' : 's'} from batch ${batch.label} on ${Math.ceil(printed / CARDS_PER_SHEET)} A4 sheet${printed > CARDS_PER_SHEET ? 's' : ''}. Cards stay inactive until an agent scans one and records the cash. Keep sheets out of public view.`
-      : 'Printing is unavailable in this browser. Try again from a computer connected to the printer.', at);
+      ? `Printing ${printed} card${printed === 1 ? '' : 's'} from batch ${batch.label} on ${Math.ceil(printed / CARDS_PER_SHEET)} A4 sheet${printed > CARDS_PER_SHEET ? 's' : ''}.`
+      : 'This browser can’t print. Use a computer with a printer.', at);
   }
 
   async function create(event: React.FormEvent) {
@@ -121,7 +121,7 @@ export default function VoucherCards({ staff, products, users, checks, ready, ve
       say(`Batch ${result.batch.label} is ready with ${result.batch.quantity} cards. Opening the print dialog…`);
       // The batch exists from here on. A retry of this form would create a second one.
       try { await print(result.batch, ''); }
-      catch { if (live.current) say(`Batch ${result.batch.label} was created, but its cards could not be opened for printing. Choose Print unsold cards next to it. Don’t create another batch.`); }
+      catch { if (live.current) say(`Batch ${result.batch.label} is created but not printed. Choose Print unsold cards next to it. Don’t create another batch.`); }
     } catch (error) {
       const rolledBack = error instanceof ApiError && (error.status === 400 || (error.status === 409 && rejected.includes(error.code)));
       const stopped = stoppedBySignInCheck(error, firstTry);
@@ -129,7 +129,7 @@ export default function VoucherCards({ staff, products, users, checks, ready, ve
       if (!live.current) return;
       if (rolledBack) setPending(false); else if (sent && !stopped) setPending(true);
       say(stopped ? signInCheckMessage : rolledBack ? `${messageFor(error)} No cards were created.` : !sent && !pending && !(error instanceof ApiError) ? 'Nothing was sent. Check your connection, then try again.'
-        : messageFor(error, 'No answer yet. Send it again: it prints the same cards, never a second batch.'));
+        : messageFor(error, 'No answer yet. Send it again: it prints the same cards.'));
     } finally { if (live.current) setBusy(false); }
   }
 
@@ -149,7 +149,7 @@ export default function VoucherCards({ staff, products, users, checks, ready, ve
       const result = await api<{ voided: number; batch: CardBatch }>(`/api/admin/voucher-cards/batches/${batch.id}/void`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ reason: voidReason.trim() }) });
       if (!live.current) return;
       setBatches(previous => previous.map(item => item.id === batch.id ? result.batch : item)); setVoidingId(''); setVoidReason('');
-      say(result.voided ? `Cancelled ${result.voided} unsold card${result.voided === 1 ? '' : 's'} in batch ${batch.label}. Sold cards are unaffected; refunds go through Cash and refunds.` : `Batch ${batch.label} had no unsold cards to cancel.`, batch.id);
+      say(result.voided ? `Cancelled ${result.voided} unsold card${result.voided === 1 ? '' : 's'} in batch ${batch.label}. Sold cards stay valid.` : `Batch ${batch.label} had no unsold cards to cancel.`, batch.id);
     } catch (error) { if (live.current) say(failedMessage(error), batch.id); }
     finally { if (live.current) setBusy(false); }
   }
@@ -160,9 +160,8 @@ export default function VoucherCards({ staff, products, users, checks, ready, ve
     {children}
     {ready && <section className="workspace-card">
       <h3>Print voucher cards</h3>
-      <p>Print A4 sheets of ten cards for one bundle. A card is worth nothing until an agent scans it and records the customer’s cash. The sale then takes one voucher from that agent’s stock, so give stock as usual.</p>
       <form className="form-grid" onSubmit={create}>
-        {pending && <div className="notice"><p><strong>No answer yet: {quantity} cards of {bundleLabel(products, bundleId)} for {agentId ? agentName(agentId) : 'any agent'}</strong></p><p>Send it again to see the result. It prints the same cards, never a second batch.</p></div>}
+        {pending && <div className="notice"><p><strong>No answer yet: {quantity} cards of {bundleLabel(products, bundleId)} for {agentId ? agentName(agentId) : 'any agent'}</strong></p><p>Send it again. It prints the same cards.</p></div>}
         <fieldset disabled={busy || pending}>
           <label>Bundle<select required value={bundleId} onChange={event => setBundleId(event.target.value)}>
             <option value="">Choose a bundle</option>
@@ -171,7 +170,7 @@ export default function VoucherCards({ staff, products, users, checks, ready, ve
           <label>Agent<select value={agentId} onChange={event => setAgentId(event.target.value)}>
             <option value="">Any approved agent</option>
             {agents.map(agent => <option key={agent.staffId} value={agent.staffId}>{agent.displayName}</option>)}
-          </select><small>Cards printed for one agent can only be activated by that agent.</small></label>
+          </select>{agentId && <small>Only this agent can activate them.</small>}</label>
           <label>Number of cards<input required type="number" min={1} max={500} step={1} value={quantity} onChange={event => setQuantity(event.target.value)} />
             <small>{Number(quantity) > 0 ? `${Math.ceil(Number(quantity) / CARDS_PER_SHEET)} A4 sheet${Number(quantity) > CARDS_PER_SHEET ? 's' : ''}` : 'Ten cards per sheet'}{selected ? ` · face value ${money(selected.price_minor * (Number(quantity) || 0), selected.currency)}` : ''}</small></label>
           <label>Reason<textarea required minLength={10} maxLength={500} rows={2} value={reason} onChange={event => setReason(event.target.value)} placeholder="Cards for Kuwadzana weekend sales" /></label>

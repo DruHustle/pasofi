@@ -85,7 +85,10 @@ final class ReceiptLayout {
                 y += 4 * scale;
                 codes.add(new Code(qr, (WIDTH - side) / 2, y, scale));
                 y += side + 4 * scale;
-                texts.add(new Text("Scan on PasoFi Wi-Fi to redeem", Style.NOTE, y, 18));
+                for (String note : receipt.notes) {
+                    texts.add(new Text(note, Style.NOTE, y, 18));
+                    y += 18;
+                }
             }
         }
         int height = receipt.copyHeight * receipt.copies;

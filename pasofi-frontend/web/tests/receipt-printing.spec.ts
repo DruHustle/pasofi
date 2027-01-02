@@ -34,7 +34,8 @@ const receipt: Receipt = {
 
 const nativeTicket = 't'.repeat(43);
 
-async function setup(page: Page, overrides: Partial<Printer> = {}, options: { printer?: boolean; printFails?: boolean; native?: boolean; android?: boolean } = {}) {
+async function setup(page: Page, overrides: Partial<Printer> = {}, options: { printer?: boolean; printFails?: boolean; native?: boolean; android?: boolean; sale?: Partial<typeof receipt.sale> & { phones?: number } } = {}) {
+  const sold = { ...receipt.sale, ...options.sale };
   const printer: Printer = {
     id: printerId, siteId: site.id, name: 'Test printer', transport: 'system', address: null,
     paperWidth: 58, copies: 1, autoPrint: false, isDefault: true, enabled: true,
@@ -64,6 +65,8 @@ async function setup(page: Page, overrides: Partial<Printer> = {}, options: { pr
         };
         return {
           text: slip.textContent,
+          // Words that reach over the edge of the paper are lost.
+          cutOff: [...slip.querySelectorAll('*')].filter(item => item.getBoundingClientRect().right > bounds.right + 0.5).map(item => item.textContent),
           width: slip.classList.contains('thermal-receipt-58') ? 58 : 80,
           codeText: code?.getAttribute('aria-label'),
           qrLabel: qr?.querySelector('title')?.textContent,
@@ -96,10 +99,10 @@ async function setup(page: Page, overrides: Partial<Printer> = {}, options: { pr
         payment: { method: 'cash', confirmed: true, amountMinor: 100, currency: 'USD' },
       });
       recorded = true;
-      return send({ sale: receipt.sale, replayed: false }, 201);
+      return send({ sale: sold, replayed: false }, 201);
     }
-    if (path === '/api/staff/sales') return send({ sales: recorded ? [receipt.sale] : [], hasMore: false, nextOffset: null });
-    if (path === `/api/staff/sales/${saleId}/receipt`) return send({ receipt });
+    if (path === '/api/staff/sales') return send({ sales: recorded ? [sold] : [], hasMore: false, nextOffset: null });
+    if (path === `/api/staff/sales/${saleId}/receipt`) return send({ receipt: { ...receipt, sale: sold } });
     if (path === '/api/staff/printers' && method === 'POST') {
       const printerSettings = request.postDataJSON();
       expect(request.headers()['idempotency-key']).toMatch(/^[a-f0-9-]{36}$/);
@@ -136,7 +139,7 @@ async function setup(page: Page, overrides: Partial<Printer> = {}, options: { pr
       const job = jobs.find(item => path.endsWith(`/${item.id}/begin`))!;
       expect(job.status).toBe('queued');
       Object.assign(job, { status: 'printing', startedAt: now });
-      return send({ job, receipt: job.kind === 'receipt' ? receipt : null });
+      return send({ job, receipt: job.kind === 'receipt' ? { ...receipt, sale: sold } : null });
     }
     if (path.endsWith('/result')) {
       actions.push('result');
@@ -158,7 +161,7 @@ async function confirmPaperSale(page: Page, queueReceipt = false) {
   await expect(page.getByLabel('Customer delivery')).toHaveCount(0);
   await expect(page.getByLabel('Customer mobile number')).toHaveCount(0);
   if (queueReceipt) {
-    const optIn = page.getByRole('checkbox', { name: 'Queue receipt print after this sale' });
+    const optIn = page.getByRole('checkbox', { name: 'Print receipt after this sale' });
     await expect(optIn).not.toBeChecked();
     await optIn.check();
   }
@@ -173,7 +176,7 @@ test('paid walk-in voucher is available without printing or sharing', async ({ p
   const state = await setup(page, {}, { printer: false });
   await page.setViewportSize({ width: 320, height: 800 });
   await confirmPaperSale(page);
-  await expect(page.getByText('Add a printer for this site', { exact: false })).toBeVisible();
+  await expect(page.getByText('Add a printer under Printer.', { exact: false })).toBeVisible();
   const delivery = page.getByRole('group', { name: 'Voucher delivery', exact: true });
   const email = delivery.getByRole('checkbox', { name: 'Email voucher', exact: true });
   const download = delivery.getByRole('checkbox', { name: 'Download voucher', exact: true });
@@ -186,7 +189,7 @@ test('paid walk-in voucher is available without printing or sharing', async ({ p
   await page.getByLabel('Customer WhatsApp number').fill('077 123 4567');
   await expect(page.getByRole('link', { name: 'Open WhatsApp chat' })).toHaveAttribute('href', 'https://wa.me/263771234567');
   await page.getByRole('button', { name: 'Copy voucher message' }).click();
-  await expect(page.locator('body')).toHaveAttribute('data-clipboard', new RegExp(voucherCode));
+  await expect(page.locator('body')).toHaveAttribute('data-clipboard', new RegExp(voucherCode)); await expect(page.locator('body')).not.toHaveAttribute('data-clipboard', /phones/);
   await email.check();
   await page.getByLabel('Customer email', { exact: true }).fill('buyer@example.invalid');
   await expect(page.getByRole('link', { name: 'Open email draft' })).toHaveAttribute('href', 'mailto:buyer@example.invalid?subject=PasoFi%20voucher');
@@ -211,7 +214,7 @@ test('58 mm system print and reprint reuse the same receipt and report unconfirm
   await expect(page.getByRole('button', { name: 'Print receipt', exact: true })).toBeEnabled();
   expect(state.actions).toEqual(['sale']);
   await page.getByRole('button', { name: 'Print receipt', exact: true }).click();
-  await expect(page.getByText('Printing is unconfirmed.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Check the paper before you print another copy.', { exact: false })).toBeVisible();
   await expect(page.locator('.agent-print-receipt')).toHaveCount(0);
   const first = await page.locator('body').getAttribute('data-printed');
   const firstSlips = JSON.parse(first!);
@@ -222,13 +225,28 @@ test('58 mm system print and reprint reuse the same receipt and report unconfirm
   expect(first).not.toContain('Duplicate copy');
   expect(state.outcomes).toEqual([{ status: 'unknown', code: 'submission_unverified' }]);
   await page.getByRole('button', { name: 'Reprint receipt', exact: true }).click();
-  await expect(page.getByText('Check whether the previous copy came out.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Did the last copy come out?', { exact: false })).toBeVisible();
   expect(state.queueRequests).toHaveLength(1);
   await page.getByRole('button', { name: 'Confirm duplicate copy' }).click();
   await expect.poll(() => state.outcomes.length).toBe(2);
   await expect(page.locator('body')).toHaveAttribute('data-printed', /Duplicate copy/);
   expect(state.queueRequests.map(job => [job.saleId, job.reprint])).toEqual([[saleId, false], [saleId, true]]);
   expect(state.actions.filter(action => action === 'sale')).toHaveLength(1);
+});
+
+for (const phones of [undefined, 1, 2, 3, 5]) for (const paperWidth of [58, 80] as const) test(`a ${paperWidth} mm receipt for ${phones ?? 'no number of'} phones`, async ({ page }) => {
+  await setup(page, { paperWidth }, phones === undefined ? {} : { sale: { phones } });
+  await confirmPaperSale(page); await page.emulateMedia({ media: 'print' }); await page.getByRole('button', { name: 'Print receipt', exact: true }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-printed', /./); const [slip] = JSON.parse((await page.locator('body').getAttribute('data-printed'))!);
+  expect(slip).toMatchObject({ width: paperWidth, groupsFit: true, qrFits: true, cutOff: [] }); expect(slip.text).toContain('5 GB · 7 days');
+  if (phones && phones > 1) { expect(slip.text).toContain(`5 GB · 7 days${phones} phones at once`); expect(slip.text).toContain('Enter the same code on each phone.'); }
+  else expect(slip.text).not.toMatch(/phone/i);
+});
+
+test('the message an agent sends says on how many phones the same code works', async ({ page }) => {
+  await setup(page, {}, { printer: false, sale: { phones: 3 } }); await confirmPaperSale(page);
+  const delivery = page.getByRole('group', { name: 'Voucher delivery', exact: true }); await delivery.getByRole('checkbox', { name: 'Send voucher to WhatsApp', exact: true }).check();
+  await page.getByRole('button', { name: 'Copy voucher message' }).click(); await expect(page.locator('body')).toHaveAttribute('data-clipboard', /Same code on up to 3 phones\./);
 });
 
 test.describe('on a phone far from Zimbabwe', () => {
@@ -308,7 +326,7 @@ test('a configured Epson printer still needs explicit opt-in for this sale', asy
 test('per-sale opt-in queues an Epson job only after payment and leaves the browser quiet', async ({ page }) => {
   const state = await setup(page, { paperWidth: 80, transport: 'epson_epos', autoPrint: true, address: '192.168.10.20' });
   await confirmPaperSale(page, true);
-  await expect(page.getByText('Queued for the site printer.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Sent to the printer.', { exact: false })).toBeVisible();
   expect(state.actions).toEqual(['sale', 'queue']);
   await expect(page.locator('body')).not.toHaveAttribute('data-printed', /./);
 });
@@ -316,14 +334,14 @@ test('per-sale opt-in queues an Epson job only after payment and leaves the brow
 for (const configured of [true, false]) test(`a receipt says what to do when ${configured ? 'the printer is switched off' : 'the site has no printer'}`, async ({ page }) => {
   await setup(page, { enabled: false }, { printer: configured });
   await confirmPaperSale(page);
-  await expect(page.getByText(configured ? 'The printer for this site is switched off. Choose Connect under Printer.' : 'Add a printer for this site under Printer.', { exact: false })).toBeVisible();
+  await expect(page.getByText(configured ? 'The printer is switched off. Choose Connect under Printer.' : 'Add a printer under Printer.', { exact: false })).toBeVisible();
 });
 
 test('a first printer is ready to use at once and a test receipt contains no voucher', async ({ page }) => {
   const state = await setup(page, {}, { printer: false });
   await page.goto('/admin');
   await openAgentSection(page, 'Printer');
-  await expect(page.getByRole('checkbox', { name: /Offer automatic queuing/ })).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Offer printing with each sale' })).not.toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Use this printer at this site' })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Default printer' })).toBeChecked();
   await expect(page.getByLabel('Paper width')).toHaveValue('58');

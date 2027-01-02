@@ -14,8 +14,8 @@ export default function ReceiptCode({ voucher, qr = false, asked, onAsk }: { vou
   if (!voucher.code) return null;
   if (!codeReadable(voucher, asked)) return <button type="button" className="secondary used-code-button" onClick={onAsk}>Show code to help the customer</button>;
   return <>
-    {qr && (used || voucher.state === 'valid') && voucherCharacters.test(normalizePrintedVoucher(voucher.code)) && <div className="receipt-qr"><QRCodeSVG value={printedVoucherUrl(voucher.code)} size={176} marginSize={3} role="img" title="Voucher QR code" /><p>Let the customer scan this, or type the code below under Redeem voucher.</p></div>}
+    {qr && (used || voucher.state === 'valid') && voucherCharacters.test(normalizePrintedVoucher(voucher.code)) && <div className="receipt-qr"><QRCodeSVG value={printedVoucherUrl(voucher.code)} size={176} marginSize={3} role="img" title="Voucher QR code" /><p>The customer scans this, or types the code under Redeem voucher.</p></div>}
     <label>Voucher code<input ref={field} readOnly value={voucher.code} autoComplete="off" aria-describedby={used ? 'used-code-note' : undefined} onFocus={event => event.target.select()} /></label>
-    {used && <p id="used-code-note" className="used-code-note">This code opens the bundle on any phone. Give it only to the person who bought it.</p>}
+    {used && <p id="used-code-note" className="used-code-note">Give this code only to the person who bought it.</p>}
   </>;
 }

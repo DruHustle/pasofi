@@ -133,7 +133,7 @@ test('a code opened with the phone’s camera is checked at the site of the open
 test('a customer’s code opened without a known site waits for the site, and is then checked by itself', async ({ page }) => {
   const state = await agentApi(page, { sites: [kuwadzana, lawfield] });
   await page.goto(link());
-  await expect(page.getByText('The customer’s code is ready. Choose where you’re selling to check it.')).toBeVisible();
+  await expect(page.getByText('Choose where you’re selling to check the code.')).toBeVisible();
   expect(state.lookups).toEqual([]);
   await page.getByRole('combobox', { name: 'Selling at', exact: true }).selectOption(kuwadzana.id);
   await expect(page.locator('.sale-card .summary-tile').getByText('$0.50', { exact: true })).toBeVisible();
@@ -144,7 +144,7 @@ test('a code scanned before signing in waits for the agent, and a second scan re
   let signedIn = false;
   const state = await agentApi(page, { signedIn: () => signedIn });
   await page.goto(link());
-  await expect(page.getByText('PasoFi agents: sign in within five minutes', { exact: false })).toBeVisible();
+  await expect(page.getByText('Agents: sign in within five minutes', { exact: false })).toBeVisible();
   expect(state.lookups).toEqual([]);
   // Sign-in leaves this page and comes back to it.
   signedIn = true; await page.goto('/admin');
@@ -169,7 +169,7 @@ test('an old code is refused, a broken link is ignored, and another role is told
   role = 'support';
   await page.route('**/api/staff/session', route => json(route, { ...agent, role }));
   await page.goto('about:blank'); await page.goto(link());
-  await expect(page.getByText('Only an agent account can complete the sale.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Only an agent can complete the sale.', { exact: false })).toBeVisible();
   expect(state.lookups).toHaveLength(1);
 });
 

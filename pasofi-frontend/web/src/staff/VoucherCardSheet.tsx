@@ -5,6 +5,7 @@ import type { CamelAllowanceTerms } from '../allowance-contract';
 import { bundleTerms, money, staffDate } from '../business';
 import Icon from '../Icon';
 import { formatVoucherCode, printedVoucherUrl } from '../printed-voucher';
+import { type PhoneTerms, phonesAtOnce, sameCodeOnEachPhone } from './phones';
 import { systemPrintBusy } from './ThermalReceipt';
 import './voucher-cards.css';
 
@@ -12,7 +13,7 @@ export type CardBatch = {
   id: string; label: string; bundleId: string; agentId: string | null; quantity: number; reason: string;
   createdAt: string; createdBy: string; priceMinor: number; currency: string; validitySeconds: number; published: boolean;
   counts: { printed: number; sold: number; void: number };
-} & CamelAllowanceTerms;
+} & PhoneTerms & CamelAllowanceTerms;
 export type SheetCard = { number: number; serial: string; state: 'printed' | 'sold' | 'void'; code: string | null };
 export const CARDS_PER_SHEET = 10;
 
@@ -25,6 +26,7 @@ function VoucherCard({ batch, card }: { batch: CardBatch; card: SheetCard & { co
     <div className="voucher-card-body">
       <div className="voucher-card-terms">
         <strong className="voucher-card-plan">{bundleTerms(batch, batch.validitySeconds)}</strong>
+        {phonesAtOnce(batch) && <strong className="voucher-card-phones">{phonesAtOnce(batch)}</strong>}
         <span className="voucher-card-price">{money(batch.priceMinor, batch.currency)}</span>
         <span className="voucher-card-code-label">Voucher code</span>
         <span className="voucher-card-code">{formatVoucherCode(card.code)}</span>
@@ -33,7 +35,8 @@ function VoucherCard({ batch, card }: { batch: CardBatch; card: SheetCard & { co
     </div>
     <ol>
       <li>Pay a PasoFi agent. They scan this card to activate it.</li>
-      <li>Join PasoFi Wi-Fi, then scan the QR code or enter the code under Redeem voucher.</li>
+      <li>Join PasoFi Wi-Fi. Scan the card, or enter its code in Redeem voucher.</li>
+      {sameCodeOnEachPhone(batch) && <li>{sameCodeOnEachPhone(batch)}</li>}
     </ol>
     <footer>Not valid until activated · Keep this code private</footer>
   </article>;

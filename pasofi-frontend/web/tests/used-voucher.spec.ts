@@ -24,11 +24,11 @@ async function open(page: Page, as: 'agent' | 'administrator', caps: Partial<Cap
 }
 const receipt = (page: Page) => page.locator('.private-receipt'), codeField = (page: Page) => page.getByLabel('Voucher code', { exact: true });
 const view = (page: Page, id: string) => page.getByRole('button', { name: 'View receipt' }).nth(sales.findIndex(item => item.id === id)).click();
-const note = 'This code opens the bundle on any phone. Give it only to the person who bought it.';
+const note = 'Give this code only to the person who bought it.';
 
 for (const as of ['agent', 'administrator'] as const) test(`an ${as} sees the code of a used voucher only after asking for it`, async ({ page }) => {
   await open(page, as); await view(page, byCard);
-  await expect(receipt(page)).toContainText('Used: the customer has added it to their phone or account.');
+  await expect(receipt(page)).toContainText('Used.');
   await expect(codeField(page)).toHaveCount(0); await expect(page.getByRole('button', { name: 'Copy voucher' })).toHaveCount(0); await expect(page.locator('body')).not.toContainText(code);
   // By keyboard too: the code takes the place of the button and is read out with its note.
   const ask = receipt(page).getByRole('button', { name: show }); await ask.focus(); await page.keyboard.press('Enter');
@@ -43,7 +43,7 @@ for (const as of ['agent', 'administrator'] as const) test(`an ${as} sees the co
 test('a voucher that was not used yet shows its code at once, as before', async ({ page }) => {
   await open(page, 'agent'); await view(page, fresh);
   await expect(codeField(page)).toHaveValue(code); await expect(receipt(page).getByRole('img', { name: 'Voucher QR code' })).toBeVisible(); await expect(page.getByRole('button', { name: 'Copy voucher', exact: true })).toBeVisible();
-  await expect(receipt(page).getByRole('button', { name: show })).toHaveCount(0); await expect(receipt(page)).toContainText('Not used yet. Give this only to the customer for this sale.');
+  await expect(receipt(page).getByRole('button', { name: show })).toHaveCount(0); await expect(receipt(page)).toContainText('Not used yet. Give it only to the person who paid.');
   await expect(receipt(page)).not.toContainText(note); await expect(receipt(page)).not.toContainText('Connection needs review');
   await expect(page.getByRole('heading', { name: 'Customer’s receipt' })).toBeFocused();
 });
@@ -57,7 +57,7 @@ test('a used voucher is still printed without showing its code first', async ({ 
 for (const [name, id] of [['code', byCode], ['code and an SMS', bySms]]) test(`a customer who bought with their own ${name} gets the way back from the agent`, async ({ page }) => {
   // This customer has only ever seen the ten characters on their phone, so “the same code” would send them in a circle.
   await open(page, 'agent'); await view(page, id);
-  await expect(receipt(page)).toContainText('Give the customer the code above. It brings the bundle back.'); await expect(receipt(page)).not.toContainText('enter the same code again');
+  await expect(receipt(page)).toContainText('Give the customer the code above.'); await expect(receipt(page)).not.toContainText('enter the same code again');
   const ask = receipt(page).getByRole('button', { name: show }), advice = receipt(page).getByText('Give the customer the code above.', { exact: false });
   expect((await ask.boundingBox())!.y).toBeLessThan((await advice.boundingBox())!.y); await ask.click();
   expect((await codeField(page).boundingBox())!.y).toBeLessThan((await advice.boundingBox())!.y);
@@ -65,10 +65,10 @@ for (const [name, id] of [['code', byCode], ['code and an SMS', bySms]]) test(`a
 
 test('a customer who holds the code is told to enter it again', async ({ page }) => {
   await open(page, 'agent'); await view(page, byCard);
-  await expect(receipt(page)).toContainText('The customer can enter the same code again on the PasoFi website, or sign in if they have an account.'); await expect(receipt(page)).not.toContainText('Give the customer the code above');
+  await expect(receipt(page)).toContainText('The customer enters the same code again. With an account, they only sign in.'); await expect(receipt(page)).not.toContainText('Give the customer the code above');
 });
 
-for (const [as, way] of [['agent', 'ask an administrator. The code can’t help then.'], ['administrator', 'settle that session under Wi-Fi sessions.']] as const) test(`on the receipt an ${as} reads the way out of a connection that needs review`, async ({ page }) => {
+for (const [as, way] of [['agent', 'ask an administrator.'], ['administrator', 'settle it under Wi-Fi sessions.']] as const) test(`on the receipt an ${as} reads the way out of a connection that needs review`, async ({ page }) => {
   await open(page, as);
   for (const id of [byCard, byCode]) { await view(page, id); await expect(receipt(page)).toContainText(`If the customer’s page says “Connection needs review”, ${way}`); await page.getByRole('button', { name: 'Hide receipt' }).click(); }
   // The administrator's menu calls that page by the same name.

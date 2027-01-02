@@ -184,6 +184,7 @@ test('strict genuine-result parser rejects contradictory or missing model/usage 
   assert.ok(relatedHelp('voucher').every(source => articles.some(article => article.id === source.id && article.question === source.question)));
   assert.equal(relatedHelp('I forgot my password')[0].id, 'forgot-password');
   assert.equal(relatedHelp('Use my bundles on another device')[0].id, 'other-device');
+  assert.equal(relatedHelp('How many phones can use one bundle at once?')[0].id, 'other-device');
 });
 
 test('provider has a total bounded deadline and explicit cancellation, without automatic retries', async () => {

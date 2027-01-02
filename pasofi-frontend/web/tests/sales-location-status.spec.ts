@@ -88,7 +88,7 @@ test('lost status response restores its exact key and refreshes a later decision
  state.site.name=longLocationName;await page.setViewportSize({width:320,height:850});await openSites(page);await page.getByRole('button',{name:`Review sales status for ${longLocationName}`}).click();await page.getByLabel('Reason',{exact:true}).fill('Pause new sales while the location is commissioned');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth)).toBe(true);await page.screenshot({path:testInfo.outputPath('sales-location-review-320.png'),fullPage:true});
  await page.getByRole('button',{name:'Pause new sales',exact:true}).click();
- await expect(page.getByText('Send the same decision again before making another change.',{exact:false})).toBeVisible();
+ await expect(page.getByText('Send it again before you change anything else.',{exact:false})).toBeVisible();
  state.site={...state.site,enabled:true,version:'3'};
  await page.reload();await openAdminPage(page,'Sites');
  await expect(page.getByText(`Pause new sales at ${longLocationName}`,{exact:true})).toBeVisible();await expect(page.getByRole('button',{name:`Review sales status for ${longLocationName}`})).toBeDisabled();
@@ -99,16 +99,16 @@ test('lost status response restores its exact key and refreshes a later decision
 test('malformed saved JSON blocks writes and requires an explicit local recovery after current status is reviewed',async({page})=>{
  const raw=JSON.stringify({key:'cccccccc-cccc-4ccc-8ccc-cccccccccccc',payload:JSON.stringify({siteId,body:null})});
  await page.addInitScript(({key,value})=>sessionStorage.setItem(key,value),{key:storageKey,value:raw});const state=await setup(page);await openSites(page);
- await expect(page.getByRole('alert')).toContainText('A saved decision can’t be read');await expect(page.getByRole('button',{name:'Review sales status for Reviewed sales location'})).toBeDisabled();
+ await expect(page.getByRole('alert')).toContainText('An earlier decision can’t be read');await expect(page.getByRole('button',{name:'Review sales status for Reviewed sales location'})).toBeDisabled();
  expect(await page.evaluate(key=>sessionStorage.getItem(key),storageKey)).toBe(raw);expect(state.patches).toHaveLength(0);
- const discard=page.getByRole('button',{name:'Discard unreadable local decision after review'});await expect(discard).toBeDisabled();await page.getByRole('button',{name:'Refresh sites',exact:true}).click();await expect(discard).toBeEnabled();await discard.click();
- await expect(page.getByText('Unreadable decision discarded.',{exact:false})).toBeVisible();await expect(page.getByRole('button',{name:'Review sales status for Reviewed sales location'})).toBeEnabled();expect(state.patches).toHaveLength(0);expect(await page.evaluate(key=>sessionStorage.getItem(key),storageKey)).toBeNull();
+ const discard=page.getByRole('button',{name:'Discard it'});await expect(discard).toBeDisabled();await page.getByRole('button',{name:'Refresh sites',exact:true}).click();await expect(discard).toBeEnabled();await discard.click();
+ await expect(page.getByText('Discarded.',{exact:false})).toBeVisible();await expect(page.getByRole('button',{name:'Review sales status for Reviewed sales location'})).toBeEnabled();expect(state.patches).toHaveLength(0);expect(await page.evaluate(key=>sessionStorage.getItem(key),storageKey)).toBeNull();
 });
 
 test('storage denied before a status request sends no mutation and does not claim a saved decision',async({page})=>{
  const state=await setup(page);await openSites(page);await page.getByRole('button',{name:'Review sales status for Reviewed sales location'}).click();await page.getByLabel('Reason',{exact:true}).fill('Pause the sales location after the reviewed checks');
  await page.evaluate(key=>{const original=Storage.prototype.setItem;Storage.prototype.setItem=function(name,value){if(name===key)throw new DOMException('Storage blocked','QuotaExceededError');original.call(this,name,value);};},storageKey);
- await page.getByRole('button',{name:'Pause new sales',exact:true}).click();await expect(page.getByText('The decision could not be saved in this browser, so no change was sent.',{exact:false})).toBeVisible();expect(state.patches).toHaveLength(0);await expect(page.getByRole('button',{name:'Send it again'})).toHaveCount(0);
+ await page.getByRole('button',{name:'Pause new sales',exact:true}).click();await expect(page.getByText('Nothing was sent: this browser keeps no data.',{exact:false})).toBeVisible();expect(state.patches).toHaveLength(0);await expect(page.getByRole('button',{name:'Send it again'})).toHaveCount(0);
 });
 
 test('a site without cash approval says so once, and the Online site never does',async({page})=>{

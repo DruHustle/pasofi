@@ -33,7 +33,7 @@ for (const [others, sites] of [['one other site', [goromonzi]], ['two other site
   const state = await agentPhone(page, { sites: [...sites] });
   await expect(page.locator('.sale-card').getByText(notice, { exact: true })).toBeVisible(); await expect(sellingAt(page)).toHaveValue('');
   // A customer's code is kept until the agent has said where they are.
-  await enterCode(page, customerCode); await expect(page.getByText('The customer’s code is ready. Choose where you’re selling to check it.')).toBeVisible(); expect(state.lookups).toEqual([]);
+  await enterCode(page, customerCode); await expect(page.getByText('Choose where you’re selling to check the code.')).toBeVisible(); expect(state.lookups).toEqual([]);
   await sellingAt(page).selectOption(goromonzi.id);
   await expect(page.getByText(notice, { exact: true })).toHaveCount(0); await expect(page.locator('.sale-card .summary-tile')).toContainText(`Customer’s code ${customerCode}`); expect(state.lookups).toEqual([{ code: customerCode, siteId: goromonzi.id }]);
   // The choice holds from now on.

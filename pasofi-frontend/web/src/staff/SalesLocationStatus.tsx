@@ -26,7 +26,7 @@ function reviewable(site:Site):site is Site&{enabled:boolean;version:string}{ret
 function Status({site,demo}:{site:Site;demo:boolean}){
  const status=siteStatus(site,demo);
  return <><span className={`status-pill ${status.tone}`}>{status.text}</span>{demo&&<span>Demo site (no real payment)</span>}
-  {site.enabled&&!demo&&site.kind!=='online'&&site.cashSalesApproved!==true&&<small>Cash sales start after the network check. PasoFi’s technical team switches this on.</small>}</>;
+  {site.enabled&&!demo&&site.kind!=='online'&&site.cashSalesApproved!==true&&<small>Cash sales start after the network check.</small>}</>;
 }
 
 export default function SalesLocationStatus({staff,sites,capabilities,onSites}:{staff:Staff;sites:Site[];capabilities:Capabilities|null;onSites:(sites:Site[])=>void}) {
@@ -47,7 +47,7 @@ export default function SalesLocationStatus({staff,sites,capabilities,onSites}:{
  async function verify(){const current=await api<Staff>('/api/staff/session');if(current.staffId!==staff.staffId||current.version!==staff.version||current.status!=='approved'||current.role!=='admin'||current.mfaVerified!==true)throw new ApiError(401,'staff_changed');}
  async function refresh(){await verify();const result=await api<{sites:Site[]}>('/api/staff/sites');if(live.current)onSites(result.sites);}
  async function reload(){if(busy)return;setBusy(true);try{await refresh();if(live.current){setReviewedRecovery(true);setMessage('Sites refreshed.');}}catch(error){if(live.current)setMessage(messageFor(error));}finally{if(live.current)setBusy(false);}}
- async function discardUnreadable(){if(busy||storageProblem!=='unreadable'||!reviewedRecovery)return;setBusy(true);try{await refresh();if(!live.current)return;finishMutation(owner,'sales-location-status');setStorageProblem(null);setReviewedRecovery(false);setMessage('Unreadable decision discarded. An earlier change may still have been saved. Check the list before making another decision.');}catch(error){if(live.current)setMessage(messageFor(error,'The saved record could not be cleared. No change was sent to the server.'));}finally{if(live.current)setBusy(false);}}
+ async function discardUnreadable(){if(busy||storageProblem!=='unreadable'||!reviewedRecovery)return;setBusy(true);try{await refresh();if(!live.current)return;finishMutation(owner,'sales-location-status');setStorageProblem(null);setReviewedRecovery(false);setMessage('Discarded. Check the list: the earlier change may have been saved.');}catch(error){if(live.current)setMessage(messageFor(error,'This could not be discarded. Try again.'));}finally{if(live.current)setBusy(false);}}
  function choose(site:Site){if(!canChange||!storageReady||storageProblem||busy||draft||!reviewable(site))return;setSelected(site);setReason('');setMessage('');}
  async function submit(event:React.FormEvent){
   event.preventDefault();if(busy||!canChange||!storageReady||storageProblem||(!draft&&(!selected||reason.trim().length<10)))return;
@@ -63,8 +63,8 @@ export default function SalesLocationStatus({staff,sites,capabilities,onSites}:{
    const confirmation=result.replayed?'Your earlier decision was saved.':`Saved: new sales ${request.body.enabled?'are open':'are paused'} at ${sites.find(site=>site.id===request.siteId)?.name??'this site'}.`;
    // A replay returns the original decision; another administrator may have
    // changed the site since. Display a fresh read, not the replayed status.
-   try{await refresh();if(live.current)setMessage(`${confirmation} The list shows the latest status.`);}
-   catch{if(live.current)setMessage(`${confirmation} Refresh sites to check the latest status.`);}
+   try{await refresh();if(live.current)setMessage(confirmation);}
+   catch{if(live.current)setMessage(`${confirmation} Choose Refresh sites to see it.`);}
   }catch(error){
    const rejected=error instanceof ApiError&&((error.status===409&&error.code==='version_conflict')||(error.status===400&&error.code==='invalid_site_status')||(error.status===404&&error.code==='not_found'));
    if(rejected){finishMutation(owner,'sales-location-status');if(live.current){setDraft(null);setSelected(null);setReason('');}try{await refresh();}catch{/* Keep the authoritative rejection; refresh remains available. */}}
@@ -72,20 +72,20 @@ export default function SalesLocationStatus({staff,sites,capabilities,onSites}:{
    if(stopped)finishMutation(owner,'sales-location-status');
    // From here on only the same decision may be sent again.
    else if(attempted&&!rejected&&live.current)setDraft(request);
-   if(live.current)setMessage(stopped?signInCheckMessage:rejected?messageFor(error,'This change was refused. Refresh and check the site.'):attempted?`${messageFor(error)} Send the same decision again before making another change.`:error instanceof ApiError?`${messageFor(error)} No change was sent by this attempt.`:draft?'The saved decision could not be read in this browser. No change was sent by this attempt; the earlier decision may still have completed. Enable browser storage and reload.':'The decision could not be saved in this browser, so no change was sent. Enable browser storage before trying again.');
+   if(live.current)setMessage(stopped?signInCheckMessage:rejected?messageFor(error,'This change was refused. Refresh and check the site.'):attempted?`${messageFor(error)} Send it again before you change anything else.`:error instanceof ApiError?`${messageFor(error)} Nothing was sent.`:draft?'Nothing was sent: this browser keeps no data. Allow storage for this website, then reload. Your earlier decision may have been saved.':'Nothing was sent: this browser keeps no data. Allow storage for this website, then try again.');
   }finally{if(live.current)setBusy(false);}
  }
  const pendingName=draft?(sites.find(site=>site.id===draft.siteId)?.name??draft.siteId):'';
  return <section className="workspace-card" aria-labelledby="sales-locations-heading">
   <div className="workspace-section-head"><h3 id="sales-locations-heading">Sales at each site</h3><button className="secondary" disabled={busy} onClick={reload}>Refresh sites</button></div>
-  <p>Open or pause new sales at a site. Receipts, stock and history stay, and customers keep their Wi-Fi.</p>
   {!canChange&&<p className="notice">Sales can’t be opened or paused here until the service is updated.</p>}
-  {storageProblem==='unreadable'&&<div className="notice" role="alert"><p>A saved decision can’t be read. It may already have been saved. Refresh sites and check the list before you discard it. Discarding does not undo a saved change.</p><button className="secondary" disabled={busy||!reviewedRecovery} onClick={discardUnreadable}>Discard unreadable local decision after review</button></div>}
-  {storageProblem==='unavailable'&&<p className="notice" role="alert">Saved decisions cannot be checked because browser storage is unavailable. No change has been sent from this page. Enable browser storage and reload before making a decision; an earlier request may have completed.</p>}
+  {storageProblem==='unreadable'&&<div className="notice" role="alert"><p>An earlier decision can’t be read. It may have been saved. Refresh sites, check the list, then discard it.</p><button className="secondary" disabled={busy||!reviewedRecovery} onClick={discardUnreadable}>Discard it</button></div>}
+  {storageProblem==='unavailable'&&<p className="notice" role="alert">This browser keeps no data. Allow storage for this website, then reload.</p>}
   {sites.length===0?<p>No sites yet.</p>:<ul className="inventory-list">{sites.map(site=><li key={site.id}><div><strong>{site.name}</strong><Status site={site} demo={capabilities?.demo===true}/></div>{canChange&&reviewable(site)&&<button className="secondary" disabled={busy||!!draft||!storageReady||!!storageProblem} onClick={()=>choose(site)} aria-label={`Review sales status for ${site.name}`}>Review</button>}</li>)}</ul>}
   {(selected||draft)&&<form className="form-grid" onSubmit={submit}>
    <h4>{draft?`No answer yet for ${pendingName}`:`${selected!.enabled?'Pause':'Open'} new sales at ${selected!.name}`}</h4>
    {draft?<div className="notice"><p><strong>{draft.body.enabled?'Open':'Pause'} new sales at {pendingName}</strong><br/>Reason: {draft.body.reason}</p><p>Send it again to see the result. It cannot overwrite a later change.</p></div>:<fieldset disabled={busy||!canChange}><label>Reason<textarea required minLength={10} maxLength={500} rows={3} value={reason} onChange={event=>setReason(event.target.value)} aria-describedby="sales-location-reason-hint"/></label><p id="sales-location-reason-hint">At least 10 characters.</p></fieldset>}
+   {!draft&&selected!.enabled&&<p>Customers keep their Wi-Fi and their bundles.</p>}
    <button className="primary" disabled={busy||!canChange||!storageReady||!!storageProblem||(!draft&&reason.trim().length<10)}>{draft?'Send it again':selected!.enabled?'Pause new sales':'Open new sales'}</button>
    {!draft&&<button type="button" className="secondary" disabled={busy} onClick={()=>{setSelected(null);setReason('');}}>Cancel</button>}
   </form>}
