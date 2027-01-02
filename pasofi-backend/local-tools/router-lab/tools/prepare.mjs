@@ -9,10 +9,12 @@ export async function prepare() {
   node('generate-secrets.mjs', '--directory', secrets, '--new-install-only'); node('generate-vercel-secret.mjs', '--directory', secrets, '--add-vercel-proxy');
   mkdirSync(tls, { recursive: true });
   const openssl = (...args) => execFileSync('openssl', args, { cwd: tls, stdio: 'pipe' });
-  openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key', '-out', 'ca.crt', '-days', '365', '-subj', '/CN=PasoFi router lab authority');
+  // Complete, because new versions of Python refuse an authority whose certificate does not say what it is for.
+  writeFileSync(join(tls, 'ca.cnf'), '[req]\ndistinguished_name=name\nx509_extensions=authority\n[name]\n[authority]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\n');
+  openssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'ca.key', '-out', 'ca.crt', '-days', '365', '-subj', '/CN=PasoFi router lab authority', '-config', 'ca.cnf');
   const leaf = (name, dns) => {
     openssl('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', `${name}.key`, '-out', `${name}.csr`, '-subj', `/CN=${dns[0]}`);
-    writeFileSync(join(tls, `${name}.ext`), `subjectAltName=${dns.map(d => 'DNS:' + d).join(',')}\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n`);
+    writeFileSync(join(tls, `${name}.ext`), `subjectAltName=${dns.map(d => 'DNS:' + d).join(',')}\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n`);
     openssl('x509', '-req', '-in', `${name}.csr`, '-CA', 'ca.crt', '-CAkey', 'ca.key', '-CAcreateserial', '-out', `${name}.crt`, '-days', '300', '-extfile', `${name}.ext`);
   };
   const put = (from, to) => { copyFileSync(from, to); chmodSync(to, 0o444); };
