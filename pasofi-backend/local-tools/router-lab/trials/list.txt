@@ -28,4 +28,4 @@ parts2          | 20 | 10 |                 | node trials/cases.mjs parts2 211
 part-listener   | 10 |  4 | chromium webkit | node trials/part-away.mjs 161 radius-api
 part-ledger     | 10 |  4 | chromium webkit | node trials/part-away.mjs 171 prepaid-access
 back            | 30 | 14 | chromium live   | node trials/cases.mjs back 181
-minutes         | 18 |  9 |                 | bash trials/minutes.sh 240
+minutes         | 20 | 11 |                 | bash trials/minutes.sh 240

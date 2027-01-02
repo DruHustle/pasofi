@@ -20,9 +20,13 @@ for row in "2 2 3" "5 5 7" "9 8 10"; do set -- $row
   # a guest who takes the free minutes now gets this number
   P "$N" new >/dev/null; P "$N" trial >/dev/null; left=$(docker exec $R sh -c ". /lab/router/lib.sh; act" | grep -i "$(printf '02:00:00:00:01:%02X' "$N")" | sed -n 's/.* left \([0-9a-z]*\).*/\1/p'); g=$(mins "$left"); [ -n "$m" ] && between "${g:-x}" "$((m-1))" "$m" 2>/dev/null; ok $? "a guest at $1 Mbit/s gets $m minutes: ${left:-not online}"; N=$((N+1))
 done
-# The last answer may still be on its way when the service stops. Only then the mark of 7 minutes is set, and ten questions without an answer must leave it alone.
-F stop >/dev/null; sleep 10; F setlim 7m; sleep 40; r=$(F lim); [ "$r" = 7m ]; ok $? "the service is away for 50 s: the last number stays, $r"
+# Nobody measures: the router keeps its last number, also when the line gets slower meanwhile. Over a number set by hand it may put its last one back
+# within a minute (free-time/README.md, "Set the time by hand"). No other number may ever appear.
+F stop >/dev/null; sleep 10; last=$(F lim); F shape 2 >/dev/null; r=; for _ in 1 2 3 4 5 6; do sleep 8; r="$r $(F lim)"; done; between "$(mins "$last")" 8 10 && [ "$(echo $r | tr ' ' '\n' | sort -u)" = "$last" ]; ok $? "the service is away for a minute and the line is slow: the last number stays, $last, then$r"
+F setlim 7m; r=; for _ in 1 2 3 4 5; do sleep 8; r="$r $(F lim)"; done; [ -z "$(echo $r | tr ' ' '\n' | grep -vx "$last" | grep -vx 7m)" ]; ok $? "set to 7 minutes by hand meanwhile: 7 or the last number, nothing else,$r"; F shape 9 >/dev/null
 P "$N" new >/dev/null; P "$N" trial >/dev/null; P "$N" probe | grep -q ': online'; ok $? "and a guest still gets his free minutes"
 F serve "$FAST" >/dev/null; sleep 60; r=$(settle | tr '\n' ' '); m=$(mins "${r%% *}"); between "$m" 8 10; ok $? "the service is back: the number follows the line again, $r"
+# The way back of the free minutes, as described there: 10 minutes for everybody, and then a number set by hand stays although the service runs.
+say "$(F imp free-time-off.rsc | tail -2 | tr '\n' ' ')"; r=$(F lim); [ "$r" = 10m ]; ok $? "switched off: 10 minutes for everybody, $r"; F setlim 5m; sleep 20; r=$(F lim); [ "$r" = 5m ]; ok $? "switched off: a number set by hand stays, $r"
 say "measured $(F log 60 | grep '"mbit"' | tail -5 | sed 's/.*"mbit": \([0-9.]*\).*/\1/' | tr '\n' ' ')"; say "$(F flog 4 | tr '\n' '|')"
 if [ -z "$BAD" ]; then say "ALL AS EXPECTED"; else say "NOT PASSED: ${BAD#; }"; exit 1; fi
