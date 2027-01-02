@@ -1731,6 +1731,17 @@ for (const platform of ['ios', 'android'] as const) {
   });
 }
 
+for (const told of [true, false]) test(`a bundle list that was lost comes back by itself ${told ? 'as soon as the phone is online again' : 'although the phone never says that it was offline'}`, async ({ page, configuredBaseURL }) => {
+  await page.clock.install(); let down = true, reads = 0;
+  await nativeBridge(page, request => { if (request.path !== '/api/bundles') return availableCatalogueReply(request); reads++; if (down) throw Error('offline'); return availableCatalogueReply(request); }, { platform: 'android' });
+  await page.goto(configuredBaseURL); const retry = page.getByRole('button', { name: 'Retry bundles', exact: true });
+  await expect(async () => { await page.clock.runFor(1_000); await expect(retry).toBeVisible({ timeout: 200 }); }).toPass({ timeout: 15_000 });
+  const before = reads; await page.clock.runFor(21_000); await expect.poll(() => reads).toBe(before + 1); await expect(retry).toBeVisible();
+  down = false; await (told ? page.evaluate(() => dispatchEvent(new Event('online'))) : page.clock.runFor(21_000));
+  await expect(page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true })).toBeEnabled(); await expect(retry).toHaveCount(0);
+  const good = reads; await page.clock.runFor(60_000); expect(reads).toBe(good);
+});
+
 for (const failedPath of ['/api/capabilities', '/api/bundles']) {
   test(`mobile catalogue recovers initial ${failedPath} failure after account return`, async ({ page, configuredBaseURL }) => {
     let phase: 'launch' | 'account' | 'return' = 'launch';

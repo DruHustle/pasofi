@@ -15,6 +15,7 @@ import { InvoiceLink } from './InvoiceActions';
 import type { Capabilities, Product } from './business';
 import type { CustomerTab } from './CustomerAccess';
 import { api, apiRead, hotspotPortal } from './api';
+import { useKeepAsking } from './keep-asking';
 import { customerHere, onSessionChange, type CustomerSessionStatus } from './session';
 import { followOnesaLogout, type LogoutResponse } from './onesa-browser-logout';
 import Icon, { type IconName } from './Icon';
@@ -134,19 +135,22 @@ function App({ initialPrintedVoucher, initialReconnect }: { initialPrintedVouche
     }, 1_500);
     return () => clearTimeout(timer);
   }, [workspace]);
+  const readCatalogue = (quick: boolean, signal: AbortSignal, current: () => boolean) => (quick ? apiRead<{ products: Product[]; candidate: boolean }>('/api/bundles', signal) : api<{ products: Product[]; candidate: boolean }>('/api/bundles', { signal })).then(data => {
+    if (!Array.isArray(data.products) || !data.products.every(validProduct)) throw Error('invalid_catalogue');
+    if (current()) { setBundles(data.products); setDemoEnabled(data.candidate === true); setCatalogueError(false); }
+  });
   useEffect(() => {
     if (capabilitiesChecking) return;
     setCatalogueChecking(true);
     const revision = ++catalogueGeneration.current, controller = new AbortController();
     const current = () => !controller.signal.aborted && catalogueGeneration.current === revision;
     setCatalogueError(false);
-    apiRead<{ products: Product[]; candidate: boolean }>('/api/bundles', controller.signal).then(data => {
-      if (!Array.isArray(data.products) || !data.products.every(validProduct)) throw Error('invalid_catalogue');
-      if (current()) { setBundles(data.products); setDemoEnabled(data.candidate === true); }
-    }).catch(() => { if (current()) setCatalogueError(true); })
+    readCatalogue(true, controller.signal, current).catch(() => { if (current()) setCatalogueError(true); })
       .finally(() => { if (current()) setCatalogueChecking(false); });
     return () => controller.abort();
   }, [catalogueAttempt, capabilitiesChecking, capabilities?.allowanceContractVersion]);
+  // A lost list comes back by itself. It is asked for quietly, so the button to try again stays until the bundles are here.
+  useKeepAsking(catalogueError && !workspace, quick => { const revision = catalogueGeneration.current; return readCatalogue(quick, new AbortController().signal, () => catalogueGeneration.current === revision); });
   useEffect(() => {
     const controller = new AbortController(); setHelpError(false); setArticles(null);
     api<{ articles: Article[] }>('/api/help', { signal: controller.signal }).then(data => {
