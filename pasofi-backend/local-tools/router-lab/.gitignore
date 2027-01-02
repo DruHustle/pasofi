@@ -1,0 +1,11 @@
+# Made by the scripts here, different on every machine, and partly secret (made-up keys). Never in Git.
+/src/
+/build/
+/state/
+/download/
+/results/
+*.img
+*.zip
+*.log
+*.png
+__pycache__/
