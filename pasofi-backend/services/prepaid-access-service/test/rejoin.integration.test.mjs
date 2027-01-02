@@ -57,7 +57,9 @@ async function customer(){
   await cleanupInvoiceEvidence(pool,{orderIds:orders});await pool.query('DELETE FROM purchase_orders WHERE id=ANY($1::uuid[])',[orders]);
   await pool.end();
  };
- return {pool,id,site,nas,keys,buy,connect,ask,packet,router,row,open,held,consumed,close};
+ // The database compares two times: a date here ends at the millisecond, and both may fall into the same one.
+ const later=async(connection,after,before)=>(await pool.query(`SELECT ${after}>${before} AS later FROM access_grants WHERE id=$1`,[connection.grant.id])).rows[0].later;
+ return {later,pool,id,site,nas,keys,buy,connect,ask,packet,router,row,open,held,consumed,close};
 }
 const withCustomer=(name,work)=>test(name,{skip},async()=>{const c=await customer();try{await work(c);}finally{await c.close();}});
 
@@ -91,7 +93,7 @@ withCustomer('a question that overtakes the Stop waits, and is answered as soon 
  await c.packet(first,'interim',10n,10n);
  assert.equal(await c.ask(),'wait');
  const marked=await c.row(first);
- assert.ok(marked.rejoin_asked_at>marked.last_accounting_at);
+ assert.equal(await c.later(first,'rejoin_asked_at','last_accounting_at'),true);
  assert.equal(marked.state,'active','asking neither ends nor disconnects anything');assert.equal(marked.disconnect_requested_at,null);
  await c.packet(first,'stop',20n,20n);
  assert.ok((await c.ask()).grant);assert.equal(await c.open(),1);
@@ -263,7 +265,7 @@ withCustomer('a connection that began before a router restart ends, one that beg
  let row=await c.row(second);
  assert.equal(row.state,'active');assert.equal(row.disconnect_requested_at,null);
  await c.packet(second,'interim',50n,50n);
- row=await c.row(second);assert.equal(row.state,'active');assert.ok(row.last_accounting_at>row.restart_seen_at);
+ row=await c.row(second);assert.equal(row.state,'active');assert.equal(await c.later(second,'last_accounting_at','restart_seen_at'),true);
  assert.equal(await c.consumed(bundle),300);assert.equal(await c.held(),null);
 });
 
