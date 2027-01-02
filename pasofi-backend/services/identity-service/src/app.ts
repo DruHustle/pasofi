@@ -72,11 +72,14 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
       LIMIT 1`, [tokenHash(token), customerId]);
     return classification.rows[0]?.guest ?? null;
   }
-  async function previousOnesaSession(token: string | undefined) {
-    return !!token && /^[A-Za-z0-9_-]{43}$/.test(token) && !!(await pool!.query(
-      'SELECT 1 FROM customer_onesa_sessions WHERE token_hash=$1 UNION ALL SELECT 1 FROM customer_sessions s JOIN customer_onesa_identities i ON i.customer_id=s.customer_id WHERE s.token_hash=$1',
+  /** Whether this browser's session belongs to an account now, and whether it was a guest's until that account was made. */
+  async function previousOnesaSession(token: string | undefined): Promise<'member' | 'guest' | null> {
+    if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
+    const { rows } = await pool!.query(
+      'SELECT false AS guest FROM customer_onesa_sessions WHERE token_hash=$1 UNION ALL SELECT NOT s.recovered FROM customer_sessions s JOIN customer_onesa_identities i ON i.customer_id=s.customer_id WHERE s.token_hash=$1',
       [tokenHash(token)],
-    )).rowCount;
+    );
+    return rows.length ? rows.every(row => row.guest) ? 'guest' : 'member' : null;
   }
   // Only the prepaid service may resolve its forwarded customer cookie. The
   // browser never supplies a customer ID to select the account.
@@ -118,7 +121,8 @@ export function buildApp(options: { staffResetDelivery?: StaffResetDelivery } = 
       // An optional check (restore=1) answers "no session" without an error.
       // A member whose Onesa sign-in lapsed still needs to sign in again.
       if (!previous && request.query.restore === '1') return reply.code(204).send();
-      return reply.code(401).send({error: previous ? 'onesa_sign_in_required' : 'not_authenticated'});
+      // A guest has never signed in. The page then says where the bundle is, and not that a sign-in has ended.
+      return reply.code(401).send(previous ? { error: 'onesa_sign_in_required', ...(previous === 'guest' ? { guest: true } : {}) } : { error: 'not_authenticated' });
     }
     catch { return reply.code(503).send({ error: 'identity_unavailable' }); }
   });
