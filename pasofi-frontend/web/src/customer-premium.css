@@ -6,7 +6,7 @@
 .customer-workspace button:focus-visible,.customer-workspace a:focus-visible,.customer-workspace summary:focus-visible{outline:3px solid #c27b12;outline-offset:4px}
 .customer-workspace button:disabled{opacity:.52;cursor:not-allowed}
 .customer-workspace p{color:var(--customer-muted);font-size:14px;line-height:1.7}
-.customer-workspace h2,.customer-workspace h3,.customer-workspace h4{font-family:inherit;color:var(--customer-forest)}
+.customer-workspace h2,.customer-workspace h3,.customer-workspace h4{font-family:inherit;color:#0a1628}
 .customer-workspace h2{font-size:clamp(25px,3.7vw,36px);line-height:1.2;font-weight:750;letter-spacing:-1.15px}
 .customer-workspace h3{font-size:19px;line-height:1.35;font-weight:700;letter-spacing:-.4px}
 .customer-workspace h4{font-size:16px;font-weight:700}

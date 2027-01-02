@@ -277,6 +277,7 @@ for (const guest of [true, false]) test(`a ${guest ? 'guest' : 'signed-in custom
 for (const known of [false, true]) test(`History without an account says how receipts are kept (${known ? 'an account is known here' : 'nobody has signed in here'})`, async ({ page }) => {
   await fixture(page, async (route, path) => {
     if (path === '/api/session') { await json(route, { customerId, guest: true }); return true; }
+    if (path === '/api/onesa/availability') { await json(route, { origin: new URL(route.request().url()).origin, signup: true }); return true; }
     if (path !== '/api/usage' || !new URL(route.request().url()).search.includes('view=activity')) return false;
     await json(route, { customerId, asOf: new Date().toISOString(), scope: 'session', availability: 'none', session: null }); return true;
   });
@@ -284,4 +285,8 @@ for (const known of [false, true]) test(`History without an account says how rec
   await page.goto('/#history');
   // An existing account cannot take over a bundle bought without it, so nothing promises that.
   await expect(page.getByText(known ? 'No receipts yet.' : 'Sign up to keep your purchases and receipts.', { exact: true })).toBeVisible();
+  // This guest has a bundle. The sign-in below does not say it a second time, and not at all where an account is known.
+  await expect(page.getByRole('button', { name: 'Sign up or sign in', exact: true })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByText('what you bought here', { exact: false })).toHaveCount(0);
 });

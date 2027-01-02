@@ -8,8 +8,8 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const intentId=/^pi_[A-Za-z0-9]{8,128}$/;
 export type StripeConfiguration={secretKey:string;publishableKey:string;webhookSecret:string;accountId:string;
  country:string;live:boolean;siteIds:Set<string>;minimumUsdMinor:number;applePayMerchantId:string|null;googlePay:boolean;webWallets?:boolean};
-export type StripePresentation={provider:'stripe';clientSecret:string;publishableKey:string;testMode:boolean;
- merchantCountryCode:string;merchantDisplayName:'PasoFi';applePayMerchantId:string|null;googlePay:boolean};
+export type StripeWalletSetup={publishableKey:string;testMode:boolean;merchantCountryCode:string;applePayMerchantId:string|null;googlePay:boolean};
+export type StripePresentation=StripeWalletSetup&{provider:'stripe';clientSecret:string;merchantDisplayName:'PasoFi'};
 export function stripeMethod(config:Pick<StripeConfiguration,'minimumUsdMinor'>){
  return {active:true,code:'STRIPE_CARD',name:'Card',currencies:['USD'],minimumAmount:(config.minimumUsdMinor/100).toFixed(2),maximumAmount:'999999.99'};
 }
@@ -188,8 +188,12 @@ export class StripeAdapter implements PaymentAdapter {
   if(intent.id!==terms.referenceNumber||!this.matches(intent,terms))throw Error('stripe_intent_mismatch');
   if(!(options.statuses??['requires_payment_method','requires_confirmation','requires_action']).includes(intent.status))return null;
   if(!intent.client_secret?.startsWith(`${intent.id}_secret_`))throw Error('stripe_secret_unavailable');
-  return {provider:'stripe',clientSecret:intent.client_secret,publishableKey:this.config.publishableKey,testMode:!this.config.live,
-   merchantCountryCode:this.config.country,merchantDisplayName:'PasoFi',applePayMerchantId:this.config.applePayMerchantId,googlePay:this.config.googlePay};
+  return {provider:'stripe',clientSecret:intent.client_secret,merchantDisplayName:'PasoFi',...this.walletSetup()};
+ }
+ /** What a phone needs to find out whether its wallet can pay here. Nothing in it is secret. */
+ walletSetup():StripeWalletSetup {
+  return {publishableKey:this.config.publishableKey,testMode:!this.config.live,merchantCountryCode:this.config.country,
+   applePayMerchantId:this.config.applePayMerchantId,googlePay:this.config.googlePay};
  }
 }
 

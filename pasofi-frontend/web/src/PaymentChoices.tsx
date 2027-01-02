@@ -1,6 +1,7 @@
 import './payment-choices.css';
 
-export type CardWallets = { web: boolean; appleApp: boolean; googleApp: boolean };
+export type WalletSetup = { publishableKey: string; testMode: boolean; merchantCountryCode: string; applePayMerchantId: string | null; googlePay: boolean };
+export type CardWallets = { web: boolean; appleApp: boolean; googleApp: boolean; setup?: WalletSetup };
 export type Wallet = 'apple' | 'google';
 type Method = { code: string; name: string };
 const walletName = { apple: 'Apple Pay', google: 'Google Pay' };

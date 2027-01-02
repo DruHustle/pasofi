@@ -1,4 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
+import { purchaseContext } from './customer-contract-fixture';
 import { usageSnapshot, usageCustomerId as customerId, usageEntitlementId as fixedId } from './usage-fixture';
 
 const timedId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
@@ -91,6 +92,20 @@ test('mixed account balances label fixed GB separately from queued unlimited tim
   await page.setViewportSize({ width: 1200, height: 900 });
   const [heading, label, bar] = await Promise.all([page.getByRole('heading', { name: 'Fixed bundles · 4.000 GB remaining' }), page.locator('.usage-meter-label'), page.getByRole('progressbar', { name: 'Data allowance used' })].map(async item => (await item.boundingBox())!));
   expect(heading.y).toBeLessThan(label.y); expect(bar.y - (label.y + label.height)).toBeGreaterThanOrEqual(0); expect(bar.y - (label.y + label.height)).toBeLessThan(40);
+});
+
+for (const [state, start] of [['one', 'after your other bundle'], ['none', 'when you first connect'], ['unknown', 'after any bundle you already have']] as const) test(`an unlimited bundle says when it starts: ${state} before it`, async ({ page }) => {
+  await mock(page, async (route, path) => {
+    const site = { id: siteId, name: 'Test site' };
+    if (path === '/api/capabilities') { await json(route, { demo: true, paymentMode: 'sandbox', paymentCheckout: true, allowanceContractVersion: 2 }); return true; }
+    if (path === '/api/sites') { await json(route, { sites: [site], purchaseContext: purchaseContext([site]) }); return true; }
+    if (path === '/api/v2/payments/methods') { await json(route, { enabled: true, mode: 'sandbox', simulation: true, methods: [{ code: 'STRIPE_CARD', name: 'Card', currency: 'USD', minMinor: 50, maxMinor: 99999999 }] }); return true; }
+    if (path === '/api/v2/usage') { await json(route, timedUsage()); return true; }
+    if (path === '/api/v2/access' && state !== 'one') { await json(route, state === 'unknown' ? { error: 'temporarily_unavailable' } : { customerId, entitlements: [], hasMore: false, nextOffset: null }, state === 'unknown' ? 503 : 200); return true; }
+    return false;
+  });
+  await page.goto(`/#checkout?bundle=${bundleId}`);
+  await expect(page.locator('.customer-payment-card .summary-tile p')).toHaveText(`Starts ${start}, then runs without a break.`);
 });
 
 test('legacy upgrade refusal stops polling but preserves verified disconnect, invoices and account tools', async ({ page }) => {

@@ -186,8 +186,10 @@ test('a waiting cash code comes back after the app was closed without being stor
   const created = sent(requests, 'POST', '/api/receipt-pairings');
   expect(created.length).toBeGreaterThanOrEqual(2);
   expect(new Set(created.map(request => request.idempotencyKey)).size).toBe(1); expect(new Set(created.map(request => request.data)).size).toBe(1);
+  // On a small phone the button sits a screen below the message, so the message is brought into view.
+  await page.setViewportSize({ width: 375, height: 560 });
   await page.getByRole('button', { name: 'Cancel this code' }).click();
-  await expect(page.getByText('Your code was cancelled.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Your code was cancelled.', { exact: true })).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => localStorage.getItem('pasofi.cashReference.v1'))).toBeNull();
 });
 test('a guest finds a waiting cash code in History, while Account only shows how to sign in', async ({ page, appURL }) => {

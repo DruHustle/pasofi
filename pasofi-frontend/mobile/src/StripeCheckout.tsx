@@ -1,10 +1,10 @@
 import {useEffect,useRef,useState} from 'react';
-import {Capacitor,registerPlugin} from '@capacitor/core';
-import type {Wallet} from './PaymentChoices';
+import {Capacitor} from '@capacitor/core';
+import type {Wallet,WalletSetup} from './PaymentChoices';
+import {paymentSheet} from './payment-sheet';
 import {notePurchase} from './purchase-notes';
 
-export type StripePayment={provider:'stripe';clientSecret:string;publishableKey:string;testMode:boolean;
- merchantCountryCode:string;merchantDisplayName:string;applePayMerchantId:string|null;googlePay:boolean};
+export type StripePayment=WalletSetup&{provider:'stripe';clientSecret:string;merchantDisplayName:string};
 export type StripeCheckoutProps={payment:StripePayment;
  // The wallet the customer chose, if any. The payment sheet always takes cards too.
  wallet:Wallet|null;owner:string;amount:string;disabled:boolean;
@@ -15,9 +15,6 @@ export type StripeCheckoutProps={payment:StripePayment;
  onUncertain:()=>void;
  // While this can take the payment, the page offers no second way to continue.
  onReady:(ready:boolean)=>void};
-type WalletOptions=Omit<StripePayment,'provider'|'clientSecret'|'merchantDisplayName'>;
-const native=registerPlugin<{availability:(options:WalletOptions)=>Promise<{applePay:boolean;googlePay:boolean}>;
- present:(options:Omit<StripePayment,'provider'>)=>Promise<{status:'completed'|'cancelled'|'failed'}>}>('PasoFiStripe');
 
 const uncertain='PasoFi did not answer. Check the saved order before you try again.';
 export default function StripeCheckout({payment,wallet,owner,amount,disabled,undecided,verify,onBusy,onSubmitted,onUncertain,onReady}:StripeCheckoutProps){
@@ -29,7 +26,7 @@ export default function StripeCheckout({payment,wallet,owner,amount,disabled,und
   if(!Capacitor.isNativePlatform()||!Capacitor.isPluginAvailable('PasoFiStripe'))setMessage('You can pay in the installed PasoFi app.');
   else{
    const {publishableKey,testMode,merchantCountryCode,applePayMerchantId,googlePay}=payment;
-   void native.availability({publishableKey,testMode,merchantCountryCode,applePayMerchantId,googlePay}).then(result=>{
+   void paymentSheet.availability({publishableKey,testMode,merchantCountryCode,applePayMerchantId,googlePay}).then(result=>{
     if(current){setWallets(result);setReady(true);}
    }).catch(()=>{if(current)setMessage('The payment form is not available. Try again.');});
   }
@@ -51,7 +48,7 @@ export default function StripeCheckout({payment,wallet,owner,amount,disabled,und
    const id=await verify();if(!current()||id!==owner)return;
    // The payment sheet talks to Stripe alone, so a sign-in is told here.
    const answered=notePurchase('/api/orders','POST');
-   sent=true;const result=await native.present(options).finally(answered);
+   sent=true;const result=await paymentSheet.present(options).finally(answered);
    if(!current())return;
    if(result.status==='cancelled'){setMessage('Payment cancelled.');return;}
    if(result.status!=='completed'){setMessage(uncertain);onUncertain();return;}
