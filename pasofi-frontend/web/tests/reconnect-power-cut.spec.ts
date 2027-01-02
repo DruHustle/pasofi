@@ -169,5 +169,5 @@ test('the wait can be cancelled', async ({ page }) => {
   await expect(page.locator('.feedback')).toHaveText('Automatic sign-in cancelled.');
   state.open = null; await pass(page, 30);
   await expect(shown(page)).toHaveText('Not connected'); expect(state.credentials).toEqual([]);
-  await expect(page.locator('.feedback')).toHaveText('Automatic sign-in cancelled. Choose Connect to Wi-Fi when you are ready.');
+  await expect(page.locator('.feedback')).toHaveText('Automatic sign-in cancelled.');
 });

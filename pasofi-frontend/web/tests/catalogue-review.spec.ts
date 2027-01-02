@@ -226,7 +226,7 @@ test('catalogue refresh preserves choices and distinguishes no matches from no p
   state.products = []; await refresh(page);
   await expect(count(page)).toHaveText('Showing 0 of 0 bundles');
   await expect(sort(page)).toBeEnabled();
-  await expect(page.getByText('No bundles are published yet. Check back when PasoFi launches.', { exact: true })).toBeVisible();
+  await expect(page.getByText('No bundles are on sale yet.', { exact: true })).toBeVisible();
   await expect(fixedCards(page)).toHaveCount(0);
 
   state.products = [day, month]; await page.getByRole('button', { name: 'Refresh availability', exact: true }).click();
@@ -362,7 +362,7 @@ for (const width of [320, 1280]) {
     await expect(count(page)).toHaveText('Showing 0 of 7 bundles');
     await expect(panel.getByRole('heading', { name: 'No bundles match this duration.', exact: true })).toBeVisible();
     await expect(offers).toHaveCount(0);
-    await expect(page.getByText('No bundles are published yet. Check back when PasoFi launches.', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('No bundles are on sale yet.', { exact: true })).toHaveCount(0);
     await page.getByRole('tab', { name: 'Fixed Bundles', exact: true }).click();
     await expect(count(page)).toHaveText('Showing 1 of 5 bundles');
     await expectOfferOrder(page, ['large-low']);

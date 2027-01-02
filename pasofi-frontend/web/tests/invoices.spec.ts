@@ -109,7 +109,7 @@ test('trying a paid voucher again after its answer was lost confirms it without 
   });
   await customer(page, 'History'); await page.locator('.invoice-history summary').click();
   await page.getByRole('button', {name: 'Redeem paid voucher'}).click();
-  await expect(page.getByText('The voucher response could not be confirmed. Retrying the same voucher is safe and cannot create a second bundle.')).toBeVisible();
+  await expect(page.getByText('PasoFi did not answer. Try the same code again; it only counts once.')).toBeVisible();
   await expect(page.locator('.feedback-failed')).toHaveCount(0);
   await page.getByRole('button', {name: 'Redeem paid voucher'}).click();
   await expect(page.getByText('This voucher was already redeemed into your account.')).toBeVisible();
@@ -266,7 +266,7 @@ test('older deployments hide invoice preferences and missing invoice routes degr
   await customer(page, 'Online payment'); await expect(page.getByRole('combobox', { name: 'Invoice copy', exact: true })).toHaveCount(0);
   supported = true; await customer(page, 'History');
   await page.locator('.invoice-history > summary').click();
-  await expect(page.getByText('Invoice PDFs are not available here yet.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Invoices are not available here yet.', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toBeVisible();
 });
 

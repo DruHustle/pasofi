@@ -89,7 +89,7 @@ test('a code that was not found can be corrected, and a smaller amount goes to s
   await page.getByLabel('Approval code').fill('PP261226.1327.P50038'); await page.getByRole('button', { name: 'Send code' }).click();
   await expect(page.getByText('We are checking your payment.')).toBeVisible();
   Object.assign(f.manual, { state: 'not_found', reason: 'code_not_found' }); await page.getByRole('button', { name: 'Check payment now' }).click();
-  await expect(page.getByText('We could not find a payment with this code.')).toBeVisible();
+  await expect(page.getByText('No payment was found with this code.')).toBeVisible();
   await expect(page.getByLabel('Approval code')).toHaveValue('PP261226.1327.P50038');
   await expect(page.getByText('+263 715 092 221', { exact: false }).first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('ecocash-not-found.png'), fullPage: true });

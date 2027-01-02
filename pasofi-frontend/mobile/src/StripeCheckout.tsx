@@ -17,19 +17,19 @@ type WalletOptions=Omit<StripePayment,'provider'|'clientSecret'|'merchantDisplay
 const native=registerPlugin<{availability:(options:WalletOptions)=>Promise<{applePay:boolean;googlePay:boolean}>;
  present:(options:Omit<StripePayment,'provider'>)=>Promise<{status:'completed'|'cancelled'|'failed'}>}>('PasoFiStripe');
 
-const uncertain='The payment response could not be confirmed. Check the saved order before trying again.';
+const uncertain='PasoFi did not answer. Check the saved order before you try again.';
 export default function StripeCheckout({payment,wallet,owner,amount,disabled,verify,onBusy,onSubmitted,onUncertain,onReady}:StripeCheckoutProps){
  const opened=useRef(false),mounted=useRef(false),generation=useRef(0),operation=useRef<object|null>(null);
  const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
  const [wallets,setWallets]=useState({applePay:false,googlePay:false});
  useEffect(()=>{
   mounted.current=true;generation.current+=1;let current=true;setReady(false);setMessage('');setWallets({applePay:false,googlePay:false});
-  if(!Capacitor.isNativePlatform()||!Capacitor.isPluginAvailable('PasoFiStripe'))setMessage('Secure app payments are available in the installed PasoFi app. Your saved order is unchanged.');
+  if(!Capacitor.isNativePlatform()||!Capacitor.isPluginAvailable('PasoFiStripe'))setMessage('You can pay in the installed PasoFi app.');
   else{
    const {publishableKey,testMode,merchantCountryCode,applePayMerchantId,googlePay}=payment;
    void native.availability({publishableKey,testMode,merchantCountryCode,applePayMerchantId,googlePay}).then(result=>{
     if(current){setWallets(result);setReady(true);}
-   }).catch(()=>{if(current)setMessage('Secure payment options are unavailable. Retry this saved checkout.');});
+   }).catch(()=>{if(current)setMessage('The payment form is not available. Try again.');});
   }
   return()=>{current=false;mounted.current=false;};
  },[payment.clientSecret,payment.publishableKey,payment.testMode,payment.merchantCountryCode,payment.merchantDisplayName,payment.applePayMerchantId,payment.googlePay,owner]);
@@ -51,9 +51,9 @@ export default function StripeCheckout({payment,wallet,owner,amount,disabled,ver
    const answered=notePurchase('/api/orders','POST');
    sent=true;const result=await native.present(options).finally(answered);
    if(!current())return;
-   if(result.status==='cancelled'){setMessage('Payment cancelled. You can retry the same saved checkout.');return;}
+   if(result.status==='cancelled'){setMessage('Payment cancelled.');return;}
    if(result.status!=='completed'){setMessage(uncertain);onUncertain();return;}
-   setMessage('Payment submitted. Checking the verified order status…');await onSubmitted();
+   setMessage('Checking your payment…');await onSubmitted();
   }catch{if(current()){setMessage(uncertain);if(sent)onUncertain();}}
   finally{if(operation.current===token){operation.current=null;if(mounted.current)setBusy(false);onBusy(false);}}
  }

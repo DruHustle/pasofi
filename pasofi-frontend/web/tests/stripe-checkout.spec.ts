@@ -82,7 +82,7 @@ test('Stripe completion cannot grant access until the server verifies the saved 
  expect(await page.evaluate(()=>(window as any).stripeWallets)).toEqual({applePay:'never',googlePay:'never',link:'never'});
  expect(await page.evaluate(()=>(window as any).stripeExpressMethods)).toMatchObject({applePay:'auto',googlePay:'auto',link:'never'});
  await page.getByRole('button',{name:'Pay $5.00',exact:true}).click();
- await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
+ await expect(page.getByText('Confirming your payment. Do not pay again.',{exact:true})).toBeVisible();
  await expect(page.getByRole('form',{name:'Secure payment'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'Check payment now'})).toBeEnabled();
  await expect(page.getByText('Ready to connect',{exact:true})).toHaveCount(0);
@@ -135,7 +135,7 @@ test('a wallet is separate from the card and still requires server verification'
  const f=await fixture(page);
  await expect(page.getByRole('heading',{name:'Or pay by card'})).toBeVisible();
  await page.getByRole('button',{name:'Apple Pay',exact:true}).click();
- await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
+ await expect(page.getByText('Confirming your payment. Do not pay again.',{exact:true})).toBeVisible();
  await expect(page.getByText('Ready to connect',{exact:true})).toHaveCount(0);
  expect(await page.evaluate(()=>(window as any).stripeWalletSubmits)).toBe(1);
  expect(await page.evaluate(()=>(window as any).stripeConfirmCount)).toBe(1);
@@ -184,7 +184,7 @@ for (const outcome of ['failed', 'reversed', 'pending_review'] as const) {
 test('a submitted payment confirms by itself and leads straight to connecting',async({page})=>{
  const f=await fixture(page);
  await page.getByRole('button',{name:'Pay $5.00',exact:true}).click();
- await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
+ await expect(page.getByText('Confirming your payment. Do not pay again.',{exact:true})).toBeVisible();
  f.verify();
  // No tap: the page reads the authoritative order until the payment is confirmed.
  await expect(page.getByText('Ready to connect',{exact:true})).toBeVisible({timeout:15_000});
@@ -213,7 +213,7 @@ test('a price that changed since it was shown stops before any payment is prepar
  await expect(page.getByRole('button',{name:'Pay $7.00',exact:true})).toBeVisible();expect(f.checkoutKeys).toHaveLength(1);
 });
 
-const confirming='Confirming your payment. This page updates by itself; do not pay again.';
+const confirming='Confirming your payment. Do not pay again.';
 const statusUrl=`**/api/orders/${orderId}/status`;
 const unpaid=(order:object)=>({order,attempts:[{id:attemptId,state:'pending'}],entitlementId:null,entitlementRevokedAt:null,fulfillmentState:'unconfirmed',simulation:true});
 const paid=(order:object)=>({order:{...order,status:'payment_confirmed'},attempts:[{id:attemptId,state:'succeeded'}],entitlementId:'11111111-1111-4111-8111-111111111111',entitlementRevokedAt:null,fulfillmentState:'fulfilled',simulation:true});
@@ -292,7 +292,7 @@ test('after paying without an account, connecting comes first and signing up for
  await page.route('**/api/onesa/availability',route=>route.fulfill({json:{origin:new URL(route.request().url()).origin,signup:true}}));
  await page.getByRole('button',{name:'Pay $5.00',exact:true}).click();
  const reminder=page.locator('.customer-recovery-reminder');
- await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
+ await expect(page.getByText('Confirming your payment. Do not pay again.',{exact:true})).toBeVisible();
  await expect(reminder).toHaveCount(0);
  f.verify();
  await expect(reminder.getByText('Sign up now, so this bundle also works at the hotspot when your free minutes are over.',{exact:true})).toBeVisible({timeout:15_000});

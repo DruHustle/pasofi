@@ -147,7 +147,7 @@ const pay = async (page: Page) => {
   await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click();
 };
 const cancel = (page: Page) => page.getByRole('button', { name: 'Cancel this unpaid checkout' }), again = (page: Page) => page.getByRole('button', { name: 'Continue saved checkout' });
-const confirming = (page: Page) => expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.', { exact: true })).toBeVisible();
+const confirming = (page: Page) => expect(page.getByText('Confirming your payment. Do not pay again.', { exact: true })).toBeVisible();
 
 test('a card payment connects by itself, as after cash or a voucher', async ({ page }) => {
   const phone = await paidPhone(page);
@@ -165,7 +165,7 @@ for (const reducedMotion of ['reduce', 'no-preference'] as const) test(`the succ
   await page.goto('/#checkout?bundle=flex');
   await page.getByRole('button', { name: /^Continue to pay/ }).click(); await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click(); await confirming(page);
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); phone.order = 'paid';
-  const success = page.getByText('Payment received. Your bundle is ready; its time starts when you first connect.', { exact: true });
+  const success = page.getByText('Payment received. Its time starts when you first connect.', { exact: true });
   await expect(success).toBeInViewport({ ratio: 1, timeout: 15_000 }); await expect(success).toBeFocused();
   await expect(page.locator('.feedback-success svg')).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { scrolls: string[] }).scrolls)).toEqual([reducedMotion === 'reduce' ? 'auto' : 'smooth']);

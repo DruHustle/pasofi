@@ -116,7 +116,7 @@ for (const [failure, reloads] of [
       await expect(page.getByRole('heading', { name: 'Find your fit.', exact: true, level: 1 })).toBeVisible();
     } else {
       await expect(page.getByRole('button', { name: 'Reload this page', exact: true })).toBeVisible();
-      await expect(page.getByText('This screen could not be loaded. Check your connection, then reload the page or return to the bundles.', { exact: true })).toBeVisible();
+      await expect(page.getByText('This screen could not be loaded. Check your connection, then reload.', { exact: true })).toBeVisible();
       await expect(page).toHaveURL(/#receipt\?bundle=weekly$/);
       expect(assetRequests).toBe(reloads ? 2 : 1);
     }
@@ -150,10 +150,10 @@ for (const signal of [true, false]) test(`a screen that could not be fetched ahe
 test('an unpublished checkout link never silently selects another bundle', async ({ page }) => {
   const mutations = await guest(page, { paymentCheckout: true });
   await page.goto('/#checkout?bundle=retired');
-  await expect(page.getByText('The selected bundle is no longer published. Choose an available bundle before continuing.', { exact: true })).toBeVisible();
+  await expect(page.getByText('This bundle is no longer sold. Choose another one.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Continue to pay/ })).toBeDisabled();
   await page.getByRole('combobox', { name: 'Bundle', exact: true }).selectOption('weekly');
-  await expect(page.getByText('The selected bundle is no longer published.', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('This bundle is no longer sold.', { exact: false })).toHaveCount(0);
   await expect(page).toHaveURL(/#checkout\?bundle=weekly$/);
   await page.reload();
   await expect(page.getByRole('combobox', { name: 'Bundle', exact: true })).toHaveValue('weekly');
@@ -302,9 +302,9 @@ for (const checkoutEnabled of [true, false]) {
     const mutations = await savedCheckout(page, checkoutEnabled);
     await page.goto('/#checkout?bundle=weekly');
     await expect(page).toHaveURL(/#checkout\?bundle=retired$/);
-    await expect(page.getByText('This bundle is no longer published. Your saved purchase is preserved; check its verified status before paying again.', { exact: true })).toBeVisible();
+    await expect(page.getByText('This bundle is no longer sold. Check your saved purchase before you pay again.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Check payment now', exact: true }).click();
-    await expect(page.locator('.customer-payment-status').getByRole('status')).toHaveText('Confirming your payment. This page updates by itself; do not pay again.');
+    await expect(page.locator('.customer-payment-status').getByRole('status')).toHaveText('Confirming your payment. Do not pay again.');
     expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1);
     expect(mutations).toEqual([]);
   });

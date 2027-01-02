@@ -89,7 +89,7 @@ test('a sign-in that put the phone online does not hold up the next one', async 
 // ended it on purpose is not put online again by that; the next person on the same phone is.
 for (const [link, waits] of [['the first one', true], ['the second one', false], ['one more than an hour later', false], ['one after connecting again', false], ['one for another account', false]] as const) test(`after Disconnect a router link ${waits ? 'waits for a tap' : 'connects as usual'}: ${link}`, async ({ page }) => {
   const state = await setup(page, 'active'), again = '/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu', online = page.getByRole('heading', { name: 'Router sign-in' });
-  const paused = page.getByText('You chose Disconnect earlier. Choose Connect to Wi-Fi to go online again.'), connect = page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
+  const paused = page.getByText('You chose Disconnect earlier.'), connect = page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
   await page.goto('/connect#wifi'); await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
   await expect(connect).toBeEnabled({ timeout: 20_000 }); expect(state.disconnects).toEqual([{ grantId }]);
   if (link === 'one after connecting again') { await connect.click(); await expect(online).toBeVisible(); }
@@ -123,7 +123,7 @@ test('automatic reconnect can be cancelled before it signs in', async ({ page })
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toBeVisible();
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   release();
-  await expect(page.getByText('Automatic sign-in cancelled. Choose Connect to Wi-Fi when you are ready.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Automatic sign-in cancelled.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Connect to Wi-Fi' })).toBeEnabled();
   await page.waitForTimeout(1_000);
   expect(state.credentials).toEqual([]);

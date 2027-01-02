@@ -112,7 +112,7 @@ test('a saved card checkout stays saved when Stripe cannot load', async ({ page 
   let reachable = true;
   await page.route(stripeHost, route => reachable ? route.fulfill({ contentType: 'application/javascript', body: 'window.Stripe = function () { throw Error("synthetic"); };' }) : route.abort('failed'));
   await prepareCardCheckout(page);
-  await expect(page.getByText('The secure payment form is unavailable. Retry this saved checkout.', { exact: true })).toBeVisible();
+  await expect(page.getByText('The payment form is not available. Try again.', { exact: true })).toBeVisible();
   expect(calls.orders).toBe(1);
   reachable = false;
   await page.reload();

@@ -8,7 +8,7 @@ import { usageSnapshot } from './usage-fixture';
 
 const mobile = true;
 /** A confirmed payment leads to the success sign, as cash does. This service has no Wi-Fi sign-in, so the balance stands below it. */
-const paid = (page: Page) => page.locator('.feedback-success', { hasText: 'ayment received. Your bundle is ready; its time starts when you first connect.' });
+const paid = (page: Page) => page.locator('.feedback-success', { hasText: 'ayment received. Its time starts when you first connect.' });
 const apiOrigin = 'https://api.pamofi.test';
 const customerId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', otherCustomer = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const siteId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', orderId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
@@ -286,17 +286,17 @@ for (const platform of ['ios', 'android']) test(`${platform} agent checkout uses
   await openOffer(page, checkoutBaseURL);
   await expect(page.getByRole('radio', { name: 'Card', exact: true })).toBeChecked(); await prepare(page);
   await expect(page.getByText(platform === 'ios' ? 'Apple Pay or card' : 'Google Pay or card', { exact: true })).toBeVisible();
-  await expect(page.getByText('Payment cancelled. You can retry the same saved checkout.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Payment cancelled.', { exact: true })).toBeVisible();
   expect(f.calls.orders).toHaveLength(1); expect(f.calls.checkouts).toHaveLength(1);
   await page.evaluate(() => { (window as any).agentWalletOutcome = 'completed'; });
   await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click();
-  await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Confirming your payment. Do not pay again.', { exact: true })).toBeVisible();
   await expect(paid(page)).toHaveCount(0);
   expect(f.calls.orders).toHaveLength(1); expect(f.calls.checkouts).toHaveLength(1);
   expect(await page.evaluate(() => JSON.stringify(sessionStorage) + JSON.stringify(localStorage))).not.toContain('pi_SyntheticAgent123_secret_SYNTHETIC');
   // The app starts again before the payment is decided. It is still being confirmed, so nothing offers to pay or cancel it.
   await page.reload();
-  await expect(page.getByText('Confirming your payment. This page updates by itself; do not pay again.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Confirming your payment. Do not pay again.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Cancel this unpaid checkout' })).toHaveCount(0); await expect(page.getByRole('button', { name: 'Continue saved checkout' })).toHaveCount(0);
   expect(f.calls.checkouts).toHaveLength(1);
   f.state.verified = true; await confirmPayment(page);

@@ -393,7 +393,7 @@ test('a cash code shown in another tab is not given up, until it is cancelled th
   // Only the shared note told this tab about the code.
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':receipt-pairing')))).toEqual([]);
   await other.getByRole('button', { name: 'Cancel this code', exact: true }).click();
-  await expect(other.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+  await expect(other.getByText('Your code was cancelled.', { exact: true })).toBeVisible();
   expect(calls.writes).toEqual(['POST /api/receipt-pairings', `POST /api/receipt-pairings/${pairingId}/cancel`]);
   expect(await signInAsGuest(page, calls)).toBe('opens the existing account');
 });
@@ -403,7 +403,7 @@ test('cancelling a code in one tab does not hide the open code of another', asyn
   await askForCashCode(first); await askForCashCode(second, 'large');
   for (const [tab, outcome] of [[first, 'asks first'], [second, 'opens the existing account']] as const) {
     await tab.getByRole('button', { name: 'Cancel this code', exact: true }).click();
-    await expect(tab.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+    await expect(tab.getByText('Your code was cancelled.', { exact: true })).toBeVisible();
     expect(await signInAsGuest(page, calls)).toBe(outcome);
   }
 });
@@ -412,7 +412,7 @@ test('a second tab shows the open code for the same bundle, and cancelling it th
   const calls = await guestService(page, {}, selling), first = await page.context().newPage(), second = await page.context().newPage();
   await askForCashCode(first); await second.goto('/#receipt?bundle=flex');
   await second.getByRole('button', { name: 'Cancel this code', exact: true }).click();
-  await expect(second.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+  await expect(second.getByText('Your code was cancelled.', { exact: true })).toBeVisible();
   expect(await signInAsGuest(page, calls)).toBe('opens the existing account');
 });
 
@@ -420,13 +420,13 @@ test('cancelling a code does not hide the open code of a duplicated tab', async 
   const calls = await guestService(page, {}, selling), first = await page.context().newPage();
   await askForCashCode(first);
   await first.getByRole('button', { name: 'Cancel this code', exact: true }).click();
-  await expect(first.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+  await expect(first.getByText('Your code was cancelled.', { exact: true })).toBeVisible();
   // Like Duplicate in the browser, this copies the tab's own storage.
   const [second] = await Promise.all([page.context().waitForEvent('page'), first.evaluate(() => { window.open(location.href); })]);
   await askForCashCode(second); await askForCashCode(first, 'large');
   for (const [tab, outcome] of [[first, 'asks first'], [second, 'opens the existing account']] as const) {
     await tab.getByRole('button', { name: 'Cancel this code', exact: true }).click();
-    await expect(tab.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+    await expect(tab.getByText('Your code was cancelled.', { exact: true })).toBeVisible();
     expect(await signInAsGuest(page, calls)).toBe(outcome);
   }
 });
@@ -479,7 +479,7 @@ test('a cash code that could not be cancelled is not given up', async ({ page })
   expect(await signInAsGuest(page, calls)).toBe('asks first');
   failing = false;
   await other.getByRole('button', { name: 'Cancel this code', exact: true }).click();
-  await expect(other.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+  await expect(other.getByText('Your code was cancelled.', { exact: true })).toBeVisible();
   expect(calls.writes).toEqual(['POST /api/receipt-pairings', cancel, cancel]);
   expect(await signInAsGuest(page, calls)).toBe('opens the existing account');
 });

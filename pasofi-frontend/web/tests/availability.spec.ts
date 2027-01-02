@@ -9,7 +9,7 @@ const disabledCapabilities: Capabilities = {
 };
 const cashCapabilities: Capabilities = { ...disabledCapabilities, vouchers: true, receiptPairing: true, staffSales: true };
 const flex: Product = { id: 'flex', price_minor: 100, currency: 'USD', byte_limit: '5000000000', validity_seconds: 604800 };
-const emptyMessage = 'No bundles are published yet. Check back when PasoFi launches.';
+const emptyMessage = 'No bundles are on sale yet.';
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 
 /** Production-shaped guest responses, isolated from all real accounts and services. */

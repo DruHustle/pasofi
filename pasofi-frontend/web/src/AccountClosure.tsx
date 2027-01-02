@@ -43,17 +43,17 @@ function AccountClosure({ inApp = false, onDeleted }: { inApp?: boolean; onDelet
   }
   if (!inApp) return <section className="customer-danger-zone" aria-labelledby="account-closure-heading">
     <h3 id="account-closure-heading">Delete your account</h3>
-    <p>Deleting your account closes it straight away and removes your account data, keeping only the records the law requires. Use any remaining bundles first: they stop working when the account closes. If you sign in to another Onesa app with the same email and password, that login closes too.</p>
+    <p>Your account and its data are deleted straight away, except the records the law requires. Bundles you have left stop working. The same login in other Onesa apps closes too.</p>
     <a className="customer-danger-link" href="https://account.onesa.eu/account/closure" {...offsiteLink}>{hotspotPortal ? <OffsiteText>Delete account</OffsiteText> : <>Delete account<span className="customer-visually-hidden"> (opens in a new tab)</span></>}</a>
   </section>;
   if (step === 'deleted') return <section className="customer-danger-zone" aria-labelledby="account-closure-heading" aria-live="polite">
     <h3 id="account-closure-heading" ref={heading} tabIndex={-1}>Your account has been deleted</h3>
-    <p>Your PasoFi account and login are gone, and you are signed out. You can sign up again with the same email at any time; that starts a new account.</p>
+    <p>You are signed out. You can sign up again with the same email at any time.</p>
     <button className="secondary" onClick={() => onDeleted?.(logout)}>Done</button>
   </section>;
   return <section className="customer-danger-zone" aria-labelledby="account-closure-heading" aria-busy={step === 'deleting'}>
     <h3 id="account-closure-heading">Delete your account</h3>
-    <p>Deleting your account closes it straight away and removes your PasoFi login and account data, keeping only the records the law requires. Use any remaining bundles first: they stop working when the account closes.</p>
+    <p>Your account and its data are deleted straight away, except the records the law requires. Bundles you have left stop working.</p>
     {error && <p role="alert">{error}</p>}
     {step === 'start'
       ? <button className="secondary customer-danger-button" onClick={() => setStep('confirm')}>Delete account…</button>
@@ -79,7 +79,7 @@ export function AccountSafety({ verifySession = currentSession, onAccountDeleted
   if (failed) return <button type="button" className="text-button" onClick={() => setAttempt(value => value + 1)}>Load more account options</button>;
   if (status?.authentication !== 'onesa') return null;
   // Whoever opened the account with the key alone can use it, but not take it over.
-  if (status.recoveryKey === 'sign-in-required') return <p className="notice customer-opened-with-key">You opened this account with your recovery key. Keep the key: it opens this account again. To replace it or delete the account, sign out and sign in with your email and password.</p>;
+  if (status.recoveryKey === 'sign-in-required') return <p className="notice customer-opened-with-key">You opened this account with your recovery key. Keep the key. To replace it or delete the account, sign in with your password.</p>;
   return <>
     {status.recoveryKey === 'available' && <RecoveryKey initial={status} verify={verifySession} />}
     <AccountClosure inApp={status.closure === 'in-app'} onDeleted={onAccountDeleted} />

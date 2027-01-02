@@ -6,7 +6,7 @@ import { usageSnapshot } from './usage-fixture';
 // in this one. A guest has no login, so this window says where the bundle is instead of asking to sign in again.
 const guest = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', next = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', orderId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 const site = { id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', name: 'Synthetic location' }, nasId = '11111111-1111-4111-8111-111111111111', entitlementId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
-const elsewhere = 'This window no longer shows your bundle. Go to the window or phone where you last paid or added a voucher. If you made an account, sign in.';
+const elsewhere = 'This window no longer shows your bundle. Open the window or phone where you last paid, or sign in.';
 const signedOut = 'You are signed out. Sign in to see your bundles.', expired = 'Your session or verification has expired. Sign in again to continue.';
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const later = () => new Date(Date.now() + 86400_000).toISOString();

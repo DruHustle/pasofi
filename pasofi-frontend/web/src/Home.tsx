@@ -37,9 +37,9 @@ export default function Home({ capabilities, children, browse, account }: Props)
 
   return <div className="pasofi-home-content">
     <section className="pasofi-home-hero" aria-labelledby="home-hero-heading">
-      <div className="pasofi-home-hero-copy"><span className="pasofi-home-kicker">A LITTLE MORE PASOFI</span><h1 id="home-hero-heading" tabIndex={-1}>Your internet.<br/><em>Your everyday.</em></h1><p>For the catch-ups, bright ideas and everyday moments.</p>
+      <div className="pasofi-home-hero-copy"><h1 id="home-hero-heading" tabIndex={-1}>Your internet.<br/><em>Your everyday.</em></h1>
         <button className="pf-button" onClick={event => browse(event.currentTarget)}>Browse bundles <Icon name="arrow"/></button></div>
-      <div className="pasofi-home-hero-photo"><img src="/images/pasofi-community-hero.webp" alt="Three friends sharing a happy moment around a smartphone" width={1536} height={1024} fetchPriority="high" decoding="async"/><span className="pasofi-home-photo-note"><Icon name="wifi"/> Your world. A little closer.</span></div>
+      <div className="pasofi-home-hero-photo"><img src="/images/pasofi-community-hero.webp" alt="Three friends sharing a happy moment around a smartphone" width={1536} height={1024} fetchPriority="high" decoding="async"/></div>
     </section>
     <section className="pf-quick-actions pasofi-home-actions" aria-label="Quick actions">
       <button disabled={!capabilities} onClick={event => account('wifi', event.currentTarget)}><span><Icon name="wifi"/></span><strong>Connect to Wi-Fi</strong></button>
@@ -51,17 +51,16 @@ export default function Home({ capabilities, children, browse, account }: Props)
 
     {children}
 
-    <details className="pasofi-home-guide"><summary><span className="pasofi-home-section-icon"><Icon name="bolt"/></span><span><strong>New to PasoFi?</strong><small>Three steps to your next connection.</small></span><Icon name="plus"/></summary><ol>
-      <li><span>01</span><div><h3>Find your hotspot</h3><p>Ask the local agent which Wi-Fi network to join and check its availability.</p><button className="pf-text-link" aria-haspopup="dialog" onClick={event => showLocations(event.currentTarget)}>Find a location <Icon name="arrow"/></button></div></li>
-      <li><span>02</span><div><h3>Choose your bundle</h3><p>Compare data, price and validity. Purchase options depend on current service availability.</p><button className="pf-text-link" onClick={event => browse(event.currentTarget)}>View bundles <Icon name="arrow"/></button></div></li>
-      <li><span>03</span><div><h3>Make it your connection</h3><p>{capabilities?.vouchers ? 'Redeem your voucher, join the PasoFi Wi-Fi, then connect.' : 'Join the PasoFi Wi-Fi, then connect.'}</p><button className="pf-text-link" disabled={!capabilities} onClick={event => account('wifi', event.currentTarget)}>Connect to Wi-Fi <Icon name="arrow"/></button></div></li>
+    <details className="pasofi-home-guide"><summary><span className="pasofi-home-section-icon"><Icon name="bolt"/></span><span><strong>New to PasoFi?</strong></span><Icon name="plus"/></summary><ol>
+      <li><span>01</span><div><h3>Find your hotspot</h3><button className="pf-text-link" aria-haspopup="dialog" onClick={event => showLocations(event.currentTarget)}>Find a location <Icon name="arrow"/></button></div></li>
+      <li><span>02</span><div><h3>Choose your bundle</h3><button className="pf-text-link" onClick={event => browse(event.currentTarget)}>View bundles <Icon name="arrow"/></button></div></li>
+      <li><span>03</span><div><h3>Join the PasoFi Wi-Fi</h3><button className="pf-text-link" disabled={!capabilities} onClick={event => account('wifi', event.currentTarget)}>Connect to Wi-Fi <Icon name="arrow"/></button></div></li>
     </ol></details>
 
     <section className="pasofi-home-story" aria-labelledby="home-study-heading">
       <img src="/images/pasofi-study-together.webp" alt="Two adults working together on a laptop at a shared table" width={1536} height={1024} loading="lazy" decoding="async"/>
       <div>
         <h2 id="home-study-heading">More from every connection.</h2>
-        <p>Study together, keep work moving, or catch up with someone you love. Choose the bundle that fits your day.</p>
         <button className="pf-text-link" onClick={event => browse(event.currentTarget)}>Compare bundles <Icon name="arrow"/></button>
       </div>
     </section>

@@ -132,7 +132,7 @@ test('another open tab learns that somebody else is here now', async ({ page, co
 test('a bundle that is used up by now is not announced as back', async ({ page }) => {
   await service(page, { left: '0' });
   await page.goto('/#voucher'); await redeem(page);
-  await expect(page.getByText('You have no data left. Buy a bundle to get back online.')).toBeVisible();
+  await expect(page.getByText('You have no data left.')).toBeVisible();
   await expect(page.getByText('Your bundle is back.')).toHaveCount(0);
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
 });

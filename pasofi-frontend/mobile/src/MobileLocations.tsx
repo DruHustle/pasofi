@@ -14,6 +14,5 @@ export default function MobileLocations() {
     <div className="mobile-location-map">
       <MapBoundary><Suspense fallback={<p className="mobile-map-status" role="status">Loading hotspot map…</p>}><HotspotMap/></Suspense></MapBoundary>
     </div>
-    <p>Select a pin for location details and directions. Ask the local agent about opening hours and current Wi-Fi availability.</p>
   </section>;
 }

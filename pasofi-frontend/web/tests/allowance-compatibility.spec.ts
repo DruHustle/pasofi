@@ -115,10 +115,10 @@ test('legacy upgrade refusal stops polling but preserves verified disconnect, in
   await page.evaluate(() => { window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')); });
   await page.clock.runFor(5_000); expect(usageReads).toBe(stoppedAt);
   await page.getByRole('button', { name: 'Disconnect current session' }).click();
-  await expect(page.getByText('Disconnect requested. Check again for confirmed final status.')).toBeVisible();
+  await expect(page.getByText('Disconnect requested. Check again in a minute.')).toBeVisible();
   expect(disconnects).toEqual([{ grantId: timedId }]);
   await page.locator('summary').filter({ hasText: /^Paid invoices PDF copies$/ }).click();
-  await expect(page.getByText('No paid invoices are available for this account yet.')).toBeVisible(); expect(invoiceReads).toBe(1);
+  await expect(page.getByText('No invoices yet.')).toBeVisible(); expect(invoiceReads).toBe(1);
   await page.getByRole('button', { name: 'Open Account', exact: true }).click();
   await expect(page.locator('#customer-heading')).toHaveText('Your account');
   await expect(page.getByRole('main').getByRole('button', { name: 'Sign out', exact: true })).toBeEnabled();

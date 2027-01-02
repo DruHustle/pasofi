@@ -232,7 +232,7 @@ test('a refusal on a later try keeps the request, because an earlier one may sti
   await expect(page.getByText('We could not get your code. Do not pay yet.', { exact: false })).toBeVisible();
   answer = [{ error: 'cash_sales_not_ready' }, 404];
   const again = page.getByRole('button', { name: 'Get my code again' }); await again.click();
-  await expect(page.getByText('Agents cannot sell this bundle right now. Do not pay cash. Your request is saved, so you can try again later.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Agents cannot sell this bundle right now. Do not pay cash. Try again later.', { exact: true })).toBeVisible();
   await expect(page.getByLabel('Cash bundle')).toBeDisabled();
   answer = [{ pairing: { id: pairingId, code: 'ABCD234567', expiresAt: future(), status: 'pending' } }, 201]; await again.click();
   await expect(page.getByText('ABCD234567', { exact: true })).toBeVisible();

@@ -939,7 +939,7 @@ for (const [width, height] of [[320, 844], [320, 640], [390, 844], [768, 1024], 
   await expect(page.getByRole('heading', { name: 'Hotspot locations', level: 1, exact: true })).toBeFocused();
   const locations = page.getByRole('region', { name: 'Hotspot locations', exact: true });
   const map = locations.getByRole('region', { name: 'Hotspot map', exact: true });
-  const guidance = locations.getByText('Select a pin for location details and directions. Ask the local agent about opening hours and current Wi-Fi availability.', { exact: true });
+  const guidance = locations.getByText('', { exact: true });
   await expect(guidance).toBeVisible();
   await expect(map).toBeVisible();
   await page.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
@@ -1101,7 +1101,7 @@ for (const clipboard of ['unavailable', 'denied'] as const) test('native pin cop
     };
   });
   await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
-  await expect(page.getByText('Map background is unavailable. Select a pin for its location details and directions.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Map background is unavailable.', { exact: true })).toBeVisible();
   const map = page.getByRole('region', { name: 'Hotspot map', exact: true });
   await expect(page.getByRole('combobox', { name: 'Location', exact: true })).toHaveCount(0);
   await map.getByRole('button', { name: 'Lawfield Farm', exact: true }).click();
@@ -1213,7 +1213,7 @@ test('a failed native map module preserves directions and copying for one select
   await page.goto(configuredBaseURL);
   await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
   const locations = page.getByRole('region', { name: 'Hotspot locations', exact: true });
-  await expect(locations.getByText('The map could not load. Choose a location for its details and directions.', { exact: true })).toBeVisible();
+  await expect(locations.getByText('The map could not load.', { exact: true })).toBeVisible();
   await expect(locations.getByRole('region', { name: 'Hotspot map', exact: true })).toHaveCount(0);
   await expect(locations.getByRole('list', { name: 'PasoFi locations', exact: true })).toHaveCount(0);
   await expect(locations.locator('.mobile-location-details')).toHaveCount(0);
@@ -1660,7 +1660,7 @@ for (const platform of ['ios', 'android'] as const) {
     const summary = page.locator('.customer-payment-card .summary-tile');
     await expect(summary.locator('strong')).toHaveText('$1.25');
     await expect(summary.locator('span')).toHaveText('Unlimited data · 30 minutes · Works on this phone. Sign up to use it on all your devices.');
-    await expect(summary.locator('p')).toHaveText('Starts when this bundle reaches the front of your bundle queue. Once activated, time runs continuously, including while disconnected.');
+    await expect(summary.locator('p')).toHaveText('Starts after the bundles before it. Its time then runs without a break.');
     await expect(page.getByRole('radio', { name: 'Card', exact: true })).toBeChecked();
     expect(requests.some(request => request.path === '/api/v2/bundles')).toBe(true);
     expect(requests.some(request => request.path.startsWith('/api/v2/payments/methods?'))).toBe(true);
@@ -2353,7 +2353,7 @@ for (const platform of ['ios', 'android'] as const) {
     expect(requests.filter(request => request.path.startsWith('/api/v2/usage'))).toHaveLength(stoppedAt);
     await expect(page.getByRole('button', { name: 'Refresh data balance' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Disconnect current session', exact: true }).click();
-    await expect(page.getByText('Disconnect requested. Check again for confirmed final status.')).toBeVisible();
+    await expect(page.getByText('Disconnect requested. Check again in a minute.')).toBeVisible();
     const disconnect = requests.filter(request => request.path === '/api/network/disconnect');
     expect(disconnect).toHaveLength(1); expect(JSON.parse(disconnect[0].data!)).toEqual({ grantId });
     await expect(page.getByText('Paid invoices', { exact: false })).toHaveCount(0);

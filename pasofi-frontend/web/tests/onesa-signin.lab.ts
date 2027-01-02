@@ -175,7 +175,7 @@ test('a new customer signs up from the router page without confirming the email,
   await submit(page, account);
   // Signed in at once and back on Connect to Wi-Fi, with the address only named as still to confirm.
   await page.waitForURL(url => !url.href.startsWith(issuer) && url.hash === '#wifi');
-  await expect(reminder(page, 'wifi')).toContainText(`Confirm your email within 7 days of signing up, so you can keep signing in. The link is in our email to ${account.email}.`);
+  await expect(reminder(page, 'wifi')).toContainText(`Confirm your email within 7 days of signing up, or you cannot sign in any more. The link is in our email to ${account.email}.`);
   expect(await labUser(page, account.email)).toEqual({ exists: true, verified: false });
   const { customerId } = await session(page);
   expect(await profile(page)).toEqual({ customerId, guest: false, unconfirmedEmail: account.email });
@@ -194,7 +194,7 @@ test('a new customer signs up from the router page without confirming the email,
   await page.goto('/#home');
   await expect(reminder(page, 'home')).toContainText(account.email);
   await page.goto('/#account');
-  await expect(reminder(page, 'account')).toContainText(`We sent a link to ${account.email}. Open it when you have internet, within 7 days of signing up, so you can keep signing in.`);
+  await expect(reminder(page, 'account')).toContainText(`We sent a link to ${account.email}. Open it within 7 days of signing up, or you cannot sign in any more.`);
   // No recovery key yet: it would outlast the seven days.
   await expect(page.getByRole('button', { name: 'Delete account…' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create recovery key' })).toHaveCount(0);
@@ -224,7 +224,7 @@ test('confirming the email ends the reminder without a new sign-in', async ({ pa
   expect(signedIn.customerId).toMatch(/^[0-9a-f-]{36}$/);
   // The reminder's button sends a second email; the customer opens that one.
   await reminder(page, 'account').getByRole('button', { name: 'Send a new email', exact: true }).click();
-  await expect(reminder(page, 'account').getByRole('status')).toHaveText('Look for our email in a few minutes, and in your spam folder too. We send at most one every ten minutes.');
+  await expect(reminder(page, 'account').getByRole('status')).toHaveText('Sent. Look in your spam folder too.');
   await expect.poll(async () => (await labEvents(page)).filter(e => e.type === 'verification-email' && e.email === account.email).length).toBe(1);
   const signIns = (await labEvents(page)).filter(e => e.type === 'authorize').length;
   await verifyEmail(page, account.email, 2);

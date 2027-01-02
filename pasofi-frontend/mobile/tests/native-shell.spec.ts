@@ -190,7 +190,7 @@ test('a balance that was never loaded is not described as the last confirmed one
   await nativeApp(page, 'android', path => path.startsWith('/api/usage') ? reply({ error: 'unavailable' }, 503) : account(path));
   await page.goto(appURL);
   await page.getByRole('button', { name: 'Check usage', exact: true }).click();
-  await expect(page.getByText('Balance check delayed · retrying automatically', { exact: true })).toBeVisible();
+  await expect(page.getByText('Balance check delayed', { exact: true })).toBeVisible();
   await expect(page.getByText('last confirmed balance', { exact: false })).toHaveCount(0);
 });
 

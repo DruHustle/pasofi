@@ -114,6 +114,6 @@ export default function MobileHotspotMap() {
   return <>
     <div ref={container} className="mobile-map-canvas" role="region" aria-label="Hotspot map"/>
     {openLocation && createPortal(<MobileLocationDetails hotspot={openLocation.hotspot} isActive={openLocation.isActive} updateLayout={openLocation.updateLayout} focusHeading/>, openLocation.content, String(openLocation.id))}
-    {tilesUnavailable && <p className="mobile-map-tile-status" role="status">Map background is unavailable. Select a pin for its location details and directions.</p>}
+    {tilesUnavailable && <p className="mobile-map-tile-status" role="status">Map background is unavailable.</p>}
   </>;
 }

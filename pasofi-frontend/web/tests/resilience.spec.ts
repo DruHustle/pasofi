@@ -32,7 +32,7 @@ test('malformed catalogue recovers with Retry and an unpublished catalogue has a
   await page.getByRole('button', { name: 'Retry bundles' }).click();
   await expect(page.getByRole('button', { name: 'Try 5 GB for 7 days demo bundle' })).toBeEnabled();
   empty = true; await page.reload();
-  await expect(page.getByText('No bundles are published yet. Check back when PasoFi launches.')).toBeVisible();
+  await expect(page.getByText('No bundles are on sale yet.')).toBeVisible();
   expect(errors).toEqual([]);
 });
 

@@ -131,7 +131,7 @@ test('a failed AI check keeps reviewed Help and WhatsApp without generating a su
   state.availabilityFails = true;
   await page.goto('/#help');
   const chat = page.getByRole('region', { name: 'Ask PasoFi', exact: true });
-  await expect(chat.getByText('AI chat is unavailable right now. You can still use the FAQs or contact PasoFi on WhatsApp.', { exact: true })).toBeVisible();
+  await expect(chat.getByText('The AI assistant is not available right now.', { exact: true })).toBeVisible();
   await expect(chat.getByRole('textbox')).toHaveCount(0);
   await expect(chat.getByRole('link', { name: 'Chat on WhatsApp', exact: true })).toBeVisible();
   expect(state.posts).toHaveLength(0);
@@ -247,7 +247,7 @@ test('availability retains the existing 10 second read deadline', async ({ page 
   await expect.poll(() => state.availabilityReads).toBeGreaterThan(0);
   try {
     await page.clock.fastForward(10_100);
-    await expect(chat.getByText('AI chat is unavailable right now. You can still use the FAQs or contact PasoFi on WhatsApp.', { exact: true })).toBeVisible();
+    await expect(chat.getByText('The AI assistant is not available right now.', { exact: true })).toBeVisible();
     expect(state.posts).toHaveLength(0);
   } finally { release(); }
 });

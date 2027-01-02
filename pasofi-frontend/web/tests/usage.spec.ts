@@ -79,18 +79,18 @@ test('exhausted valid data stays at 100 percent and malformed updates retain the
   let malformed = false; const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
   await page.clock.install(); await mock(page, async (route, path) => { if (path !== '/api/usage') return false; const snapshot = usageSnapshot('5000000000'); await json(route, malformed ? { ...snapshot, totals: { ...snapshot.totals, usedBytes: 'broken' } } : snapshot); return true; });
   await open(page); await expect(page.getByTestId('usage-remaining')).toHaveText('0.000 GB'); await expect(page.getByRole('progressbar')).toHaveAttribute('value', '100');
-  malformed = true; await page.clock.runFor(5_000); await expect(page.getByText('Update delayed · showing the last confirmed balance')).toBeVisible(); await expect(page.getByTestId('usage-used')).toHaveText('5.000 GB'); await expect(page.getByRole('progressbar')).toHaveAttribute('value', '100'); expect(errors).toEqual([]);
+  malformed = true; await page.clock.runFor(5_000); await expect(page.getByText('Update delayed · last known balance')).toBeVisible(); await expect(page.getByTestId('usage-used')).toHaveText('5.000 GB'); await expect(page.getByRole('progressbar')).toHaveAttribute('value', '100'); expect(errors).toEqual([]);
 });
 
 test('offline and hidden views pause polls; reconnect refreshes immediately and rate limits back off', async ({ page, context }) => {
   let used = '1000000000', reads = 0, limited = false;
   await page.clock.install(); await mock(page, async (route, path) => { if (path !== '/api/usage') return false; reads++; await json(route, limited ? { error: 'rate_limited' } : usageSnapshot(used), limited ? 429 : 200, limited ? { 'Retry-After': '30' } : {}); return true; });
   await open(page); await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
-  await context.setOffline(true); await expect(page.getByText('Offline · showing the last confirmed balance')).toBeVisible(); const beforeOffline = reads; used = '2000000000'; await page.clock.runFor(20_000); expect(reads).toBe(beforeOffline); await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
+  await context.setOffline(true); await expect(page.getByText('Offline · last known balance')).toBeVisible(); const beforeOffline = reads; used = '2000000000'; await page.clock.runFor(20_000); expect(reads).toBe(beforeOffline); await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
   await context.setOffline(false); await expect(page.getByTestId('usage-remaining')).toHaveText('3.000 GB');
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); }); const beforeHidden = reads; await page.clock.runFor(15_000); expect(reads).toBe(beforeHidden); await expect(page.getByText('Updates paused while this view is inactive')).toBeVisible();
   await page.evaluate(() => { delete (document as unknown as { hidden?: boolean }).hidden; document.dispatchEvent(new Event('visibilitychange')); }); await expect(page.getByText('Updates automatically every 5 seconds')).toBeVisible();
-  limited = true; await page.clock.runFor(5_000); await expect(page.getByText('Update delayed · showing the last confirmed balance')).toBeVisible(); const atLimit = reads; await page.clock.runFor(20_000); expect(reads).toBe(atLimit);
+  limited = true; await page.clock.runFor(5_000); await expect(page.getByText('Update delayed · last known balance')).toBeVisible(); const atLimit = reads; await page.clock.runFor(20_000); expect(reads).toBe(atLimit);
   limited = false; used = '3000000000'; await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await expect(page.getByTestId('usage-remaining')).toHaveText('2.000 GB');
 });
 
@@ -171,7 +171,7 @@ for (const initial of ['hidden details', 'lost response'] as const) {
     } else await expect(page.getByText('The service is temporarily unavailable.', { exact: false })).toBeVisible();
     await expect(connect).toBeEnabled();
     await connect.click();
-    await expect(page.getByText('Your prepared hotspot sign-in expired. Connect again to get fresh details.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Your sign-in details expired. Connect again.', { exact: true })).toBeVisible();
     await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
     expect(keys).toHaveLength(2);
     expect(keys[1]).toBe(keys[0]);
@@ -192,7 +192,7 @@ test('a legacy deduplicated site list cannot silently choose a physical router',
     if (path === '/api/network/credentials') { credentialCalls++; await json(route, { error: 'unexpected_request' }, 500); return true; }
     return false;
   });
-  await openWifi(page); await expect(page.getByRole('alert')).toHaveText('Hotspot locations could not be loaded. Try again to choose where to connect.');
+  await openWifi(page); await expect(page.getByRole('alert')).toHaveText('Hotspot locations could not be loaded.');
   await expect(page.getByRole('button', { name: 'Retry locations' })).toBeVisible(); await expect(page.getByRole('button', { name: 'Connect to Wi-Fi' })).toHaveCount(0); expect(credentialCalls).toBe(0);
 });
 
@@ -395,7 +395,7 @@ for (const minutes of [5, -5]) test(`hotspot details stay for their two minutes 
   await page.clock.install({ time: Date.now() + minutes * 60_000 });
   const state = await mockNetworkRecovery(page); await openWifi(page); await prepareRecoveryRequest(page);
   const password = page.getByLabel('Hotspot password', { exact: true });
-  await expect(page.getByText('These details work for up to two minutes.', { exact: true })).toBeVisible();
+  await expect(page.getByText('They work for two minutes, and only on the PasoFi sign-in page.', { exact: true })).toBeVisible();
   await page.clock.runFor(100_000);
   await expect(password).toHaveValue('test-only-hotspot-password');
   await page.clock.runFor(25_000);
@@ -509,12 +509,12 @@ test('an unconfirmed balance is never called confirmed and Connect to Wi-Fi expl
     return false;
   });
   await page.goto('/'); await page.goto('/#wifi');
-  const hint = page.getByText('We can’t confirm your balance right now, so connecting has to wait.', { exact: false });
+  const hint = page.getByText('We can’t confirm your balance right now.', { exact: false });
   const connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
   await expect(hint).toBeVisible();
   await expect(connect).toBeDisabled();
   await page.goto('/#usage');
-  await expect(page.getByText('Balance check delayed · retrying automatically', { exact: true })).toBeVisible();
+  await expect(page.getByText('Balance check delayed', { exact: true })).toBeVisible();
   await expect(page.getByText('showing the last confirmed balance', { exact: false })).toHaveCount(0);
   available = true; await page.goto('/#wifi');
   await page.getByRole('button', { name: 'Check connection', exact: true }).click();

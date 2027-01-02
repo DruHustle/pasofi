@@ -186,7 +186,7 @@ for (const [width, height] of [[320, 760], [320, 640], [390, 760], [1280, 760]])
   const dialog = page.getByRole('dialog', { name: 'Hotspot locations' });
   const map = dialog.getByRole('region', { name: 'Hotspot map' });
   await expect(map).toBeVisible();
-  await expect(dialog.getByText('Select a pin for location details and directions. Ask the local agent about opening hours and current Wi-Fi availability.', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('', { exact: true })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Show all locations', exact: true })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Close map' })).toBeFocused();
   await expect(dialog.getByRole('link', { name: 'OpenStreetMap contributors' })).toBeVisible();
@@ -315,7 +315,7 @@ test('pin actions and selected manual copying work when map tiles and clipboard 
   await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Hotspot locations' });
   const map = dialog.getByRole('region', { name: 'Hotspot map' });
-  await expect(dialog.getByText('Map background is unavailable. Select a pin for its location details and directions.', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('Map background is unavailable.', { exact: true })).toBeVisible();
   await expect(dialog.getByRole('combobox')).toHaveCount(0);
   await expect(dialog.getByRole('list', { name: 'PasoFi locations' })).toHaveCount(0);
   for (const { name, url, copyLabel, value } of publishedLocations) {
@@ -357,7 +357,7 @@ test('a failed map module offers only the selected published location', async ({
   await page.goto('/');
   await page.getByRole('button', { name: 'Hotspot locations', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Hotspot locations' });
-  await expect(dialog.getByText('The map could not load. Choose a location for its details and directions.', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('The map could not load.', { exact: true })).toBeVisible();
   await expect(dialog.getByRole('region', { name: 'Hotspot map' })).toHaveCount(0);
   await expect(dialog.getByRole('list', { name: 'PasoFi locations' })).toHaveCount(0);
   await expect(dialog.locator('.pasofi-location-details')).toHaveCount(0);
@@ -465,7 +465,7 @@ test('Home account shortcuts and connection guidance preserve guest privacy and 
 
 test('Home handles an empty published catalogue without inserting promotional prices or offers', async ({ page }) => {
   const state = await fixture(page); state.products = []; await page.goto('/');
-  await expect(page.getByText('No bundles are published yet. Check back when PasoFi launches.', { exact: true })).toBeVisible();
+  await expect(page.getByText('No bundles are on sale yet.', { exact: true })).toBeVisible();
   await expect(page.locator('.pf-bundle-card')).toHaveCount(0);
   await expect(page.locator('.pasofi-home-hero')).not.toContainText('$');
   await page.getByRole('button', { name: 'See all bundles', exact: true }).click(); await expect(page).toHaveURL(/#bundles$/);

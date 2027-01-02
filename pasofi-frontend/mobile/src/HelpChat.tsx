@@ -74,19 +74,19 @@ export default function HelpChat({ contact }: { contact: ReactNode }) {
       if (current()) setTurns(items => items.map(turn => turn.id === turnId ? { ...turn, ...response, status: 'complete' } : turn));
     } catch (error) {
       if (!current()) return;
-      let detail = 'The assistant could not answer right now. You can retry this question or use WhatsApp.';
+      let detail = 'The assistant could not answer. Try again or use WhatsApp.';
       if (error instanceof ApiError && error.status === 429) {
         detail = 'Too many questions have been sent. Please wait before trying again.';
         if (error.retryAfterMs) { const time = Date.now(); setNow(time); setRetryAt(time + Math.min(error.retryAfterMs, 300_000)); }
       } else if (error instanceof ApiError && error.code === 'invalid_help_chat_request') {
         detail = 'This question could not be accepted. Try a shorter PasoFi question without private details.';
       } else if (error instanceof ApiError && (error.code === 'help_chat_unavailable' || error.code === 'mobile_api_not_configured')) {
-        detail = 'The AI assistant is unavailable right now. The FAQs and WhatsApp are still available.';
+        detail = 'The AI assistant is not available right now.';
         setAvailability('unavailable');
       } else if ((error instanceof Error && error.name === 'AbortError') || (error instanceof ApiError && /timeout|timed_out/.test(error.code))) {
-        detail = 'The assistant took too long to respond. You can retry this question or use WhatsApp.';
+        detail = 'The assistant took too long. Try again or use WhatsApp.';
       } else if (error instanceof Error && error.message === 'invalid_help_chat_response') {
-        detail = 'The assistant returned an answer that could not be displayed. Please try again or use WhatsApp.';
+        detail = 'The answer could not be shown. Try again or use WhatsApp.';
       }
       setTurns(items => items.map(turn => turn.id === turnId ? { ...turn, status: 'failed' } : turn));
       setFailure({ id: turnId, message, history, detail });
@@ -105,7 +105,7 @@ export default function HelpChat({ contact }: { contact: ReactNode }) {
       setTurns(items => items.map(turn => turn.id === question.id ? { ...turn, status: 'cancelled' } : turn));
       setDraft(question.message);
     }
-    setNotice('Answer cancelled. You can edit your question and send it again.'); focusInput();
+    setNotice('Answer cancelled.'); focusInput();
   }
   function clear() {
     answerGeneration.current++; answerRequest.current?.abort(); answerRequest.current = null; activeQuestion.current = null;
@@ -117,7 +117,7 @@ export default function HelpChat({ contact }: { contact: ReactNode }) {
   if (turns.length === 0 && (availability === 'off' || (availability === 'checking' && !checked))) {
     return <section className="pasofi-help-chat help-chat-off" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="help-chat-title">Need a hand?</h2>
-      <div className="help-chat-contact"><p>Message PasoFi on WhatsApp for help with bundles, vouchers or your account.</p>{contact}</div>
+      <div className="help-chat-contact">{contact}</div>
     </section>;
   }
 
@@ -125,10 +125,10 @@ export default function HelpChat({ contact }: { contact: ReactNode }) {
     <div className="help-chat-header"><div><span className="help-chat-kicker">AI ASSISTANT</span><h2 id={`${id}-title`} className="help-chat-title">Ask PasoFi</h2></div>
       {(turns.length > 0 || draft) && <button type="button" className="help-chat-secondary" onClick={clear}>Clear chat</button>}
     </div>
-    <p id={`${id}-scope`} className="help-chat-intro">Ask about PasoFi bundles, vouchers and getting connected. The AI assistant cannot view your account or make purchases. No sign-in is needed.</p>
-    <p id={`${id}-privacy`} className="help-chat-privacy">Do not share passwords, payment details or voucher codes. Messages are sent to Onesa AI. This conversation clears when you leave Help.</p>
+    <p id={`${id}-scope`} className="help-chat-intro">The AI assistant cannot see your account.</p>
+    <p id={`${id}-privacy`} className="help-chat-privacy">Do not share passwords, payment details or voucher codes. Messages are sent to Onesa AI.</p>
     {availability === 'checking' && <p role="status" className="help-chat-notice">Checking AI chat availability…</p>}
-    {availability === 'unavailable' && <div className="help-chat-notice"><p role="status">AI chat is unavailable right now. You can still use the FAQs or contact PasoFi on WhatsApp.</p><button type="button" className="help-chat-secondary" onClick={() => void checkAvailability()}>Check AI availability</button></div>}
+    {availability === 'unavailable' && <div className="help-chat-notice"><p role="status">The AI assistant is not available right now.</p><button type="button" className="help-chat-secondary" onClick={() => void checkAvailability()}>Check AI availability</button></div>}
     {turns.length > 0 && <div ref={transcript} className="help-chat-transcript" role="log" aria-label="AI conversation" aria-live="polite" aria-relevant="additions text" tabIndex={0}
       onScroll={event => { const node = event.currentTarget; followLatest.current = node.scrollHeight - node.scrollTop - node.clientHeight < 32; }}>
       <ol>{turns.map(turn => <li key={turn.id}>
@@ -156,6 +156,6 @@ export default function HelpChat({ contact }: { contact: ReactNode }) {
         </div>
       </form>
     </>}
-    <div className="help-chat-contact"><p>For help with your account, contact PasoFi.</p>{contact}</div>
+    <div className="help-chat-contact">{contact}</div>
   </section>;
 }

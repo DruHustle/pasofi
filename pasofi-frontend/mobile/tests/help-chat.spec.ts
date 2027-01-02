@@ -163,7 +163,7 @@ test('native unavailable chat offers an explicit check and never manufactures an
   const state = await nativeBridge(page, request => request.path === '/api/help/chat/availability' ? available === null ? reply({ error: 'unavailable' }, 503) : reply({ version: 1, available })
     : request.path === '/api/help/chat' ? reply({ error: 'help_chat_unavailable' }, 503) : defaultReply(request));
   const chat = await openHelp(page, configuredBaseURL);
-  await expect(chat.getByText('AI chat is unavailable right now. You can still use the FAQs or contact PasoFi on WhatsApp.', { exact: true })).toBeVisible();
+  await expect(chat.getByText('The AI assistant is not available right now.', { exact: true })).toBeVisible();
   await expect(chat.getByRole('textbox')).toHaveCount(0);
   await expect(chat.getByRole('link', { name: 'Chat on WhatsApp', exact: true })).toBeVisible();
   expect(state.requests.filter(request => request.method !== 'GET')).toHaveLength(0);
@@ -255,7 +255,7 @@ test('native chat uses 30 seconds while availability keeps the existing 10 secon
     await page.getByRole('banner').getByRole('button', { name: 'Help', exact: true }).click();
     await expect.poll(() => pending.some(item => item.request.path === '/api/help/chat/availability')).toBe(true);
     await page.clock.fastForward(10_100);
-    await expect(chat.getByText('AI chat is unavailable right now. You can still use the FAQs or contact PasoFi on WhatsApp.', { exact: true })).toBeVisible();
+    await expect(chat.getByText('The AI assistant is not available right now.', { exact: true })).toBeVisible();
     expect(state.requests.filter(request => request.path === '/api/help/chat')).toHaveLength(1);
   } finally { for (const item of pending) item.resolve(reply(item.request.path === '/api/help/chat' ? answer() : { version: 1, available: true })); }
 });

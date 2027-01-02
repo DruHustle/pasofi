@@ -33,21 +33,21 @@ async function setup(page: Page, session: Record<string, unknown>, answers: { st
   return { sent, unexpected };
 }
 const line = (page: Page) => page.getByRole('complementary', { name: 'Confirm your email', exact: true });
-const lineText = `Confirm your email within 7 days of signing up, so you can keep signing in. The link is in our email to ${address}.`;
+const lineText = `Confirm your email within 7 days of signing up, or you cannot sign in any more. The link is in our email to ${address}.`;
 const reminder = (page: Page) => page.getByRole('region', { name: 'Confirm your email', exact: true });
 
 test('Account names the address to confirm and sends one new email', async ({ page }) => {
   const { sent, unexpected } = await setup(page, { guest: false, unconfirmedEmail: address });
   await page.goto('/#account');
   await expect(reminder(page)).toBeVisible();
-  await expect(reminder(page).locator('p').first()).toHaveText(`We sent a link to ${address}. Open it when you have internet, within 7 days of signing up, so you can keep signing in.`);
+  await expect(reminder(page).locator('p').first()).toHaveText(`We sent a link to ${address}. Open it within 7 days of signing up, or you cannot sign in any more.`);
   // The account works as before; the reminder asks for nothing first.
   await expect(page.getByRole('main').getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   await expect(page.getByText('Signed in', { exact: true })).toBeVisible();
   expect(sent).toEqual([]);
   const send = reminder(page).getByRole('button', { name: 'Send a new email', exact: true });
   await send.click();
-  await expect(reminder(page).getByRole('status')).toHaveText('Look for our email in a few minutes, and in your spam folder too. We send at most one every ten minutes.');
+  await expect(reminder(page).getByRole('status')).toHaveText('Sent. Look in your spam folder too.');
   // A pause stops repeated presses from sending a stream of emails.
   await expect(send).toBeDisabled();
   expect(sent.map(request => request.body)).toEqual([{ email: address }]);
@@ -82,7 +82,7 @@ for (const [screen, name] of [['home', 'Home'], ['wifi', 'Connect to Wi-Fi']]) t
   await line(page).scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath(`${screen}.png`) });
   const send = line(page).getByRole('button', { name: 'Send a new email', exact: true });
   await send.click();
-  await expect(line(page).getByRole('status')).toHaveText('Look for our email in a few minutes, and in your spam folder too. We send at most one every ten minutes.');
+  await expect(line(page).getByRole('status')).toHaveText('Sent. Look in your spam folder too.');
   await expect(send).toBeDisabled();
   expect(sent.map(request => request.body)).toEqual([{ email: address }]);
   expect(unexpected).toEqual([]);

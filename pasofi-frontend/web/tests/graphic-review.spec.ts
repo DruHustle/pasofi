@@ -75,6 +75,6 @@ test('customer usage metadata remains readable on the vivid blue surface, includ
   state.usageFails = true; await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await checkContrast('.usage-refresh'); await checkContrast('.usage-freshness');
   await context.setOffline(true);
-  await expect(page.getByText('Offline · showing the last confirmed balance')).toBeVisible();
+  await expect(page.getByText('Offline · last known balance')).toBeVisible();
   await checkContrast('.usage-freshness');
 });

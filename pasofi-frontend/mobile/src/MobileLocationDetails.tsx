@@ -98,7 +98,7 @@ export function MobileMapFallback() {
   const [name, setName] = useState('');
   const hotspot = hotspots.find(value => value.name === name);
   return <div className="mobile-map-fallback">
-    <p role="status">The map could not load. Choose a location for its details and directions.</p>
+    <p role="status">The map could not load.</p>
     <label>Location<select value={name} onChange={event => setName(event.target.value)}>
       <option value="">Choose a location</option>
       {hotspots.map(value => <option key={value.name} value={value.name}>{value.name}</option>)}

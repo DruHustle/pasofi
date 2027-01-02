@@ -137,7 +137,7 @@ for (const [seen, link, hint] of [
   }, [kuwadzana.nasId, link, hint] as const);
   await page.goto('/#voucher'); await scan(page).click();
   if (link === 14) { await online(page); expect(state.credentials[0].nasId).toBe(kuwadzana.nasId); return; }
-  await expect(page.getByText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.')).toBeVisible();
+  await expect(page.getByText('Voucher redeemed. Its time starts when you first connect.')).toBeVisible();
   await expect(page.locator('.connection-state')).toHaveText('Not connected yet'); await expect(connectNow(page)).toBeVisible();
   await page.waitForTimeout(1_500);
   expect(state.credentials).toEqual([]); expect(state.router).toEqual([]);
@@ -174,7 +174,7 @@ for (const [what, { cellular = false, permission = '', answers = false, connects
   await page.goto(fromRouterPage); await scan(page).click();
   if (connects) { await online(page); expect(requests > 0).toBe(asked); return; }
   await expect(page.getByText('Join PasoFi Wi-Fi on this phone and turn off mobile data, then tap Connect now.')).toBeVisible({ timeout: 12_000 });
-  await expect(page.locator('.feedback-success')).toHaveText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.');
+  await expect(page.locator('.feedback-success')).toHaveText('Voucher redeemed. Its time starts when you first connect.');
   expect(requests > 0).toBe(asked); expect(state.credentials).toEqual([]); expect(state.router).toEqual([]);
   // The customer's own tap still goes.
   await connectNow(page).click(); await online(page);
@@ -194,7 +194,7 @@ test('a voucher that was used up before does not pretend to connect', async ({ p
   await page.route('**/api/vouchers/redeem', route => { state.redeemed.push(route.request().postDataJSON()); return json(route, { entitlementId, replayed: true }); });
   await page.goto(fromRouterPage); await scan(page).click();
   await expect(page.getByText('You already added this voucher on this phone.', { exact: true })).toBeVisible();
-  await expect(page.getByText('You have no data left. Buy a bundle to get back online.')).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByText('You have no data left.')).toBeVisible({ timeout: 5_000 });
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
   expect(state.credentials).toEqual([]);
 });
@@ -218,7 +218,7 @@ test('success is shown: first the redeemed voucher, then the connection', async 
   const state = await phone(page);
   await page.goto('/#voucher'); await scan(page).click();
   const redeemed = page.locator('.feedback-success');
-  await expect(redeemed).toHaveText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.');
+  await expect(redeemed).toHaveText('Voucher redeemed. Its time starts when you first connect.');
   await expect(redeemed.locator('.success-mark')).toBeVisible();
   // The router's page takes this one's place and leads back here.
   await page.getByLabel('Where are you?').selectOption(kuwadzana.nasId); await connectNow(page).click(); await online(page);

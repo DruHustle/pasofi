@@ -484,7 +484,7 @@ for (const name of ['before the page is opened again', 'a little later', 'while 
     state.status = 'ready'; await page.clock.runFor(65_000);
   }
   if (name === 'while the service is down' || name === 'but the answer is lost') {
-    const waiting = page.getByText('Your payment has arrived, but your bundle could not be added yet. Do not pay again; PasoFi keeps trying.', { exact: true });
+    const waiting = page.getByText('Your payment has arrived. Your bundle will follow. Do not pay again.', { exact: true });
     await expect(waiting).toBeVisible();
     if (name === 'while the service is down') {
       // Until it is added, no screen offers to buy, also after looking at Usage and coming back.
@@ -524,7 +524,7 @@ for (const name of ['from the next screen', 'from the page loaded again', 'or le
   if (name === 'from the page loaded again') await page.reload();
   await page.evaluate(() => { location.hash = '#wifi'; });
   // It fails once more. Nothing on this screen may suggest buying again meanwhile.
-  const waiting = page.getByText('Your payment has arrived, but your bundle could not be added yet. Do not pay again; PasoFi keeps trying.', { exact: true });
+  const waiting = page.getByText('Your payment has arrived. Your bundle will follow. Do not pay again.', { exact: true });
   const buy = page.getByText('Buy a bundle to get back online.', { exact: false });
   await expect(waiting).toBeVisible(); await expect(buy).toHaveCount(0);
   if (name === 'or let go once it was refunded') { refunded = true; await page.clock.runFor(65_000); await expect(waiting).toHaveCount(0); await expect(buy).toBeVisible(); return; }
@@ -543,7 +543,7 @@ test('a paid bundle is found while new cash sales are paused', async ({ page }) 
   await page.route(url => url.pathname === '/api/customer/invoices', route => json(route, { customerId, invoices: [{ id: saleId, saleId, ...(redeemed.length ? {} : { pairingId }) }], hasMore: false, nextOffset: null }));
   await page.route('**/api/vouchers/redeem', route => open ? route.fallback() : json(route, { error: 'service_unavailable' }, 503));
   await page.goto('/#wifi');
-  await expect(page.getByText('Your payment has arrived, but your bundle could not be added yet. Do not pay again; PasoFi keeps trying.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Your payment has arrived. Your bundle will follow. Do not pay again.', { exact: true })).toBeVisible();
   await expect(page.getByText('Buy a bundle to get back online.', { exact: false })).toHaveCount(0);
   open = true; await page.reload(); await expect.poll(() => redeemed).toEqual(['ABCDEFGHJKLMNPQR']);
   await expect(page.getByText('Buy a bundle to get back online.', { exact: false })).toHaveCount(0);
@@ -579,7 +579,7 @@ test('a dropped connection says the cash code still works, and only until it doe
   const state = { status: 'pending' }, redeemed = await customerApi(page, state);
   await page.clock.install(); await page.goto('/#receipt?bundle=mini');
   await page.getByRole('button', { name: 'Get a code for the agent' }).click();
-  const shown = page.locator('.pairing-card').getByText(code, { exact: true }), lost = page.getByText('Connection lost. Your code is still valid; we will keep checking.', { exact: true });
+  const shown = page.locator('.pairing-card').getByText(code, { exact: true }), lost = page.getByText('Connection lost. Your code is still valid.', { exact: true });
   await expect(shown).toBeVisible();
   let reply: (route: Route) => Promise<void> = route => route.abort('internetdisconnected');
   await page.route(url => url.pathname === `/api/receipt-pairings/${pairingId}`, route => reply(route));

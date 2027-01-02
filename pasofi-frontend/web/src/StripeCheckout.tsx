@@ -16,7 +16,7 @@ export type StripeCheckoutProps={payment:StripePayment;
  // While this can take the payment, the page offers no second way to continue.
  onReady:(ready:boolean)=>void};
 
-const uncertain='The payment response could not be confirmed. Check the saved order before trying again.';
+const uncertain='PasoFi did not answer. Check the saved order before you try again.';
 export default function StripeCheckout({payment,wallet:chosen,owner,amount,disabled,verify,onBusy,onSubmitted,onUncertain,onReady}:StripeCheckoutProps){
  const host=useRef<HTMLDivElement>(null),walletHost=useRef<HTMLDivElement>(null);
  const mounted=useRef(false),generation=useRef(0),operation=useRef<object|null>(null);
@@ -39,7 +39,7 @@ export default function StripeCheckout({payment,wallet:chosen,owner,amount,disab
    elements.current=client.elements({clientSecret:payment.clientSecret,appearance:{theme:'stripe',variables:{colorPrimary:'#146e60'}}});
    element=elements.current.create('payment',{layout:'tabs',wallets:{applePay:'never',googlePay:'never',link:'never'}});
    element.on('ready',()=>{if(current)setReady(true);});
-   element.on('loaderror',()=>{if(current)setMessage(savedCheckoutFormMessage('The secure payment form could not load. Retry this saved checkout.'));});
+   element.on('loaderror',()=>{if(current)setMessage(savedCheckoutFormMessage('The payment form could not load. Try again.'));});
    element.mount(host.current);
    if(walletHost.current){
     wallets=elements.current.create('expressCheckout',{paymentMethods:{applePay:'auto',googlePay:'auto',link:'never',paypal:'never',amazonPay:'never',klarna:'never'}});
@@ -51,7 +51,7 @@ export default function StripeCheckout({payment,wallet:chosen,owner,amount,disab
     wallets.on('confirm',event=>confirmWallet.current(event));
     wallets.mount(walletHost.current);
    }
-  }).catch(()=>{if(current)setMessage(savedCheckoutFormMessage('The secure payment form is unavailable. Retry this saved checkout.'));});
+  }).catch(()=>{if(current)setMessage(savedCheckoutFormMessage('The payment form is not available. Try again.'));});
   return()=>{current=false;mounted.current=false;wallets?.destroy();element?.destroy();elements.current=null;stripe.current=null;};
  },[payment.clientSecret,payment.publishableKey,owner]);
  useEffect(()=>{onReady(ready);return()=>onReady(false);},[ready]);
@@ -79,10 +79,10 @@ export default function StripeCheckout({payment,wallet:chosen,owner,amount,disab
    if(!current())return;
    if(result.error){
     wallet?.paymentFailed({reason:'fail'});
-    if(result.error.type==='card_error'||result.error.type==='validation_error'){setMessage(result.error.message??'The payment was not completed. Please check the secure form.');return;}
+    if(result.error.type==='card_error'||result.error.type==='validation_error'){setMessage(result.error.message??'The payment was not completed. Check the form.');return;}
     setMessage(uncertain);onUncertain();return;
    }
-   setMessage('Payment submitted. Checking the verified order status…');
+   setMessage('Checking your payment…');
    await onSubmitted();
   }catch{wallet?.paymentFailed({reason:'fail'});if(current()){setMessage(uncertain);if(sent)onUncertain();}}
   finally{if(operation.current===token){operation.current=null;if(mounted.current)setBusy(false);onBusy(false);}}

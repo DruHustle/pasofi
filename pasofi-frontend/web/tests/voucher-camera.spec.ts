@@ -74,7 +74,7 @@ async function redeem(page: Page) {
   await page.goto(`${origin}/connect#voucher?code=${code}`);
   await expect(page.locator('#customer-voucher-code')).toHaveValue(code);
   await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(page.locator('.feedback-success')).toHaveText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.');
+  await expect(page.locator('.feedback-success')).toHaveText('Voucher redeemed. Its time starts when you first connect.');
 }
 
 for (const asks of [false, true]) test(`a voucher opened by the phone’s camera: one button connects, through the router that knows the hotspot${asks ? ' (a browser that may not ask the router)' : ''}`, async ({ page }, info) => {
@@ -144,7 +144,7 @@ test('the sentence after Cancel names the button that is there', async ({ page }
   await page.goto(`${origin}/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu`);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click(); release();
   await expect(connect(page)).toBeEnabled();
-  await expect(page.getByText('Automatic sign-in cancelled. Choose Connect now when you are ready.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Automatic sign-in cancelled.', { exact: true })).toBeVisible();
   expect(state.opened).toEqual([]); expect(state.credentials).toEqual([]);
 });
 

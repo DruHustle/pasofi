@@ -411,7 +411,7 @@ test('the saved hotspot waits while the list of hotspots cannot be loaded, and c
   await page.goto(routerLink);
   await entry(page).click();
   await page.getByRole('link', { name: 'Continue fixture sign-in' }).click();
-  await expect(page.getByRole('alert')).toHaveText('Hotspot locations could not be loaded. Try again to choose where to connect.');
+  await expect(page.getByRole('alert')).toHaveText('Hotspot locations could not be loaded.');
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
   expect(await pending(page)).toContain(nasId);
   // The button asks at once, and the page goes on asking by itself.
@@ -618,7 +618,7 @@ test('signing up from Account on the Wi-Fi portal returns to Account', async ({ 
 test('the reminder stays away on the Wi-Fi portal when nobody can sign in there', async ({ page }) => {
   await redeem(page, await guestPortal(page, { signIn: false }));
   // The bundle can be used, and nothing asks for a sign-in that cannot happen.
-  await expect(page.getByText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Voucher redeemed. Its time starts when you first connect.', { exact: true })).toBeVisible();
   await expect(page.locator('.customer-recovery-reminder')).toHaveCount(0);
   await expect(page.getByText('Keep your bundle', { exact: false })).toHaveCount(0);
   await expect(page.getByText('Sign-in unavailable', { exact: true })).toHaveCount(0);

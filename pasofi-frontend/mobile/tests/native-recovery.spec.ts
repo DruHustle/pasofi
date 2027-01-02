@@ -274,7 +274,7 @@ test('a waiting cash code comes back after the app was closed without being stor
   expect(created.length).toBeGreaterThanOrEqual(2);
   expect(new Set(created.map(request => request.idempotencyKey)).size).toBe(1); expect(new Set(created.map(request => request.data)).size).toBe(1);
   await page.getByRole('button', { name: 'Cancel this code' }).click();
-  await expect(page.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Your code was cancelled.', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('pasofi.cashReference.v1'))).toBeNull();
 });
 test('a guest finds a waiting cash code in History, while Account only shows how to sign in', async ({ page, appURL }) => {
@@ -336,7 +336,7 @@ test('a cash code stays on screen when this phone’s clock is ten minutes fast'
   await page.clock.setFixedTime(Date.now() + 600_000);
   await openCash(page, appURL);
   await page.getByRole('button', { name: 'Get a code for the agent' }).click();
-  await expect(page.getByText('Waiting for the agent · code works for up to 5 minutes', { exact: true })).toBeVisible();
+  await expect(page.getByText('Waiting for the agent · works for 5 minutes', { exact: true })).toBeVisible();
   await expect(page.getByText('Code expired', { exact: false })).toHaveCount(0);
 });
 test('the agent can scan the cash code, and the paid bundle is added without another tap', async ({ page, appURL }) => {
@@ -397,7 +397,7 @@ test('a dropped connection says the cash code still works, and only until it doe
   let check = () => reply({ status: 'pending', quote: null });
   await nativeApp(page, ({ path }) => path === '/api/receipt-pairings' ? reply({ pairing }) : path === `/api/receipt-pairings/${pairing.id}` ? check() : null);
   await page.clock.install(); await openCash(page, appURL); await page.getByRole('button', { name: 'Get a code for the agent' }).click();
-  const shown = page.getByText(pairing.code, { exact: true }), lost = page.getByText('Connection lost. Your code is still valid; we will keep checking.', { exact: true });
+  const shown = page.getByText(pairing.code, { exact: true }), lost = page.getByText('Connection lost. Your code is still valid.', { exact: true });
   await expect(shown).toBeVisible();
   check = () => { throw Error('offline'); }; await page.clock.runFor(5_000);
   await expect(lost).toBeVisible(); await expect(shown).toBeVisible();
@@ -441,7 +441,7 @@ for (const name of ['before the app is opened again', 'a little later', 'while t
     paid = true; await page.clock.runFor(65_000);
   }
   if (name === 'while the service is down' || name === 'but the answer is lost') {
-    await expect(page.getByText('Your payment has arrived, but your bundle could not be added yet. Do not pay again; PasoFi keeps trying.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Your payment has arrived. Your bundle will follow. Do not pay again.', { exact: true })).toBeVisible();
     await page.clock.runFor(65_000);
   }
   await expect(page.getByText('Payment received. Your bundle is ready.', { exact: true })).toBeVisible();
@@ -472,7 +472,7 @@ for (const name of ['from the next screen', 'from the app opened again', 'or let
   const open = async (task: string) => { await page.getByRole('button', { name: 'PasoFi home', exact: true }).click(); await homeTask(page, task).click(); };
   await open('Redeem voucher'); await (await voucherField(page)).fill('ZZZZYYYY23456789'); await open('Connect to Wi-Fi');
   // It fails once more. Nothing on this screen may suggest buying again meanwhile, also after a look at Usage.
-  const waiting = page.getByText('Your payment has arrived, but your bundle could not be added yet. Do not pay again; PasoFi keeps trying.', { exact: true });
+  const waiting = page.getByText('Your payment has arrived. Your bundle will follow. Do not pay again.', { exact: true });
   const buy = page.getByRole('main').getByRole('button', { name: 'Browse bundles', exact: true });
   await expect(waiting).toBeVisible(); await expect(buy).toHaveCount(0);
   await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('button', { name: 'History', exact: true }).click(); await expect(waiting).toHaveCount(0);
@@ -702,7 +702,7 @@ for (const [code, advice] of [['native_session_storage_unavailable', 'PasoFi cou
     await nativeApp(page, ({ path }) => path === '/api/recovery/status' ? reply({ authentication: 'onesa', closure: 'in-app', recoveryKey: 'available', configured, ...(configured ? { accountReference: 'synthetic-ref1', version: 1 } : {}) }) : null);
     await phoneCannotSave(page, code, 'GET', '/api/session', false);
     await page.goto(appURL); await openAccount(page);
-    const card = page.getByRole('region', { name: 'Keep your access recoverable', exact: true }), make = card.getByRole('button', { name: configured ? 'Replace recovery key' : 'Create recovery key', exact: true });
+    const card = page.getByRole('region', { name: 'Recovery key', exact: true }), make = card.getByRole('button', { name: configured ? 'Replace recovery key' : 'Create recovery key', exact: true });
     await expect(make).toBeEnabled();
     await page.evaluate(() => { (window as any).cannotSave = true; });
     await make.click();
@@ -1114,13 +1114,13 @@ for (const platform of ['ios', 'android'] as const) test(`${platform}: Account r
   await expect(page.getByText(/Confirm your email|new\.customer@example\.test|One active connection/)).toHaveCount(0);
   await openAccount(page);
   const card = page.getByRole('region', { name: 'Confirm your email', exact: true }), send = card.getByRole('button', { name: 'Send a new email', exact: true });
-  await expect(card.locator('p').first()).toHaveText(`We sent a link to ${unconfirmedEmail}. Open it when you have internet, within 7 days of signing up, so you can keep signing in.`);
+  await expect(card.locator('p').first()).toHaveText(`We sent a link to ${unconfirmedEmail}. Open it within 7 days of signing up, or you cannot sign in any more.`);
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   expect(sent(requests, 'POST', '/api/onesa/verification-email')).toHaveLength(0);
   await send.click();
   await expect(card.getByRole('status')).toHaveText('A new email could not be sent right now. Try again in a few minutes.');
   await send.click();
-  await expect(card.getByRole('status')).toHaveText('Look for our email in a few minutes, and in your spam folder too. We send at most one every ten minutes.');
+  await expect(card.getByRole('status')).toHaveText('Sent. Look in your spam folder too.');
   await expect(send).toBeDisabled();
   expect(sent(requests, 'POST', '/api/onesa/verification-email').map(request => JSON.parse(request.data!))).toEqual([{ email: unconfirmedEmail }, { email: unconfirmedEmail }]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
@@ -1130,7 +1130,7 @@ for (const platform of ['ios', 'android'] as const) test(`${platform}: Account r
   const line = page.getByRole('complementary', { name: 'Confirm your email', exact: true });
   const asked = requests.length;
   await page.getByRole('button', { name: 'PasoFi home', exact: true }).click();
-  await expect(line.locator('p').first()).toHaveText(`Confirm your email within 7 days of signing up, so you can keep signing in. The link is in our email to ${unconfirmedEmail}.`);
+  await expect(line.locator('p').first()).toHaveText(`Confirm your email within 7 days of signing up, or you cannot sign in any more. The link is in our email to ${unconfirmedEmail}.`);
   // Home repeats what the account said last; it does not open the account to find out.
   expect(requests.slice(asked).some(request => request.path === '/api/session')).toBe(false);
   await line.scrollIntoViewIfNeeded(); await page.screenshot({ path: testInfo.outputPath('confirm-email-home.png') });
@@ -1138,7 +1138,7 @@ for (const platform of ['ios', 'android'] as const) test(`${platform}: Account r
   await expect(page.getByRole('heading', { name: 'Connect to Wi-Fi', exact: true })).toBeVisible();
   answers.push(202);
   await line.getByRole('button', { name: 'Send a new email', exact: true }).click();
-  await expect(line.getByRole('status')).toHaveText('Look for our email in a few minutes, and in your spam folder too. We send at most one every ten minutes.');
+  await expect(line.getByRole('status')).toHaveText('Sent. Look in your spam folder too.');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
 });
 
@@ -1153,7 +1153,7 @@ for (const [who, session] of [['a confirmed customer', { guest: false, email: 'c
   await expect(await voucherField(page)).toBeVisible();
   await expect(page.locator('#customer-voucher-help')).toHaveText(`Use the code on your voucher card or receipt. ${session.guest ? 'The bundle is saved on this device.' : 'The bundle goes on your account, so you can use it on all your devices.'} Its time starts when you first connect.`);
   const offer = page.locator('.customer-voucher-account'); await expect(offer).toHaveCount(session.guest ? 1 : 0);
-  if (session.guest) { await expect(offer).toContainText('Want it on all your devices? Use an account before you redeem.'); await expect(offer.getByRole('button')).toHaveText(['Sign up or sign in']); }
+  if (session.guest) { await expect(offer).toContainText('Have an account? Sign in before you redeem.'); await expect(offer.getByRole('button')).toHaveText(['Sign up or sign in']); }
 });
 
 test('a signed-in customer creates a recovery key in Account, sees it once and can replace it', async ({ page, appURL }, testInfo) => {
@@ -1167,8 +1167,8 @@ test('a signed-in customer creates a recovery key in Account, sees it once and c
     return null;
   });
   await page.goto(appURL); await openAccount(page);
-  const card = page.getByRole('region', { name: 'Keep your access recoverable', exact: true });
-  await expect(card.getByText('Save an account reference and recovery key somewhere private. You need both to restore this account on another phone or in a browser. Never send the key to support or paste it into chat.', { exact: true })).toBeVisible();
+  const card = page.getByRole('region', { name: 'Recovery key', exact: true });
+  await expect(card.getByText('Both together open your account on another phone. Never send them to anyone.', { exact: true })).toBeVisible();
   const signOut = page.getByRole('button', { name: 'Sign out', exact: true }), closure = page.getByRole('region', { name: 'Delete your account', exact: true });
   expect((await signOut.boundingBox())!.y).toBeLessThan((await card.boundingBox())!.y);
   expect((await card.boundingBox())!.y).toBeLessThan((await closure.boundingBox())!.y);
@@ -1238,7 +1238,7 @@ for (const holds of [false, true]) test(`Help opens the account with a recovery 
   await expect(page.getByRole('heading', { name: 'Your PasoFi account', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
   await expect(page.getByText('You opened this account with your recovery key.', { exact: false })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Keep your access recoverable', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Recovery key', exact: true })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Delete your account', exact: true })).toHaveCount(0);
   expect(JSON.parse(sent(requests, 'POST', '/api/recovery').at(-1)!.data!)).toEqual({ accountReference: reference, recoveryKey: key });
   expect(await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href]))).not.toContain(key);
@@ -1417,7 +1417,7 @@ test('the connection details wait until the sign-in page did not open', async ({
   await expect(page.getByText('Signing you in to PasoFi Wi-Fi…', { exact: true })).toBeVisible(); await expect(details).toBeHidden(); await expect(again).toBeHidden();
   await page.clock.runFor(8_500);
   await expect(page.getByText('The Wi-Fi sign-in page could not open. Join the PasoFi Wi-Fi first, then try again or use the manual connection details below.', { exact: true })).toBeVisible();
-  await expect(details).toBeVisible(); await expect(page.getByText('These details work for up to two minutes.', { exact: false })).toBeVisible();
+  await expect(details).toBeVisible(); await expect(page.getByText('They work for two minutes, and only on the PasoFi sign-in page.', { exact: false })).toBeVisible();
   await expect(page.getByText(/Expires|password works until/i)).toHaveCount(0);
   await again.click(); await expect(page.getByRole('heading', { name: 'You are online' })).toBeVisible(); expect(received).toHaveLength(1);
 });
@@ -1511,7 +1511,7 @@ test('a new session without an account is remembered for when the service cannot
 });
 
 // A guest pays or adds a voucher somewhere else, and the service ends the session in this app. A guest has no login to use again.
-const elsewhere = 'This app no longer shows your bundle. Go to the window or phone where you last paid or added a voucher. If you made an account, sign in.';
+const elsewhere = 'This app no longer shows your bundle. Open the window or phone where you last paid, or sign in.';
 const signedOut = 'You are signed out. Sign in to see your bundles.', expired = 'Your session or verification has expired. Sign in again to continue.';
 async function endingSession(page: Page, { member = false } = {}) {
   const next = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -1585,14 +1585,14 @@ test('a voucher sent without signal says that trying again is safe', async ({ pa
   await phoneCannotSave(page, 'request_failed', 'POST', '/api/vouchers/redeem');
   await page.goto(appURL); await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await (await voucherField(page)).fill('ABCDEFGH23456789'); await page.getByRole('button', { name: 'Redeem voucher', exact: true }).last().click();
-  await expect(page.getByText('The voucher response could not be confirmed. Retrying the same voucher is safe and cannot create a second bundle.', { exact: true })).toBeVisible();
+  await expect(page.getByText('PasoFi did not answer. Try the same code again; it only counts once.', { exact: true })).toBeVisible();
   await expect(page.getByText('temporarily unavailable', { exact: false })).toHaveCount(0);
 });
 test('a payment started without signal says that nothing is charged twice', async ({ page, appURL }) => {
   const requests = await nativeApp(page);
   await phoneCannotSave(page, 'request_failed', 'POST', '/api/orders');
   await openCheckout(page, appURL); await pay(page).click();
-  await expect(page.getByText('We could not confirm this checkout. Your details are saved, so it is safe to continue it; you will not be charged twice.', { exact: true })).toBeVisible();
+  await expect(page.getByText('PasoFi did not answer. Continue the saved checkout; you will not be charged twice.', { exact: true })).toBeVisible();
   expect(await saved(page, ':purchase-details')).toBe(1); expect(sent(requests, 'POST', '/api/orders')).toHaveLength(0);
 });
 test('a step without its own sentence says that the signal is gone', async ({ page, appURL }) => {
@@ -1733,7 +1733,7 @@ async function scanVoucher(page: Page, appURL: string) {
   await page.getByRole('button', { name: 'Scan voucher', exact: true }).click();
 }
 const asked = (requests: Sent[]) => sent(requests, 'POST', '/api/network/credentials').length;
-const saysAdded = (page: Page) => expect(page.getByText('Voucher redeemed. Your bundle is ready; its time starts when you first connect.', { exact: true })).toBeVisible();
+const saysAdded = (page: Page) => expect(page.getByText('Voucher redeemed. Its time starts when you first connect.', { exact: true })).toBeVisible();
 
 for (const platform of ['android', 'ios'] as const) test(`${platform}: one scan on PasoFi Wi-Fi redeems the voucher and connects the phone`, async ({ page, appURL }) => {
   await cameraShowing(page, `https://hotspot.pasofi.mobile.onesa.eu/connect#voucher?code=${scannedCode}`);
@@ -1879,7 +1879,7 @@ function paying(more: (request: Sent) => Reply | null = () => null) {
     return more(request) ?? (path === '/api/usage' ? reply(state.paid ? queued() : usageSnapshot('0', { allowanceBytes: '0' })) : wifiReady(path));
   } };
 }
-const paymentAdded = 'Payment received. Your bundle is ready; its time starts when you first connect.';
+const paymentAdded = 'Payment received. Its time starts when you first connect.';
 for (const nearby of [true, false]) test(`a confirmed card payment shows the success sign and ${nearby ? 'connects the phone without another tap' : 'leaves one button to connect with'}`, async ({ page, appURL }) => {
   await page.setViewportSize({ width: 360, height: 640 });
   // The hotspot's details are held back until the sign has been looked at: the router's page would replace it.
@@ -1916,7 +1916,7 @@ for (const [screen, connects] of [['Usage', true], ['Account', false]] as const)
 });
 test('a payment that is being confirmed can be neither cancelled nor paid again, until it turns out unpaid', async ({ page, appURL }) => {
   await page.clock.install(); const { state, respond } = paying(), requests = await nativeApp(page, respond, { nearby: false });
-  const cancel = page.getByRole('button', { name: 'Cancel this unpaid checkout', exact: true }), again = page.getByRole('button', { name: 'Continue saved checkout', exact: true }), confirming = page.getByText('Confirming your payment. This page updates by itself; do not pay again.', { exact: true });
+  const cancel = page.getByRole('button', { name: 'Cancel this unpaid checkout', exact: true }), again = page.getByRole('button', { name: 'Continue saved checkout', exact: true }), confirming = page.getByText('Confirming your payment. Do not pay again.', { exact: true });
   await openCheckout(page, appURL); await pay(page).click(); await expect(confirming).toBeVisible();
   await expect(cancel).toHaveCount(0); await expect(again).toHaveCount(0); await expect(page.getByRole('button', { name: 'Check payment now', exact: true })).toBeVisible();
   await pass(page, 60); await expect(confirming).toBeVisible(); await expect(cancel).toHaveCount(0); await expect(again).toHaveCount(0);
@@ -1925,7 +1925,7 @@ test('a payment that is being confirmed can be neither cancelled nor paid again,
   await again.click(); await expect(confirming).toBeVisible(); await expect(again).toHaveCount(0);
   expect(new Set(sent(requests, 'POST', `/api/orders/${orderId}/checkout`).map(request => request.idempotencyKey)).size).toBe(1);
   state.status = () => statusOf([{ state: 'failed', failureCode: 'card_declined' }]); await pass(page, 30);
-  await expect(page.getByText('This payment did not go through. Choose “Buy another bundle” to try again.', { exact: true })).toBeVisible(); await expect(page.getByRole('button', { name: 'Buy another bundle', exact: true })).toBeVisible();
+  await expect(page.getByText('This payment did not go through.', { exact: true })).toBeVisible(); await expect(page.getByRole('button', { name: 'Buy another bundle', exact: true })).toBeVisible();
 });
 test('the warning that a checkout can no longer be cancelled goes as soon as its payment is there', async ({ page, appURL }) => {
   await page.clock.install(); const { state, respond } = paying(({ path, method }) => path === '/api/orders' && method === 'GET' ? reply({ customerId, orders: [order] }) : path === `/api/orders/${orderId}/expire-unused` ? reply({ error: 'order_not_expirable' }, 409) : null);
@@ -2031,7 +2031,7 @@ test('a line that stays away after Connect ends the wait and says why', async ({
 test('somebody who cancels while the line is away is left alone when it is back', async ({ page, appURL }) => {
   const { requests, connecting, back } = await cutOnConnect(page, appURL);
   await connecting.getByRole('button', { name: 'Cancel', exact: true }).click(); await expect(connecting).toHaveCount(0);
-  await expect(page.getByText('Automatic sign-in cancelled. Choose Connect to Wi-Fi when you are ready.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Automatic sign-in cancelled.', { exact: true })).toBeVisible();
   await back(); await pass(page, 10); await expect(connect(page)).toBeEnabled(); expect(asked(requests)).toBe(1);
 });
 test('the line is back, but the phone is no longer on PasoFi Wi-Fi: the button is there at once and nothing starts by itself', async ({ page, appURL }) => {
@@ -2061,7 +2061,7 @@ for (const nearby of ['silent', true] as const) test(`with two hotspots and ${ne
 test('with two hotspots and no bundle nobody is asked to choose between them', async ({ page, appURL }) => {
   await nativeApp(page, ({ path }) => path === '/api/network/sites' ? reply({ accessPoints: [here, second] }) : path === '/api/usage' ? reply(usageSnapshot('0', { allowanceBytes: '0' })) : null, { nearby: true });
   await page.goto(appURL); await homeTask(page, 'Connect to Wi-Fi').click();
-  await expect(page.getByText('You have no data left. Buy a bundle to get back online.', { exact: true })).toBeVisible(); await expect(page.getByLabel('Where are you?')).toBeVisible();
+  await expect(page.getByText('You have no data left.', { exact: true })).toBeVisible(); await expect(page.getByLabel('Where are you?')).toBeVisible();
   await expect(page.getByText('One more step', { exact: false })).toHaveCount(0);
 });
 for (const [what, scanned, later] of [['voucher', true, false], ['bundle', false, false], ['bundle before one that was used since', false, true]] as const) test(`a ${what} that was not started within its 30 days is ${later ? 'no news any more' : 'said to have expired, once'}`, async ({ page, appURL }) => {
@@ -2182,7 +2182,7 @@ for (const guest of [true, false]) test(`a voucher that was used up before does 
   // Without an account nothing may speak of one.
   await expect(page.getByText(guest ? 'You already added this voucher on this phone.' : 'This voucher was already redeemed into your account.', { exact: true })).toBeVisible();
   if (guest) await expect(page.getByText('your account', { exact: false })).toHaveCount(0);
-  await expect(page.getByText('You have no data left. Buy a bundle to get back online.')).toBeVisible({ timeout: 5_000 });
+  await expect(page.getByText('You have no data left.')).toBeVisible({ timeout: 5_000 });
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0); expect(asked(requests)).toBe(0);
 });
 // A phone can lose its guest, because the app was installed again or was emptied. The same code,
@@ -2262,7 +2262,7 @@ test('a bundle that was in use before says since when, and whom to call', async 
 test('a bundle that is used up by now is not announced as back', async ({ page, appURL }) => {
   await nativeApp(page, returning({ left: '0' }).respond, { nearby: false });
   await openVoucherScreen(page, appURL); await enterCode(page);
-  await expect(page.getByText('You have no data left. Buy a bundle to get back online.')).toBeVisible();
+  await expect(page.getByText('You have no data left.')).toBeVisible();
   await expect(page.getByText('Your bundle is back.')).toHaveCount(0);
 });
 // One bundle runs on one phone at a time, and the service says only that it runs, not on which phone.
@@ -2524,7 +2524,7 @@ for (const cancelled of [true, false]) test(`a prepared sign-in without an answe
   const now = page.getByRole('button', { name: 'Connect now', exact: true }), again = page.getByRole('button', { name: 'Retry connection', exact: true });
   if (!cancelled) { await expect(page.locator('.connection-state')).toHaveText('Not connected yet'); await expect(now).toBeEnabled(); await expect(again).toHaveCount(0); return; }
   await page.locator('.network-automatic').getByRole('button').click();
-  await expect(page.getByText('Automatic sign-in cancelled. Choose Retry connection when you are ready.', { exact: true })).toBeVisible(); await expect(again).toBeEnabled(); await expect(now).toHaveCount(0);
+  await expect(page.getByText('Automatic sign-in cancelled.', { exact: true })).toBeVisible(); await expect(again).toBeEnabled(); await expect(now).toHaveCount(0);
 });
 test('a camera that is not allowed leaves the code field, and Back closes the camera first', async ({ page, appURL }) => {
   await cameraShowing(page, null, 'NotAllowedError');

@@ -56,7 +56,7 @@ export function invoiceDeliveryLabel(channel: InvoiceDelivery['channel']): strin
 
 export function invoiceStatusText(channel: InvoiceDelivery['channel'], delivery: unknown): string {
   if (channel === 'download') return 'PDF ready. No email or SMS delivery was requested.';
-  const unavailable = 'Delivery status is unavailable. The PDF is still available.';
+  const unavailable = 'Delivery status is not available.';
   if (!delivery || typeof delivery !== 'object') return unavailable;
   const status = delivery as { state?: unknown; channel?: unknown; deliveredAt?: unknown };
   if (status.channel !== undefined && status.channel !== null && status.channel !== channel) return unavailable;

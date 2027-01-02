@@ -133,14 +133,12 @@ final class ConfiguredAccessTests: XCTestCase {
         capture(app, "PasoFi Home study image")
         let compare = button(app, "Compare bundles")
         guard show(compare, in: app) else { XCTFail("Home did not expose Compare bundles"); return false }
-        let copy = app.staticTexts.matching(NSPredicate(format: "label == %@",
-            "Study together, keep work moving, or catch up with someone you love. Choose the bundle that fits your day.")).firstMatch
         let headings = app.staticTexts.matching(NSPredicate(format: "label == %@", "More from every connection."))
-        guard visible(copy, in: app), headings.allElementsBoundByIndex.contains(where: { visible($0, in: app) }) else {
-            capture(app, "Missing Home study copy"); XCTFail("The restored Home study heading and copy were not visible"); return false
+        guard headings.allElementsBoundByIndex.contains(where: { visible($0, in: app) }) else {
+            capture(app, "Missing Home study heading"); XCTFail("The Home study heading was not visible"); return false
         }
-        capture(app, "PasoFi Home study copy and Compare bundles")
-        print("PASOFI_NATIVE_HOME_STUDY_SECTION_CONFIRMED; image, heading, full copy and Compare bundles were observed")
+        capture(app, "PasoFi Home study heading and Compare bundles")
+        print("PASOFI_NATIVE_HOME_STUDY_SECTION_CONFIRMED; image, heading and Compare bundles were observed")
         compare.tap()
         guard button(app, "Help & FAQs").waitForExistence(timeout: 10),
               header(app, screen: "compare-bundles", baseline: baseline) != nil else {
@@ -336,7 +334,7 @@ final class ConfiguredAccessTests: XCTestCase {
                     print("PASOFI_NATIVE_ONLINE_CHECKOUT_PANEL_CONFIRMED")
                     continue
                 }
-                if text(app, "Online checkout is not enabled here").exists {
+                if text(app, "You cannot pay online here yet").exists {
                     print("PASOFI_NATIVE_ONLINE_CHECKOUT_DISABLED; no card eligibility was established")
                     return
                 }

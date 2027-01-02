@@ -125,7 +125,6 @@ for (const platform of ['small-phone', 'large-phone', 'wide-phone'] as const) {
     await expect(hero).toHaveJSProperty('complete', true);
     expect(await hero.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
     const story = page.getByRole('region', { name: 'More from every connection.', exact: true });
-    await expect(story.getByText('Study together, keep work moving, or catch up with someone you love. Choose the bundle that fits your day.', { exact: true })).toBeVisible();
     const studyImage = story.getByRole('img', { name: 'Two adults working together on a laptop at a shared table', exact: true });
     await studyImage.scrollIntoViewIfNeeded();
     await expect(studyImage).toHaveJSProperty('complete', true);

@@ -244,7 +244,7 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
     await expect(page.getByText('Checking the configured PasoFi service…',{exact:true})).toHaveCount(0);
     await page.evaluate(()=>(window as any).finishPaymentSheet());
     if(outcome==='failed')await expect(page.getByText('Checking payment',{exact:true})).toBeVisible();
-    await expect(page.getByText(outcome==='cancelled'?'Payment cancelled. You can retry the same saved checkout.':outcome==='failed'?'We could not tell whether this payment went through. This page updates by itself; wait for it before you try again.':'Confirming your payment. This page updates by itself; do not pay again.',{exact:true})).toBeVisible();
+    await expect(page.getByText(outcome==='cancelled'?'Payment cancelled.':outcome==='failed'?'We could not tell whether this payment went through. Wait for the answer before you try again.':'Confirming your payment. Do not pay again.',{exact:true})).toBeVisible();
     if(outcome!=='cancelled')await expect.poll(()=>verifiedStatusCalls,{timeout:10_000}).toBeGreaterThan(statusReadsBeforeSheet);else expect(verifiedStatusCalls).toBe(statusReadsBeforeSheet);
     await expect(page.getByText('Ready to connect',{exact:true})).toHaveCount(0);await expect(page.locator('.feedback-success')).toHaveCount(0);expect(checkoutCalls).toBe(1);
     expect(await page.evaluate(()=>JSON.stringify(sessionStorage)+JSON.stringify(localStorage))).not.toContain(clientSecret);
@@ -527,7 +527,7 @@ test('qualified mobile balance refreshes automatically, pauses offline, and clea
   });
   await page.setViewportSize({ width: 320, height: 900 }); await open(page, configuredBaseURL); await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB'); used = '2000000000'; await page.clock.runFor(5_000); await expect(page.getByTestId('usage-remaining')).toHaveText('3.000 GB'); await expect(page.getByTestId('usage-used')).toHaveText('2.000 GB');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true); await page.getByTestId('live-usage').screenshot({ path: testInfo.outputPath('mobile-live-usage-320.png') });
-  await context.setOffline(true); await expect(page.getByText('Offline · showing the last confirmed balance')).toBeVisible(); const before = reads; used = '3000000000'; await page.clock.runFor(15_000); expect(reads).toBe(before); await expect(page.getByTestId('usage-remaining')).toHaveText('3.000 GB'); await context.setOffline(false); await expect(page.getByTestId('usage-remaining')).toHaveText('2.000 GB');
+  await context.setOffline(true); await expect(page.getByText('Offline · last known balance')).toBeVisible(); const before = reads; used = '3000000000'; await page.clock.runFor(15_000); expect(reads).toBe(before); await expect(page.getByTestId('usage-remaining')).toHaveText('3.000 GB'); await context.setOffline(false); await expect(page.getByTestId('usage-remaining')).toHaveText('2.000 GB');
   changed = true; await page.clock.runFor(5_000); await expect(page.getByTestId('live-usage')).toHaveCount(0); await expect(page.getByText('You are signed out. Sign in to see your bundles.', { exact: true })).toBeVisible(); const stopped = reads; await page.clock.runFor(15_000); expect(reads).toBe(stopped);
 });
 

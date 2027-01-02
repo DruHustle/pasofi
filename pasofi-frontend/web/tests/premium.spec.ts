@@ -297,7 +297,7 @@ test('offline dashboard retains its confirmed balance and visibly withdraws conn
   await page.goto('/#usage');
   await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
   await context.setOffline(true);
-  await expect(page.getByText('Offline · showing the last confirmed balance', { exact: true })).toBeVisible();
+  await expect(page.getByText('Offline · last known balance', { exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
   await page.goto('/#wifi');
   await expect(page.getByText('Checking your connection', { exact: true })).toBeVisible();
@@ -376,7 +376,7 @@ test('a cancelled cash reference cannot overwrite a replacement when its status 
   await create.click();
   await expect.poll(() => !!oldPoll).toBe(true);
   await page.getByRole('button', { name: 'Cancel this code' }).click();
-  await expect(page.getByText('Your code was cancelled. You can choose another bundle.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Your code was cancelled.', { exact: true })).toBeVisible();
   // Nobody can read out a code that no longer works.
   await expect(page.locator('.pairing-card')).toHaveCount(0); await expect(page.getByText('ABCD234567', { exact: true })).toHaveCount(0);
   await create.click();
