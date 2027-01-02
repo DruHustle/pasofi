@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [services, app-1, app-2, app-3, web-1, web-2, web-3, web-4, web-5, web-6]
+        part: [services, phones-learn, phones-on, app-1, app-2, app-3, web-1, web-2, web-3, web-4, web-5, web-6]
     services: &disposable-postgres
       postgres:
         image: postgres:17.11-alpine3.23
