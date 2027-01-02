@@ -7,6 +7,7 @@ import http.server
 import json
 import os
 import pathlib
+import random
 import re
 import shutil
 import signal
@@ -37,10 +38,17 @@ def question(name):
     return struct.pack('!6H', 7, 0, 1, 0, 0, 0) + b''.join(bytes([len(p)]) + p.encode() for p in name.split('.')) + b'\0' + struct.pack('!HH', 16, 1)
 
 
-def free_port(kind=socket.SOCK_DGRAM):
-    with socket.socket(socket.AF_INET, kind) as one:
-        one.bind(('127.0.0.1', 0))
-        return one.getsockname()[1]
+def free_port():
+    """Free for UDP and TCP, and below the range from which a computer takes ports for its own connections."""
+    while True:
+        port = random.randrange(20000, 32000)
+        try:
+            for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+                with socket.socket(socket.AF_INET, kind) as one:
+                    one.bind(('127.0.0.1', port))
+            return port
+        except OSError:
+            continue
 
 
 class Lab(unittest.TestCase):

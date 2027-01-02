@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [services-and-app, web-1, web-2]
+        part: [services, app-1, app-2, app-3, web-1, web-2, web-3, web-4, web-5, web-6]
     services: &disposable-postgres
       postgres:
         image: postgres:17.11-alpine3.23
@@ -125,7 +125,8 @@ jobs:
       - *node
       - *databases
       - *dependencies
-      - name: Build the services and the website that the production labs start
+      - &builds
+        name: Build the services and the website that the production labs start
         env:
           NODE_ENV: production
         run: |
@@ -236,13 +237,27 @@ jobs:
         run: node pasofi-backend/infra/radius-production/run-lab.mjs
       - name: Verify private staging images and database isolation
         run: bash pasofi-backend/infra/oracle-staging/test-local.sh
+
+  production:
+    name: Production labs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services: *disposable-postgres
+    env: *disposable-databases
+    steps:
+      - *checkout
+      - *node
+      - *databases
+      - *dependencies
+      - *builds
+      - *ubuntu-mirror
       - name: Verify production TLS, file secrets, runtime workflows and volume protection
         run: node pasofi-backend/infra/production/run-lab.mjs
       - name: Verify the split Vercel and Oracle production path
         run: node pasofi-backend/infra/production/run-vercel-lab.mjs
 
   verify:
-    needs: [application, infrastructure]
+    needs: [application, infrastructure, production]
     # A skipped required check counts as passed, so this job always runs and looks at the results itself.
     if: always()
     runs-on: ubuntu-latest
@@ -252,9 +267,10 @@ jobs:
         env:
           APPLICATION: ${{ needs.application.result }}
           INFRASTRUCTURE: ${{ needs.infrastructure.result }}
+          PRODUCTION: ${{ needs.production.result }}
         run: |
-          echo "application: $APPLICATION, infrastructure: $INFRASTRUCTURE"
-          [[ "$APPLICATION" == success && "$INFRASTRUCTURE" == success ]]
+          echo "application: $APPLICATION, infrastructure: $INFRASTRUCTURE, production: $PRODUCTION"
+          [[ "$APPLICATION" == success && "$INFRASTRUCTURE" == success && "$PRODUCTION" == success ]]
 
   mac-deployment:
     name: Verify Mac deployment launcher
