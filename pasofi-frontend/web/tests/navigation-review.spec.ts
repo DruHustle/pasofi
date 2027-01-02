@@ -327,7 +327,8 @@ test('a legacy or mismatched order-list response cannot restore an unrelated pur
   const mutations = await savedCheckout(page, false, false);
   await page.goto('/#checkout');
   await expect(page.getByRole('button', { name: 'Check saved checkout status', exact: true })).toBeEnabled();
-  await expect(page.getByText('You have an unfinished checkout', { exact: false })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'You have an unfinished checkout', exact: true })).toBeVisible();
+  await expect(page.getByText('Your checkout is still saved, but could not be loaded.', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Check payment now', exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => Object.keys(sessionStorage).filter(key => key.endsWith(':purchase-details')).length)).toBe(1);
   expect(mutations).toEqual([]);
