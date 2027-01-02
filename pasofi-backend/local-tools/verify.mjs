@@ -23,9 +23,11 @@ const serviceDirectory = name => join(backend, 'services', `${name}-service`);
 const frontendDirectory = name => join(repository, 'pasofi-frontend', name);
 const args = new Set(process.argv.slice(2));
 // CI runs these parts side by side; together they are the whole gate, and each needs its own databases.
-const parts = ['services-and-app', 'web-1', 'web-2'];
+// A part of the browser tests takes whole spec files, so one large file sets how short a part can be.
+const shards = { app: 3, web: 6 };
+const parts = ['services', ...Object.entries(shards).flatMap(([name, total]) => Array.from({ length: total }, (_, index) => `${name}-${index + 1}`))];
 const part = parts.find(name => args.has(`--part=${name}`));
-const webPart = part?.startsWith('web-') ? part.slice(4) : null;
+const [, browserPart, shard] = part?.match(/^(app|web)-(\d)$/) ?? [];
 const known = new Set(['--integration', '--browser', '--install', '--help', ...parts.map(name => `--part=${name}`)]);
 const integration = args.has('--integration');
 const browser = args.has('--browser');
@@ -208,7 +210,7 @@ async function nodeTests(name, env) {
 async function main() {
   if ([...args].some(arg => !known.has(arg))) throw Error('Unknown option; use --help');
   if (args.has('--help')) {
-    console.log('Usage: node pasofi-backend/local-tools/verify.mjs [--install] [--integration [--browser [--part=NAME]]]\n\nDefault: independent builds and unit tests; database tests are explicitly reported as skipped.\n--integration: requires five loopback PAMOFI_TEST_*_DATABASE_URL values and PAMOFI_TEST_CONFIRM_ISOLATED=1.\n--browser: also starts owned web/mobile Vite servers and requires installed Playwright Chromium (or PAMOFI_CHROME_PATH).\n--part: one of services-and-app, web-1, web-2, for running the browser gate side by side on separate databases; without it everything runs.\n--install: run npm ci separately for all seven projects. See pasofi-backend/docs/TESTING.md.');
+    console.log('Usage: node pasofi-backend/local-tools/verify.mjs [--install] [--integration [--browser [--part=NAME]]]\n\nDefault: independent builds and unit tests; database tests are explicitly reported as skipped.\n--integration: requires five loopback PAMOFI_TEST_*_DATABASE_URL values and PAMOFI_TEST_CONFIRM_ISOLATED=1.\n--browser: also starts owned web/mobile Vite servers and requires installed Playwright Chromium (or PAMOFI_CHROME_PATH).\n--part: one of services, app-1 to app-3, web-1 to web-6, for running the browser gate side by side on separate databases; without it everything runs.\n--install: run npm ci separately for all seven projects. See pasofi-backend/docs/TESTING.md.');
     return;
   }
   if (browser && !integration) throw Error('--browser requires --integration so customer flows use real test services');
@@ -269,7 +271,7 @@ async function main() {
     }));
   }
   await Promise.all(services.map((name, index) => ready(servers[index], `${address(name)}/health/ready`, name === 'prepaid-access' ? 'prepaid-access' : name)));
-  for (const name of webPart ? [] : services) {
+  for (const name of browserPart ? [] : services) {
     checkChildren(servers);
     const testEnv = {
       ...demoEnv,
@@ -299,7 +301,7 @@ async function main() {
     const catalogue = await fetch(`${address('prepaid-access')}/v1/bundles`, { signal: AbortSignal.timeout(3000) });
     const catalogueBody = await catalogue.json();
     if (!catalogue.ok || catalogueBody.candidate !== true || !Array.isArray(catalogueBody.products) || !catalogueBody.products.some(product => product.id === 'flex')) throw Error('Browser tests require the disposable candidate catalogue from infra/postgres/init.sql');
-    for (const name of webPart ? ['web'] : ['web', 'mobile']) {
+    for (const name of { web: ['web'], app: ['mobile'], services: ['web'] }[browserPart ?? part] ?? ['web', 'mobile']) {
       const cwd = frontendDirectory(name);
       const uiEnv = { ...demoEnv, PAMOFI_BASE_URL: address(name), PAMOFI_IDENTITY_URL: address('identity'), PAMOFI_PREPAID_URL: address('prepaid-access'), PAMOFI_ASSISTANT_URL: address('assistant') };
       if (process.env.PAMOFI_CHROME_PATH) uiEnv.PAMOFI_CHROME_PATH = process.env.PAMOFI_CHROME_PATH;
@@ -307,19 +309,19 @@ async function main() {
       const vite = launch(`${name}: isolated Vite server`, process.execPath, ['node_modules/vite/bin/vite.js', '--host', '127.0.0.1', '--port', String(ports[name].port), '--strictPort'], cwd, uiEnv);
       servers.push(vite);
       await ready(vite, address(name));
-      if (part === 'services-and-app' && name === 'web') continue; // Its tests run in the web parts; the payment journeys below still need the server.
+      if (part === 'services') continue; // The browser parts run its tests; the payment journeys below still need the server.
       const report = join(cwd, 'test-results', 'verification-summary.json');
       await mkdir(dirname(report), { recursive: true });
-      await run(`${name}: browser tests`, process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--reporter=line,json', ...(webPart ? [`--shard=${webPart}/2`] : [])], cwd, { ...uiEnv,
+      await run(`${name}: browser tests`, process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--reporter=line,json', ...(shard ? [`--shard=${shard}/${shards[browserPart]}`] : [])], cwd, { ...uiEnv,
         PAMOFI_TEST_CONFIRM_ISOLATED:'1', PAMOFI_TEST_IDENTITY_DATABASE_URL:databases.identity, PAMOFI_TEST_PREPAID_DATABASE_URL:databases['prepaid-access'],
-        PLAYWRIGHT_JSON_OUTPUT_FILE: report }, webPart ? 1_800_000 : 3_600_000); // One test at a time: the whole web suite took 30 minutes on a shared CI runner in January 2027.
+        PLAYWRIGHT_JSON_OUTPUT_FILE: report }, shard ? 1_800_000 : 3_600_000); // One test at a time: the whole web suite took 30 minutes on a shared CI runner in January 2027.
       const stats = JSON.parse(await readFile(report, 'utf8')).stats;
       if (!stats || !['expected', 'unexpected', 'skipped', 'flaky'].every(field => Number.isInteger(stats[field])) || stats.expected < 1 || stats.unexpected || stats.skipped || stats.flaky) throw Error(`${name}: browser gate requires passing tests with no skipped, flaky, or unexpected cases`);
-      counts.push({ project: `${name} browser${webPart ? ` part ${webPart} of 2` : ''}`, tests: stats.expected, passed: stats.expected, skipped: 0, todo: 0 });
+      counts.push({ project: `${name} browser${shard ? ` part ${shard} of ${shards[browserPart]}` : ''}`, tests: stats.expected, passed: stats.expected, skipped: 0, todo: 0 });
       checkChildren(servers);
     }
-    if (webPart) {
-      say(`Web browser part ${webPart} of 2 passed: ${counts.reduce((sum, item) => sum + item.passed, 0)} tests; zero skipped or pending tests. The other parts cover the rest.`);
+    if (shard) {
+      say(`${browserPart === 'web' ? 'Website' : 'App'} browser part ${shard} of ${shards[browserPart]} passed: ${counts.reduce((sum, item) => sum + item.passed, 0)} tests; zero skipped or pending tests. The other parts cover the rest.`);
       return;
     }
     // Run the new agent/customer payment contract through actual services and
@@ -351,7 +353,7 @@ async function main() {
     counts.push({project:'Payment service browser',tests:paymentStats.expected,passed:paymentStats.expected,skipped:0,todo:0});
   }
   checkChildren(servers);
-  say(`Integration verification passed: ${counts.reduce((sum, item) => sum + item.passed, 0)} tests; zero skipped or pending tests. Browser acceptance ${part ? 'passed for mobile and payments; the web parts cover the website' : browser ? 'passed for web and mobile' : 'was not requested'}.`);
+  say(`Integration verification passed: ${counts.reduce((sum, item) => sum + item.passed, 0)} tests; zero skipped or pending tests. Browser acceptance ${part ? 'passed for payments; the app and web parts cover the rest' : browser ? 'passed for web and mobile' : 'was not requested'}.`);
 }
 
 try { await main(); }
