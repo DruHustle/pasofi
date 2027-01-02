@@ -67,6 +67,9 @@ function catalogue() {
     ('mini',50,'USD',2000000000,259200,true,'metered'),('flex',100,'USD',5000000000,604800,true,'metered'),('week',300,'USD',20000000000,604800,true,'metered'),('fortnight',500,'USD',35000000000,1209600,true,'metered'),('three-week-v1',800,'USD',55000000000,1814400,true,'metered'),('month-80gb-v1',1000,'USD',80000000000,2592000,true,'metered'),
     ('lab-day',50,'USD',500000000,86400,true,'metered'),('lab-3mb',50,'USD',3000000,86400,true,'metered'),('lab-2min',50,'USD',500000000,120,true,'metered'),('lab-5min',50,'USD',500000000,300,true,'metered'),
     ('lab-unlimited-day',50,'USD',NULL,86400,true,'time_only'),('lab-unlimited-2min',50,'USD',NULL,120,true,'time_only') ON CONFLICT DO NOTHING;`);
+  // A live version that already sells several phones per bundle has set the numbers before these bundles were here.
+  const numbers = join(lab, 'src/live/pasofi-backend/services/prepaid-access-service/migrations/056_phones_per_bundle.sql');
+  if (existsSync(numbers)) sql('prepaid', /UPDATE bundle_versions b SET phones=[\s\S]*?;/.exec(readFileSync(numbers, 'utf8'))[0]);
 }
 function seed() {
   const all = Object.values(sites);
