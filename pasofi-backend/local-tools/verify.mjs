@@ -24,10 +24,10 @@ const frontendDirectory = name => join(repository, 'pasofi-frontend', name);
 const args = new Set(process.argv.slice(2));
 // CI runs these parts side by side; together they are the whole gate, and each needs its own databases.
 // A part of the browser tests takes whole spec files, so one large file sets how short a part can be.
-const shards = { app: 3, web: 6 };
-const parts = ['services', ...Object.entries(shards).flatMap(([name, total]) => Array.from({ length: total }, (_, index) => `${name}-${index + 1}`))];
+const parts = ['services', 'app-1', 'app-2', 'app-3', 'web-1', 'web-2', 'web-3', 'web-4', 'web-5', 'web-6'];
 const part = parts.find(name => args.has(`--part=${name}`));
 const [, browserPart, shard] = part?.match(/^(app|web)-(\d)$/) ?? [];
+const shards = parts.filter(name => name.startsWith(`${browserPart}-`)).length;
 const known = new Set(['--integration', '--browser', '--install', '--help', ...parts.map(name => `--part=${name}`)]);
 const integration = args.has('--integration');
 const browser = args.has('--browser');
@@ -312,16 +312,16 @@ async function main() {
       if (part === 'services') continue; // The browser parts run its tests; the payment journeys below still need the server.
       const report = join(cwd, 'test-results', 'verification-summary.json');
       await mkdir(dirname(report), { recursive: true });
-      await run(`${name}: browser tests`, process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--reporter=line,json', ...(shard ? [`--shard=${shard}/${shards[browserPart]}`] : [])], cwd, { ...uiEnv,
+      await run(`${name}: browser tests`, process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--reporter=line,json', ...(shard ? [`--shard=${shard}/${shards}`] : [])], cwd, { ...uiEnv,
         PAMOFI_TEST_CONFIRM_ISOLATED:'1', PAMOFI_TEST_IDENTITY_DATABASE_URL:databases.identity, PAMOFI_TEST_PREPAID_DATABASE_URL:databases['prepaid-access'],
         PLAYWRIGHT_JSON_OUTPUT_FILE: report }, shard ? 1_800_000 : 3_600_000); // One test at a time: the whole web suite took 30 minutes on a shared CI runner in January 2027.
       const stats = JSON.parse(await readFile(report, 'utf8')).stats;
       if (!stats || !['expected', 'unexpected', 'skipped', 'flaky'].every(field => Number.isInteger(stats[field])) || stats.expected < 1 || stats.unexpected || stats.skipped || stats.flaky) throw Error(`${name}: browser gate requires passing tests with no skipped, flaky, or unexpected cases`);
-      counts.push({ project: `${name} browser${shard ? ` part ${shard} of ${shards[browserPart]}` : ''}`, tests: stats.expected, passed: stats.expected, skipped: 0, todo: 0 });
+      counts.push({ project: `${name} browser${shard ? ` part ${shard} of ${shards}` : ''}`, tests: stats.expected, passed: stats.expected, skipped: 0, todo: 0 });
       checkChildren(servers);
     }
     if (shard) {
-      say(`${browserPart === 'web' ? 'Website' : 'App'} browser part ${shard} of ${shards[browserPart]} passed: ${counts.reduce((sum, item) => sum + item.passed, 0)} tests; zero skipped or pending tests. The other parts cover the rest.`);
+      say(`${browserPart === 'web' ? 'Website' : 'App'} browser part ${shard} of ${shards} passed: ${counts.reduce((sum, item) => sum + item.passed, 0)} tests; zero skipped or pending tests. The other parts cover the rest.`);
       return;
     }
     // Run the new agent/customer payment contract through actual services and
