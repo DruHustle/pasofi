@@ -53,7 +53,7 @@ test('a member sees usage by date and place, and the page removes account data i
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
   await expect(page.getByText('Recent owned hotspot', { exact: true })).toHaveCount(0);
   await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Purchases', exact: true }).click();
-  await expect(page.getByText('Your bundles are under Usage. No receipts yet.', { exact: true })).toBeVisible();
+  await expect(page.getByText('No receipts yet.', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
   expect(requests.every(request => request.method === 'GET')).toBe(true);
 });
@@ -98,7 +98,7 @@ test('Activity refuses a legacy allowance response and retries without exposing 
   await expect(page.getByText('4.000 GB', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
   ready = true; await page.getByRole('button', { name: 'Try again', exact: true }).click();
-  await expect(page.getByText('Your bundles are under Usage. No receipts yet.', { exact: true })).toBeVisible();
+  await expect(page.getByText('No receipts yet.', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
   await expect(page.getByText('Used in total', { exact: true })).toHaveCount(0);
   expect(requests.filter(request => request.path.startsWith('/api/usage')).every(request => request.path === '/api/usage?view=activity')).toBe(true);
@@ -264,9 +264,7 @@ for (const guest of [true, false]) test(`a ${guest ? 'guest' : 'signed-in custom
   await expect(page.getByRole('button', { name: 'View my bundles', exact: true })).toBeVisible();
   // Only a guest is offered Sign in beside the voucher; nobody is asked for a recovery key.
   await expect(page.getByText('Have an account? Sign in before you redeem.', { exact: true })).toHaveCount(guest ? 1 : 0);
-  // Both are told where the bundle goes before they redeem.
-  await expect(page.getByText('The bundle goes on your account, so you can use it on all your devices.', { exact: false })).toHaveCount(guest ? 0 : 1);
-  await expect(page.getByText('The bundle is saved on this device and starts when you first connect.', { exact: false })).toHaveCount(guest ? 1 : 0);
+  await expect(page.getByText('Your bundle’s time starts when you first connect.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /recover/i })).toHaveCount(0);
   await page.getByRole('button', { name: 'View my bundles', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
@@ -284,5 +282,5 @@ for (const known of [false, true]) test(`History without an account says how rec
   if (known) await page.addInitScript(() => localStorage.setItem('pasofi.accountKnown', '1'));
   await page.goto('/#history');
   // An existing account cannot take over a bundle bought without it, so nothing promises that.
-  await expect(page.getByText('Your bundles are under Usage. ' + (known ? 'No receipts yet.' : 'Sign up to keep your purchases and receipts.'), { exact: true })).toBeVisible();
+  await expect(page.getByText(known ? 'No receipts yet.' : 'Sign up to keep your purchases and receipts.', { exact: true })).toBeVisible();
 });

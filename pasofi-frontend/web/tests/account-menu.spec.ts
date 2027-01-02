@@ -499,12 +499,12 @@ for (const width of [320, 390, 1280]) test(`a customer with a voucher redeems it
   // Answer as the guest session the browser would hold, so no session is created here.
   state.session = 'guest';
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
+  await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
   expect(state.redemptions).toEqual(['ABCDEFGH23456789']);
   // The confirmation belongs to the screen it was shown on; another screen does not repeat it.
   await redeemFromHome(page);
   await expect(page).toHaveURL(/#voucher$/);
-  await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('Voucher redeemed.', { exact: false })).toHaveCount(0);
 });
 
 test('a member with a PasoFi login deletes their account in the app after confirming', async ({ page }) => {
@@ -532,7 +532,7 @@ test('a member with a PasoFi login deletes their account in the app after confir
 
   state.closeStatus = 200;
   await closure.getByRole('button', { name: 'Delete my account' }).click();
-  await expect(page.getByRole('status').filter({ hasText: 'Your PasoFi account has been deleted and you are signed out.' })).toBeVisible();
+  await expect(page.getByRole('status').filter({ hasText: 'Your PasoFi account is deleted. You can sign up again with the same email at any time.' })).toBeVisible();
   await expect(page).toHaveURL(/\/(#home)?$/);
   await expect(page.getByRole('region', { name: 'Delete your account' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(0);

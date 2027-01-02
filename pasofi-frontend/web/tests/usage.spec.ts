@@ -45,7 +45,7 @@ test('hotspot preparation respects exhausted data and explains server-side eligi
   await page.getByRole('button', { name: 'Check connection' }).click();
   await expect(connect).toBeEnabled();
   await connect.click();
-  await expect(page.getByText('Your account has no bundle eligible for a new hotspot session.', { exact: false })).toBeVisible();
+  await expect(page.getByText('You have no bundle left that can connect.', { exact: true })).toBeVisible();
   expect(attempts).toBe(1);
 });
 
@@ -89,7 +89,7 @@ test('offline and hidden views pause polls; reconnect refreshes immediately and 
   await context.setOffline(true); await expect(page.getByText('Offline · last known balance')).toBeVisible(); const beforeOffline = reads; used = '2000000000'; await page.clock.runFor(20_000); expect(reads).toBe(beforeOffline); await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
   await context.setOffline(false); await expect(page.getByTestId('usage-remaining')).toHaveText('3.000 GB');
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange')); }); const beforeHidden = reads; await page.clock.runFor(15_000); expect(reads).toBe(beforeHidden); await expect(page.getByText('Updates paused while this view is inactive')).toBeVisible();
-  await page.evaluate(() => { delete (document as unknown as { hidden?: boolean }).hidden; document.dispatchEvent(new Event('visibilitychange')); }); await expect(page.getByText('Updates automatically every 5 seconds')).toBeVisible();
+  await page.evaluate(() => { delete (document as unknown as { hidden?: boolean }).hidden; document.dispatchEvent(new Event('visibilitychange')); }); await expect(page.locator('.usage-freshness')).toHaveCount(0);
   limited = true; await page.clock.runFor(5_000); await expect(page.getByText('Update delayed · last known balance')).toBeVisible(); const atLimit = reads; await page.clock.runFor(20_000); expect(reads).toBe(atLimit);
   limited = false; used = '3000000000'; await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await expect(page.getByTestId('usage-remaining')).toHaveText('2.000 GB');
 });
@@ -142,7 +142,7 @@ test('credentials arriving after a failed usage check stay hidden until a new ve
     if (path === '/api/network/credentials') { keys.push(route.request().postDataJSON().requestKey); calls++; prepared = true; if (calls === 1) { held(); await gate; } await json(route, { siteId, nasId, username: 'private-hotspot-user', password: 'private-hotspot-password', expiresAt: future(), loginUrl: 'https://hotspot.example.test/login' }); return true; }
     return false;
   });
-  await openWifi(page); await page.getByRole('button', { name: 'Connect to Wi-Fi' }).click(); await waiting; unavailable = true; await page.clock.runFor(5_000); await expect(page.getByText('Checking your connection', { exact: true })).toBeVisible(); release(); await expect(page.getByText('Account status changed while preparing sign-in.', { exact: false })).toBeVisible(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
+  await openWifi(page); await page.getByRole('button', { name: 'Connect to Wi-Fi' }).click(); await waiting; unavailable = true; await page.clock.runFor(5_000); await expect(page.getByText('Checking your connection', { exact: true })).toBeVisible(); release(); await expect(page.getByText('Your account changed. Check the connection, then try again.', { exact: false })).toBeVisible(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
   unavailable = false; await page.getByRole('button', { name: 'Check connection', exact: true }).click(); await expect(page.getByRole('button', { name: 'Retry connection' })).toBeEnabled(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0); await page.getByRole('button', { name: 'Retry connection' }).click(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('private-hotspot-password'); expect(new Set(keys).size).toBe(1);
 });
 
@@ -248,7 +248,7 @@ for (const mismatch of ['router', 'login URL'] as const) {
     });
     await openWifi(page); await page.getByRole('combobox', { name: 'Where are you?' }).selectOption(secondNasId);
     const connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }); await connect.click();
-    await expect(page.getByText('Connection details could not be verified.', { exact: false })).toBeVisible(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('PasoFi did not answer. Refresh, then try again.', { exact: true })).toBeVisible(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
     await connect.click(); await expect(connect).toBeEnabled(); expect(requests).toHaveLength(2); expect(requests[0]).toEqual(requests[1]);
     await expect(page.getByRole('link', { name: /registered hotspot sign-in/ })).toHaveCount(0);
   });
@@ -363,7 +363,7 @@ test('a hotspot preparation that ran out before a reload is replaced in the same
   await openWifi(page);
   await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
   await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password');
-  await expect(page.getByText('Your prepared hotspot sign-in expired.', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('Your sign-in details expired.', { exact: false })).toHaveCount(0);
   expect(keys).toHaveLength(2); expect(keys[1]).not.toBe(key); expect(state.requests).toHaveLength(1);
 });
 
@@ -373,7 +373,7 @@ for (const [when, minutesAgo, hint, chosen] of [['a moment ago', 0, null, second
   await openWifi(page);
   const choice = page.getByRole('combobox', { name: 'Where are you?' }), connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
   await expect(choice).toBeEnabled(); await expect(choice).toHaveValue(chosen);
-  if (!chosen) { await expect(page.getByText('One more step: choose your hotspot, then tap Connect to Wi-Fi.', { exact: true })).toBeVisible(); await expect(connect).toBeDisabled(); return; }
+  if (!chosen) { await expect(connect).toBeDisabled(); return; }
   await connect.click(); await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password');
   expect(state.requests.map(request => request.nasId)).toEqual([chosen]);
 });
@@ -384,7 +384,7 @@ test('details that are over take their sentence with them', async ({ page }) => 
   state.points.splice(0, 2, accessPoint(secondNasId, 'Router B', 'login.pasofi.mobile.onesa.eu')); await openWifi(page);
   await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
   // The router's page never opens, for example because the phone has left its Wi-Fi.
-  const sentence = page.getByText(/^(Signing you in to PasoFi Wi-Fi…|Your Wi-Fi is ready for this phone\..*)$/);
+  const sentence = page.getByText(/^(Signing you in to PasoFi Wi-Fi…|Your Wi-Fi is ready\..*)$/);
   await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('test-only-hotspot-password'); await expect(sentence).toBeVisible();
   await page.clock.runFor(125_000);
   await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
@@ -395,7 +395,7 @@ for (const minutes of [5, -5]) test(`hotspot details stay for their two minutes 
   await page.clock.install({ time: Date.now() + minutes * 60_000 });
   const state = await mockNetworkRecovery(page); await openWifi(page); await prepareRecoveryRequest(page);
   const password = page.getByLabel('Hotspot password', { exact: true });
-  await expect(page.getByText('They work for two minutes, and only on the PasoFi sign-in page.', { exact: true })).toBeVisible();
+  await expect(password).toHaveValue('test-only-hotspot-password');
   await page.clock.runFor(100_000);
   await expect(password).toHaveValue('test-only-hotspot-password');
   await page.clock.runFor(25_000);
@@ -559,7 +559,7 @@ for (const guest of [true, false]) test(`a ${guest ? 'guest' : 'member'} who red
   await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page).toHaveURL(/#wifi$/);
-  await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
+  await expect(page.getByText('Voucher redeemed. Its time starts when you first connect.', { exact: true })).toBeVisible();
   // PasoFi does not know where this phone is, so the phone says that it is not online yet.
   await expect(page.locator('.connection-state')).toHaveText('Not connected yet'); await expect(page.getByRole('button', { name: 'Connect now', exact: true })).toBeEnabled();
   // The reminder to sign up is for guests, once, and never on Usage.
@@ -592,7 +592,7 @@ test('an ordinary disconnect does not send the customer to an agent; a connectio
     return false;
   });
   await openWifi(page);
-  const review = page.getByText('A previous connection needs review', { exact: false });
+  const review = page.getByText('PasoFi has to check your last connection first.', { exact: false });
   await expect(page.locator('.connection-state')).toHaveText('Disconnecting…');
   await expect(review).toHaveCount(0);
   // A service that does not name the purchase yet: the notice stays as it is.
@@ -721,5 +721,5 @@ test('Usage offers to refresh the balance only after an update has failed', asyn
   fails = true; await page.clock.runFor(5_000);
   await expect(refresh).toBeEnabled();
   fails = false; await refresh.click();
-  await expect(refresh).toHaveCount(0); await expect(page.getByText('Updates automatically every 5 seconds', { exact: true })).toBeVisible();
+  await expect(refresh).toHaveCount(0); await expect(page.locator('.usage-freshness')).toHaveCount(0);
 });

@@ -422,7 +422,7 @@ for (const width of [320, 390, 700, 1280]) {
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     expect(await filters(page).evaluate(row => row.scrollWidth <= row.clientWidth && new Set([...row.children].map(chip => Math.round(chip.getBoundingClientRect().top))).size === 1), 'bundle filters stay on one line').toBe(true);
-    for (const selector of ['.pf-plan-name', '.pf-bundle-price strong', '.pf-bundle-terms p', '.pf-catalogue-caption']) {
+    for (const selector of ['.pf-plan-name', '.pf-bundle-price strong', '.pf-bundle-terms p', '.pf-sort']) {
       expect(await page.locator(selector).first().evaluate(element => Number.parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(12);
     }
     const timedBundles = await expectTimedBundles(page);

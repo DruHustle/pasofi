@@ -42,7 +42,7 @@ test('a denied staff sign-in names the reason Onesa gave', async ({ page }) => {
   await expect(page.getByRole('link', { name: 'Return to PasoFi Staff' })).toHaveAttribute('href', '/admin');
   await page.goto('/onesa-callback.html?error=access_denied&error_description=Onesa%20access%20is%20unavailable%20for%20this%20application.&state=' + state);
   await expect(page.getByRole('heading', { name: 'Staff sign-in needs attention' })).toBeVisible();
-  await expect(page.getByRole('status')).toContainText('approved PasoFi staff access');
+  await expect(page.getByRole('status')).toContainText('Ask a PasoFi administrator.');
 });
 
 for (const [description, heading] of [

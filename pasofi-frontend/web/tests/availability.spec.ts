@@ -236,7 +236,6 @@ test('authenticated empty usage explains unavailable purchases without directing
   await expect(page.getByRole('heading', { name: 'Your usage', exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-remaining')).toHaveText('0 GB');
   await expect(page.getByRole('progressbar', { name: 'Data allowance used' })).toHaveCount(0);
-  await expect(page.getByText('Your bundles will show here', { exact: true })).toBeVisible();
   await expect(page.getByTestId('usage-bundle-time')).toHaveText('No active bundle');
   // The account area stays calm; the status line belongs to the buying screens.
   await expect(page.getByText('SERVICE IN PREPARATION', { exact: true })).toHaveCount(0);

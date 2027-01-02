@@ -202,7 +202,7 @@ test('the hotspot says how to bring a bundle that was bought elsewhere without a
   await page.goto(origin + '/connect#wifi');
   const box = page.locator('.pf-onesa-sign-in');
   await expect(box.getByRole('button', { name: 'Sign up or sign in', exact: true })).toBeEnabled();
-  await expect(box.getByText('Bought on the website or in the app without an account? Turn on mobile data, open it there and sign up. Then turn mobile data off and sign in here.', { exact: true })).toBeVisible();
+  await expect(box.getByText('Bought on the website or in the app? Sign up there, then sign in here.', { exact: true })).toBeVisible();
   await page.goto(origin + '/#account');
   await expect(page.getByRole('heading', { name: 'Your account', exact: true })).toBeVisible();
   await expect(page.getByText('Bought on the website or in the app', { exact: false })).toHaveCount(0);
@@ -213,7 +213,7 @@ test('the iPhone Wi-Fi window gives one way back to a bundle bought in Safari', 
   await portal(page, { handle: (route, path) => path === '/api/onesa/availability' ? json(route, { origin: null, hotspotOrigin: origin, signup: true }) : undefined });
   await page.goto(origin + '/connect#wifi');
   await expect(page.getByRole('button', { name: 'Copy link for Safari', exact: true })).toBeVisible();
-  await expect(page.locator('.pf-onesa-sign-in').getByText('Bought in the app without an account? Turn on mobile data, open it there and sign up. Then turn mobile data off and sign in here.', { exact: true })).toBeVisible();
+  await expect(page.locator('.pf-onesa-sign-in').getByText('Bought in the app? Sign up there, then sign in here.', { exact: true })).toBeVisible();
   await expect(page.getByText('Bought on the website', { exact: false })).toHaveCount(0);
   await context.close();
 });

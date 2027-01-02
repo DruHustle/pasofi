@@ -80,7 +80,7 @@ test('a customer sends EcoCash, enters the code and gets the bundle once it is c
   await expect(page.getByRole('button', { name: /Cancel/ })).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('ecocash-checking-320.png'), fullPage: true });
   f.manual.state = 'confirmed'; await confirmPayment(page);
-  await expect(page.getByText('Your bundle is ready', { exact: false })).toBeVisible();
+  await expect(page.getByText('Simulated payment received. Your bundle’s time starts when you first connect.', { exact: true })).toBeVisible();
   await expect(page.getByText('We are checking your payment.')).toHaveCount(0);
 });
 

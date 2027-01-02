@@ -101,7 +101,7 @@ test('the disconnecting message goes away once the connection has ended', async 
 
 for (const refusal of [
   { code: 'bundle_unavailable', status: 404, text: 'This bundle is no longer on sale. Nothing was charged. Choose another bundle.' },
-  { code: 'time_only_unavailable', status: 409, text: 'Unlimited bundles aren’t available at this hotspot yet. Any Unlimited bundle you already have is safe; use it at a hotspot that offers Unlimited. Nothing was charged.' },
+  { code: 'time_only_unavailable', status: 409, text: 'Unlimited bundles don’t work at this hotspot yet. Use yours at a hotspot that offers Unlimited. Nothing was charged.' },
 ]) test(`an order refused with ${refusal.code} leaves no unfinished checkout behind`, async ({ page }) => {
   const ordered: string[] = [], keys: string[] = [];
   await shop(page, (path, method, route) => {
@@ -251,12 +251,10 @@ for (const [name, change] of [['the bundle costs too little to pay online', { pa
 test('a voucher that is refused is explained without naming which case it is, and the field names the card', async ({ page }) => {
   await shop(page, (path, _method, route) => path === '/api/vouchers/redeem' ? json(route, { error: 'invalid_or_used' }, 409) : null, true);
   await page.goto('/#voucher');
-  await expect(page.getByText('Scan the QR code on your voucher card or receipt.', { exact: false })).toBeVisible();
   const field = await voucherField(page);
-  await expect(page.getByText('Use the code on your voucher card or receipt.', { exact: false })).toBeVisible();
   await field.fill('ABCD-EFGH-JKLM-NPQR');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(page.getByText('This code did not work. Check every letter and number. It may already be used, or too old to start. A used code’s bundle is on the phone, browser or account that used it. Still stuck? Show the card or receipt to a PasoFi agent.', { exact: true })).toBeVisible();
+  await expect(page.getByText('This code did not work. Check every letter and number. It may be used already, or too old. Still stuck? Show the card or receipt to a PasoFi agent.', { exact: true })).toBeVisible();
   await expect(page.getByRole('main').locator('form').filter({ has: page.getByLabel('Voucher code', { exact: true }) })).not.toContainText('SMS');
 });
 
@@ -265,7 +263,7 @@ test('a wrong sign-in code and a refused permission each say what to do', async 
   await page.goto('/handoff');
   await page.getByLabel('One-time sign-in code').fill('x'.repeat(43)); await page.getByRole('checkbox').check();
   await page.getByRole('button', { name: 'Confirm sign-in', exact: true }).click();
-  await expect(page.getByText('This sign-in code did not work. It may have expired or already been used. Create a new one on your other device.', { exact: true })).toBeVisible();
+  await expect(page.getByText('This sign-in code did not work. Create a new one on your other device.', { exact: true })).toBeVisible();
   await page.goto('/#voucher'); await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.getByText('Your account is not allowed to do this. If it should be, ask PasoFi or your administrator.', { exact: true })).toBeVisible();

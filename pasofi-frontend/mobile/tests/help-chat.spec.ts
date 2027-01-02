@@ -125,7 +125,7 @@ for (const width of [320, 390]) test('native guest AI keeps bounded conversation
   });
   const chat = await openHelp(page, configuredBaseURL), input = chat.getByRole('textbox', { name: 'Your PasoFi question', exact: true });
   await expect(input).toBeEnabled();
-  await expect(chat).toContainText('No sign-in is needed.');
+  await expect(chat).toContainText('The AI assistant cannot see your account.');
   await expect(chat).toContainText('Messages are sent to Onesa AI.');
   await viewportEvidence(page, chat.locator('.help-chat-header'), [chat.getByRole('heading', { name: 'Ask PasoFi', exact: true }), chat.locator('.help-chat-intro'), chat.locator('.help-chat-privacy')], testInfo.outputPath('ai-help-native-intro-' + width + '.png'));
   await chat.getByRole('button', { name: 'How do I use a voucher?', exact: true }).click();
@@ -171,7 +171,7 @@ test('native unavailable chat offers an explicit check and never manufactures an
   await chat.getByRole('button', { name: 'Check AI availability', exact: true }).click();
   await chat.getByRole('textbox').fill('How can I use a voucher?');
   await chat.getByRole('button', { name: 'Send question', exact: true }).click();
-  await expect(chat.getByRole('alert')).toContainText('The AI assistant is unavailable right now.');
+  await expect(chat.getByRole('alert')).toContainText('The AI assistant is not available right now.');
   await expect(chat.locator('.help-chat-message-assistant')).toHaveCount(0);
   await expect(chat.getByRole('button', { name: 'Retry question', exact: true })).toBeDisabled();
   expect(state.requests.filter(request => request.method !== 'GET').map(request => request.path)).toEqual(['/api/help/chat']);

@@ -342,7 +342,7 @@ test('iOS offers an explicit verified system-browser retry after cancellation wi
   expect(await page.evaluate(key => sessionStorage.getItem(key), flowKey)).toBeNull();
   expect(starts).toHaveLength(1);
   await alternate.click();
-  await expect(signIn.getByRole('status')).toHaveText('Complete sign-in in your browser to return to this screen.');
+  await expect(signIn.getByRole('status')).toHaveText('Finish sign-in in your browser.');
   expect(starts).toHaveLength(2);
   expect(starts[0].mode).toBeUndefined();
   expect(starts[1].mode).toBe('system');
@@ -939,16 +939,13 @@ for (const [width, height] of [[320, 844], [320, 640], [390, 844], [768, 1024], 
   await expect(page.getByRole('heading', { name: 'Hotspot locations', level: 1, exact: true })).toBeFocused();
   const locations = page.getByRole('region', { name: 'Hotspot locations', exact: true });
   const map = locations.getByRole('region', { name: 'Hotspot map', exact: true });
-  const guidance = locations.getByText('', { exact: true });
-  await expect(guidance).toBeVisible();
   await expect(map).toBeVisible();
   await page.evaluate(async () => { await document.fonts.ready; await new Promise(requestAnimationFrame); });
-  const mapBox = await map.boundingBox(), guidanceBox = await guidance.boundingBox();
+  const mapBox = await map.boundingBox();
   expect(mapBox!.height).toBeGreaterThanOrEqual(280);
-  expect(guidanceBox!.y).toBeGreaterThanOrEqual(mapBox!.y + mapBox!.height);
   if (height >= 640) {
     const navigationBox = await page.getByRole('navigation', { name: 'Main navigation', exact: true }).boundingBox();
-    const unusedSpace = navigationBox!.y - (guidanceBox!.y + guidanceBox!.height);
+    const unusedSpace = navigationBox!.y - (mapBox!.y + mapBox!.height);
     expect(unusedSpace).toBeGreaterThanOrEqual(0);
     expect(unusedSpace).toBeLessThanOrEqual(16);
     expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBeLessThanOrEqual(height + 1);
@@ -1439,7 +1436,7 @@ for (const availability of ['current', 'none', 'unverified', 'ambiguous'] as con
     await page.addInitScript(key => localStorage.setItem(key, String(Date.now())), 'pamofi.guestSessionRenewedAt');
     await page.goto(configuredBaseURL);
     await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
-    await expect(page.getByText('Your bundles are under Usage. Sign up to keep your purchases and receipts.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Sign up to keep your purchases and receipts.', { exact: true })).toBeVisible();
     await expect(page.getByRole('main').getByRole('button', { name: 'Sign up or sign in', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Bundle history', exact: true })).toHaveCount(0);
     // Purchases asks only whether this session may see them. The balance is read under Usage.
@@ -2092,7 +2089,7 @@ for (const platform of ['ios', 'android'] as const) {
     ]) {
       await page.getByRole('button', { name: title, exact: true }).click();
       await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
-      await expect(page.getByRole('status').filter({ hasText: 'This feature is currently unavailable in the app.' })).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: 'This is not available in the app right now.' })).toBeVisible();
       await expect(page.getByRole('link', { name: action, exact: true })).toHaveAttribute('href', `https://pasofi.mobile.onesa.eu/${path}`);
       await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0);
       await page.getByRole('banner').getByRole('button', { name: 'PasoFi home', exact: true }).click();
@@ -2343,7 +2340,7 @@ for (const platform of ['ios', 'android'] as const) {
     await page.goto(configuredBaseURL);
     await page.getByRole('button', { name: 'Check usage', exact: true }).click();
     await expect(page.getByTestId('usage-remaining')).toHaveText('Unlimited data');
-    await expect(page.getByText('0.250 GB recorded usage · no data cap', { exact: true })).toBeVisible();
+    await expect(page.getByText('0.250 GB used', { exact: true })).toBeVisible();
     await expect(page.getByRole('progressbar', { name: 'Data allowance used' })).toHaveCount(0);
     refuse = true; await page.clock.runFor(5_000);
     await expect(page.getByRole('heading', { name: 'Update PasoFi to continue' })).toBeVisible();
@@ -2352,7 +2349,7 @@ for (const platform of ['ios', 'android'] as const) {
     await page.clock.runFor(5_000);
     expect(requests.filter(request => request.path.startsWith('/api/v2/usage'))).toHaveLength(stoppedAt);
     await expect(page.getByRole('button', { name: 'Refresh data balance' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Disconnect current session', exact: true }).click();
+    await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
     await expect(page.getByText('Disconnect requested. Check again in a minute.')).toBeVisible();
     const disconnect = requests.filter(request => request.path === '/api/network/disconnect');
     expect(disconnect).toHaveLength(1); expect(JSON.parse(disconnect[0].data!)).toEqual({ grantId });
@@ -2445,7 +2442,7 @@ for (const platform of ['ios', 'android'] as const) test(`${platform} member wit
   expect(signOuts).toEqual([]);
   closeStatus = 200;
   await deletion.getByRole('button', { name: 'Delete my account', exact: true }).click();
-  await expect(page.getByText('Your PasoFi account has been deleted and you are signed out.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Your PasoFi account is deleted.', { exact: false })).toBeVisible();
   expect(closeRequests).toEqual([{ confirm: 'delete-account' }, { confirm: 'delete-account' }]);
   expect(signOuts).toEqual(['DELETE']);
   await expect(page.getByRole('region', { name: 'Delete your account' })).toHaveCount(0);
@@ -2590,7 +2587,7 @@ async function saveCashRequest(page: Page, where: 'tab' | 'device', minutesAgo =
     else sessionStorage.setItem(`pamofi.operation:customer:${customerId}:receipt-pairing`, JSON.stringify(request));
   }, [customerId, where, minutesAgo] as const);
 }
-const cannotMove = 'You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.';
+const cannotMove = 'What you bought here without signing in cannot move to that account. If you sign in now, you lose it.';
 const withClaim = (platform: string) => ({ accessToken: 'fixture-customer-token', platform, claimGuest: true });
 const withoutClaim = (platform: string) => ({ accessToken: 'fixture-customer-token', platform });
 const purchaseReads = ['GET /api/customer/invoices?limit=100', 'GET /api/orders', 'GET /api/usage'];
@@ -2621,8 +2618,9 @@ for (const [who, choice, known, hint] of [['a new guest', 'Sign up or sign in', 
     expect(app.opened[0].get('prompt')).toBe('login');
     expect(app.opened[0].get('connection')).toBe('pasofi-customers');
     const waiting = page.getByRole('region', { name: hint ? 'Create your PasoFi account' : 'Sign in', exact: true });
-    await expect(waiting.getByText(hint ? 'Create an account with your email and a password for PasoFi. PasoFi will reopen this screen when you finish. What you bought in this app is added to it.'
-      : 'PasoFi will reopen this screen when you sign in. If you bought something in this app, sign up to keep it.', { exact: true })).toBeVisible();
+    // Nothing is said about what the page behind the button does; only what a guest would lose by signing in.
+    await expect(waiting.getByText(/reopen|Create an account with/)).toHaveCount(0);
+    await expect(waiting.getByText('If you bought something in this app, sign up to keep it.', { exact: true })).toHaveCount(hint ? 0 : 1);
     await expect(waiting.getByRole('button', { name: hint ? 'Opening sign-up…' : 'Opening sign-in…', exact: true })).toBeDisabled();
     finish();
     await expect(app.profile.getByText('Signed in', { exact: true })).toBeVisible();
@@ -2826,7 +2824,7 @@ test('a guest who goes back to the purchase lands where it can be used', async (
   await app.entry.getByRole('button', { name: 'Sign up or sign in', exact: true }).click();
   await app.backToPurchase.click();
   await expect(page.getByRole('heading', { name: 'Connect to Wi-Fi', exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Hotspot connection', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connection', exact: true })).toBeVisible();
   expect(app.session).toBe('guest');
 });
 
@@ -3002,7 +3000,7 @@ for (const platform of ['ios', 'android'] as const) test(`${platform} the remind
   // Directly under the balance it is about, as this service offers no connection to tap first.
   const reminder = page.locator('[data-testid="live-usage"] + aside');
   await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB');
-  const sentence = page.getByText('Sign up now, so this bundle also works at the hotspot when your free minutes are over.', { exact: true });
+  const sentence = page.getByText('Without an account, this bundle stays on this phone.', { exact: true });
   await expect(reminder.locator(sentence)).toBeVisible();
   await expect(sentence).toHaveCount(1);
   expect(await reminder.getByRole('button').allTextContents()).toEqual(['Sign up']);
@@ -3024,7 +3022,7 @@ for (const platform of ['ios', 'android'] as const) {
     const app = await guestApp(page, configuredBaseURL, { platform, answers: ['unconfirmed', 'returned'] });
     const button = app.entry.getByRole('button', { name: 'Sign up or sign in', exact: true });
     await button.click();
-    await expect(page.getByText('Your account is ready. Confirm your email first: open the link in the email we sent you, then sign in here. Look in your spam folder too.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Your account is ready. Open the link in the email we sent you, then sign in. Look in your spam folder too.', { exact: true })).toBeVisible();
     expect(app.opened[0].get('screen_hint')).toBe('signup');
     expect(app.exchanges).toEqual([]);
     const waiting = page.getByRole('region', { name: 'Sign in', exact: true });
@@ -3052,11 +3050,9 @@ test('a cancelled sign-up says so, and the bundle is still there', async ({ page
   await page.getByRole('complementary').getByRole('button', { name: 'Sign up', exact: true }).click();
   const signUp = page.getByRole('region', { name: 'Create your PasoFi account', exact: true });
   await expect(signUp.getByRole('status')).toHaveText('Sign-up cancelled.');
-  // Changing to an account they already have is a sign-in, and says so when cancelled.
+  // Changing to an account they already have opens the sign-in page at once, and says so when cancelled.
   await signUp.getByRole('button', { name: 'Sign in', exact: true }).click();
   const signIn = page.getByRole('region', { name: 'Sign in', exact: true });
-  await expect(signIn.getByRole('status')).toHaveCount(0);
-  await signIn.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(signIn.getByRole('status')).toHaveText('Sign-in cancelled.');
   expect(app.opened.map(page => page.get('screen_hint'))).toEqual(['signup', null]);
   expect(app.exchanges).toEqual([]); expect(app.session).toBe('guest');
@@ -3078,7 +3074,7 @@ test('on iPhone the messages behind the browser speak of signing up while an acc
   const signUp = page.getByRole('region', { name: 'Create your PasoFi account', exact: true }), status = signUp.getByRole('status');
   await expect(status).toHaveText('Sign-up cancelled.');
   await signUp.getByRole('button', { name: 'Try in your browser', exact: true }).click();
-  await expect(status).toHaveText('Complete sign-up in your browser to return to this screen.');
+  await expect(status).toHaveText('Finish sign-up in your browser.');
   await signUp.getByRole('button', { name: 'Sign up', exact: true }).click();
   await expect(status).toHaveText('The sign-up page could not be opened.');
   await expect(signUp.getByRole('link', { name: 'Open PasoFi on the web', exact: true })).toHaveAttribute('href', 'https://pasofi.mobile.onesa.eu/#account');
@@ -3087,34 +3083,32 @@ test('on iPhone the messages behind the browser speak of signing up while an acc
   // The same screen turned into a sign-in speaks of signing in again.
   await signUp.getByRole('button', { name: 'Sign in', exact: true }).click();
   const signIn = page.getByRole('region', { name: 'Sign in', exact: true });
-  await expect(signIn.getByRole('status')).toHaveCount(0);
-  await signIn.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(signIn.getByRole('status')).toHaveText('The sign-in page could not be opened.');
 });
 
-for (const [choice, button, title, waiting] of [
-  ['signing up', 'Sign up or sign in', 'Create your PasoFi account', 'Complete sign-up in your browser to return to this screen.'],
-  ['signing in', 'Forgot password?', 'Sign in', 'Complete sign-in in your browser to return to this screen.'],
-] as const) test(`on Android, ${choice} says what to complete while the browser is open`, async ({ page, configuredBaseURL }) => {
-  const opened: URL[] = [];
+for (const [choice, button, title, unfinished] of [
+  ['signing up', 'Sign up or sign in', 'Create your PasoFi account', 'Sign-up not finished.'],
+  ['signing in', 'Forgot password?', 'Sign in', 'Sign-in not finished.'],
+] as const) test(`on Android, ${choice} says so when the browser is closed too early, and nothing before`, async ({ page, configuredBaseURL }) => {
+  const opened: URL[] = [], up = choice === 'signing up';
   await mockAppleSignIn(page, undefined, false, 'pasofi-customers', { platform: 'android', openDirections: async url => { opened.push(new URL(url)); } });
   await page.goto(configuredBaseURL);
   await page.getByRole('button', { name: 'My PasoFi', exact: true }).click();
   await page.getByRole('button', { name: button, exact: true }).click();
   const screen = page.getByRole('region', { name: title, exact: true }), status = screen.getByRole('status');
-  await expect(status).toHaveText(waiting);
-  expect(opened.map(url => url.searchParams.get('screen_hint'))).toEqual([choice === 'signing up' ? 'signup' : null]);
+  await expect.poll(() => opened.map(url => url.searchParams.get('screen_hint'))).toEqual([up ? 'signup' : null]);
+  await expect(screen).toBeVisible(); await expect(status).toHaveCount(0);
   // The page is closed before the customer has finished. The attempt itself stays: an email may still complete it.
   const attempt = () => page.evaluate(key => sessionStorage.getItem(key), flowKey), before = await attempt(); expect(before).not.toBeNull();
   await page.evaluate(() => (window as any).__closeBrowser());
-  await expect(status).toHaveText(`Not finished. Tap ${choice === 'signing up' ? 'Sign up' : 'Sign in'} to try again.`);
+  await expect(status).toHaveText(unfinished);
   expect(await attempt()).toBe(before);
-  // Going straight to the other choice leaves no late sentence about the first one behind.
+  // The other choice opens its page at once, and leaves no late sentence about the first one behind.
   const panel = page.locator('section[aria-labelledby="onesa-app-heading"]'), pick = (name: string) => panel.getByRole('button', { name, exact: true }).click();
-  await page.evaluate(() => (window as any).__closeBrowser()); await pick(choice === 'signing up' ? 'Sign in' : 'Sign up');
-  await page.waitForTimeout(2_300); await expect(panel.getByRole('status')).toHaveCount(0); await pick(choice === 'signing up' ? 'Sign up' : 'Sign in');
-  await screen.getByRole('button', { name: choice === 'signing up' ? 'Sign up' : 'Sign in', exact: true }).first().click();
-  await expect(status).toHaveText(waiting); expect(opened).toHaveLength(2);
+  await page.evaluate(() => (window as any).__closeBrowser()); await pick(up ? 'Sign in' : 'Sign up');
+  await expect.poll(() => opened.at(-1)!.searchParams.get('screen_hint')).toBe(up ? null : 'signup'); expect(opened).toHaveLength(2);
+  await page.waitForTimeout(2_300); await expect(panel.getByRole('status')).toHaveCount(0); await pick(up ? 'Sign up' : 'Sign in');
+  await expect.poll(() => opened.length).toBe(3); await expect(screen).toBeVisible();
   await screen.getByRole('button', { name: /^Close/ }).click();
   await expect.poll(() => page.evaluate(() => (window as any).__browserListenerCount())).toBe(0);
 });
@@ -3226,7 +3220,7 @@ test.describe('a used-up bundle', () => {
     state.end = { running: false, ended: ended({ id: orderId, nextReady: true }) };
     await page.reload(); await expect(popUp(page)).toContainText('Your next bundle is ready.');
     await popUp(page).getByRole('button', { name: 'Connect to Wi-Fi' }).click();
-    await expect(page.getByRole('heading', { name: /Connect to Wi-Fi|Hotspot connection/ }).first()).toBeVisible(); await expect(popUp(page)).toBeHidden();
+    await expect(page.getByRole('heading', { name: /Connect to Wi-Fi|Connection/ }).first()).toBeVisible(); await expect(popUp(page)).toBeHidden();
   });
 
   test('an end held back while the customer connects is not told once the next bundle runs', async ({ page, configuredBaseURL }) => {

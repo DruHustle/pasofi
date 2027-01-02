@@ -147,7 +147,7 @@ test('the mobile app shows the same customer messages for the new codes', () => 
 
 const accessPoint = (nasId: string, name: string) => ({ nasId, siteId, siteName: 'Synthetic site', name, loginUrl: 'https://hotspot.example.test/login' });
 for (const [code, text] of [
-  ['time_only_unavailable', 'Unlimited bundles aren’t available at this hotspot yet. Any Unlimited bundle you already have is safe; use it at a hotspot that offers Unlimited.'],
+  ['time_only_unavailable', 'Unlimited bundles don’t work at this hotspot yet. Use yours at a hotspot that offers Unlimited.'],
   ['nas_selection_required', 'Choose the PasoFi hotspot you’re at, then connect.'],
 ] as const) test(`connecting explains ${code}`, async ({ page }) => {
   let attempts = 0;
@@ -168,7 +168,7 @@ for (const [code, text] of [
   await expect(page.getByRole('heading', { name: 'Connection', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
   await expect(page.getByText(text, { exact: true })).toBeVisible();
-  await expect(page.getByText('Connection details could not be verified.', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('PasoFi did not answer. Refresh, then try again.', { exact: false })).toHaveCount(0);
   expect(attempts).toBe(1);
 });
 

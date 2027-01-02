@@ -269,7 +269,7 @@ test('on day 8 without confirming the sign-in is refused with help, and the same
   await atLogin(page, 'Log in');
   await submit(page, account);
   await refusedForVerification(page);
-  await expect(page.getByText('Open the verification email we sent you and confirm your address. Then return to PasoFi and sign in again.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Open the link in the email we sent you, then sign in again.', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Didn’t get the email?' })).toBeVisible();
   await page.getByLabel('Email address').fill(account.email);
   await page.getByRole('button', { name: 'Send a new email' }).click();
@@ -627,7 +627,7 @@ for (const existing of [false, true]) test(`a visitor who becomes a guest in ano
   const before = [await signIns(), await accounts()];
   await submit(page, account);
   await expect(page.getByRole('heading', { name: 'Please sign in again', exact: true })).toBeVisible();
-  await expect(page.getByRole('status')).toHaveText('Something changed on this device while you were signing in. Nothing is lost. Return to PasoFi and sign in once more.');
+  await expect(page.getByRole('status')).toHaveText('Something changed on this device while you were signing in.');
   // Refused before the sign-in was used: no account was made, and the guest is still here.
   expect([await signIns(), await accounts()]).toEqual(before);
   expect(await session(page)).toEqual({ status: 200, customerId: guest });
@@ -658,7 +658,7 @@ test('Account deletes the account and its login, and the email can sign up again
   await page.getByRole('menuitem', { name: 'Account', exact: true }).click();
   await page.getByRole('button', { name: 'Delete account…' }).click();
   await page.getByRole('button', { name: 'Delete my account' }).click();
-  await expect(page.getByText('Your PasoFi account has been deleted and you are signed out.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Your PasoFi account is deleted.', { exact: false })).toBeVisible();
   expect((await session(page)).status).toBe(401);
   expect(await labUser(page, account.email)).toEqual({ exists: false, verified: false });
   expect((await labEvents(page)).filter(e => e.type === 'management' && e.email === account.email).map(e => e.method)).toEqual(['GET', 'GET', 'DELETE']);

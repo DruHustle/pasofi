@@ -85,7 +85,7 @@ async function scanStands(page: Page, main = true) {
   const box = (await scan(page).boundingBox())!, card = (await page.locator('.customer-voucher-scan').boundingBox())!;
   expect(box.height).toBeGreaterThanOrEqual(52); expect(Math.abs(box.width - card.width)).toBeLessThan(1); expect(Math.abs(box.y - card.y)).toBeLessThan(1);
 }
-const noCamera = (page: Page) => page.getByText('This window can’t open the camera. Open your phone’s Camera app and point it at the QR code on the voucher, or enter the code here.', { exact: true });
+const noCamera = (page: Page) => page.getByText('This window can’t open the camera. Scan the voucher with your phone’s Camera app, or enter the code.', { exact: true });
 const connectButton = (page: Page) => page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
 // The large button of a phone that PasoFi could not connect by itself.
 const connectNow = (page: Page) => page.getByRole('button', { name: 'Connect now', exact: true });
@@ -337,7 +337,7 @@ test('a red cross says that a voucher failed, and only when that is certain', as
   await expect(failed).toBeVisible(); await expect(page.locator('#first-answer')).toHaveCount(0);
   // Without an answer the voucher may have worked, so there is neither a cross nor a tick.
   state.refuse = 'no answer'; await redeem.click();
-  await expect(page.getByText('The voucher response could not be confirmed.', { exact: false })).toBeVisible();
+  await expect(page.getByText('PasoFi did not answer. Try the same code again; it only counts once.', { exact: false })).toBeVisible();
   await expect(page.locator('.failure-mark, .success-mark')).toHaveCount(0);
   state.refuse = undefined; await redeem.click();
   await expect(page.locator('.feedback-success .success-mark')).toBeVisible(); await expect(failed).toHaveCount(0);

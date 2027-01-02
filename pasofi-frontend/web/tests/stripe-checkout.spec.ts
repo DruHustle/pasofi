@@ -94,7 +94,7 @@ test('Stripe completion cannot grant access until the server verifies the saved 
 
 test('a confirmed minimum-charge rejection explains that no payment started and allows another bundle',async({page})=>{
  const f=await fixture(page,'failed');
- await expect(page.getByText('This bundle is below the card payment minimum. No payment was created. Choose a larger bundle or pay cash with an authorized agent.',{exact:true})).toBeVisible();
+ await expect(page.getByText('This bundle is below the card payment minimum. No payment was created. Choose a larger bundle or pay cash with an agent.',{exact:true})).toBeVisible();
  await expect(page.getByText('Payment not started',{exact:true})).toBeVisible();
  await expect(page.getByRole('form',{name:'Secure payment'})).toHaveCount(0);
  await expect(page.getByRole('button',{name:'Continue saved checkout'})).toHaveCount(0);
@@ -252,7 +252,7 @@ test('repeated failed checks are shown, and checking recovers by itself',async({
  const f=await fixture(page);await page.clock.install();
  await page.route(statusUrl,route=>route.fulfill({status:503,json:{error:'service_unavailable'}}));
  await page.getByRole('button',{name:'Pay $5.00',exact:true}).click();
- const notice=page.getByText('PasoFi can’t check this payment right now and will keep trying.',{exact:false});
+ const notice=page.getByText('PasoFi can’t check this payment right now.',{exact:false});
  await expect(async()=>{await page.clock.runFor(5_000);await expect(notice).toBeVisible({timeout:200});}).toPass({timeout:20_000});
  await page.unroute(statusUrl);f.verify();
  await expect(async()=>{await page.clock.runFor(10_000);await expect(page.getByText('Ready to connect',{exact:true})).toBeVisible({timeout:200});}).toPass({timeout:20_000});
@@ -295,7 +295,7 @@ test('after paying without an account, connecting comes first and signing up for
  await expect(page.getByText('Confirming your payment. Do not pay again.',{exact:true})).toBeVisible();
  await expect(reminder).toHaveCount(0);
  f.verify();
- await expect(reminder.getByText('Sign up now, so this bundle also works at the hotspot when your free minutes are over.',{exact:true})).toBeVisible({timeout:15_000});
+ await expect(reminder.getByText('Without an account, this bundle stays in this browser.',{exact:true})).toBeVisible({timeout:15_000});
  await expect(reminder).toHaveCount(1);
  expect(await reminder.evaluate(element=>element.previousElementSibling?.textContent)).toBe('View my bundle');
 });

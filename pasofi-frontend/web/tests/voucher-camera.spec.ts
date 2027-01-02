@@ -84,11 +84,6 @@ for (const asks of [false, true]) test(`a voucher opened by the phone’s camera
   // On a small phone too it is on the screen, above the bar at the bottom.
   const bar = (await page.getByRole('navigation', { name: 'Main navigation' }).boundingBox())!, button = (await connect(page).boundingBox())!;
   expect(button.y).toBeGreaterThan(0); expect(button.y + button.height).toBeLessThanOrEqual(bar.y);
-  // The router's page names that button differently before, during and after the free time.
-  await expect(page.getByText('If a PasoFi Wi-Fi page opens, tap the button that says you have a bundle, or “Sign in or sign up”.', { exact: true })).toBeVisible();
-  // The button leaves this page, and nobody can tell here whether the phone is on PasoFi Wi-Fi.
-  await expect(page.getByText('One more step: tap Connect now.', { exact: true })).toBeVisible();
-  await expect(page.getByText('Your phone has to be on the PasoFi Wi-Fi.', { exact: true })).toBeVisible();
   await expect(page.getByText('Join the PasoFi Wi-Fi on this phone first', { exact: false })).toHaveCount(0);
   // Nothing else here asks the customer to decide.
   await expect(page.getByLabel('Where are you?')).toHaveCount(0);
@@ -160,7 +155,7 @@ test('the address the router leads to after the sign-in opens Usage, which says 
   const state = await phone(page); state.connected = true;
   await page.goto(`${origin}/connect#usage?nas=${lawfield.nasId}`);
   await expect(page).toHaveURL(/\/connect#usage$/);
-  const line = page.locator('.customer-follow-usage'); await expect(line).toHaveText('Keep this page open to follow your bundle. To check it later, open login.pasofi.mobile.onesa.eu on PasoFi Wi-Fi.');
+  const line = page.locator('.customer-follow-usage'); await expect(line).toHaveText('To check it later, open login.pasofi.mobile.onesa.eu on PasoFi Wi-Fi.');
   for (const width of [320, 375, 820]) { await page.setViewportSize({ width, height: 812 }); await expect(line).toBeVisible(); expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true); await page.screenshot({ path: info.outputPath(`usage-${width}.png`), fullPage: true }); }
   await expect(page.getByRole('link', { name: 'See this phone’s bundle' })).toHaveCount(0);
 });

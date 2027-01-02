@@ -65,7 +65,6 @@ test('a router page link tells Safari which hotspot this phone joined', async ({
   await page.goto('/#wifi');
   const choice = page.getByLabel('Where are you?');
   await expect(choice).toHaveValue(lawfield.nasId, { timeout: 15_000 });
-  await expect(page.getByText('Chosen from the PasoFi Wi-Fi this phone joined.', { exact: false })).toBeVisible();
   // Preselecting prepares nothing; the customer still decides to connect.
   await page.waitForTimeout(500);
   expect(state.credentials).toEqual([]);
@@ -140,7 +139,7 @@ test('the signed-out Wi-Fi window sends a Safari buyer to Safari with a reconnec
   await setup(page, { signedIn: false });
   await page.goto(`/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu&nas=${lawfield.nasId}`);
   const card = page.getByRole('complementary', { name: 'Reconnect from Safari' });
-  await expect(card).toContainText('Then your bundle is saved in Safari.', { timeout: 15_000 });
+  await expect(card).toContainText('Bought or redeemed in Safari? Reconnect there.', { timeout: 15_000 });
   await expect(card).toContainText('Tap Cancel, then Use Without Internet.');
   await expect(card).toContainText('Paste and Go');
   // The button that opened this says "Sign in or sign up": both come first, and the Safari steps follow.
@@ -150,7 +149,7 @@ test('the signed-out Wi-Fi window sends a Safari buyer to Safari with a reconnec
     expect((await entry.boundingBox())!.y).toBeLessThan((await card.boundingBox())!.y);
   }
   await card.getByRole('button', { name: 'Copy link for Safari' }).click();
-  await expect(card.getByRole('status')).toHaveText('Link copied. Now tap Cancel, then Use Without Internet.');
+  await expect(card.getByRole('status')).toHaveText('Link copied.');
   const link = await page.evaluate(() => navigator.clipboard.readText());
   // Only the router's own public details: no session, credential or device address.
   expect(link).toBe(`${new URL(page.url()).origin}/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu&nas=${lawfield.nasId}`);

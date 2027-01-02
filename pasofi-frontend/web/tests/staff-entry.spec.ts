@@ -171,7 +171,7 @@ test('staff find their sign-in in Help, also by searching for themselves', async
   expect((await row.boundingBox())!.y).toBeLessThan((await first.boundingBox())!.y);
   expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   const search = page.getByLabel('Find a quick answer');
-  const nothing = page.getByText(/No reviewed answer matches/);
+  const nothing = page.getByText(/No answer matches/);
   for (const word of ['staff', 'admin', 'staff login', 'administrator']) {
     await search.fill(word); await expect(row, word).toBeVisible();
     await expect(nothing, word).toHaveCount(0);
@@ -183,7 +183,7 @@ test('staff find their sign-in in Help, also by searching for themselves', async
   }
   // Someone who looks for anything else is not shown it.
   await search.fill('bundle'); await expect(main.getByText('When does my bundle start?')).toBeVisible(); await expect(row).toHaveCount(0);
-  await search.fill('zebra'); await expect(page.getByText(/No reviewed answer matches/)).toBeVisible();
+  await search.fill('zebra'); await expect(page.getByText(/No answer matches/)).toBeVisible();
   await search.fill('staff'); await row.click();
   await expect(page).toHaveURL(/\/admin$/);
   await expect(page.getByRole('region', { name: 'Staff workspace' }).getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
@@ -234,7 +234,7 @@ for (const address of ['/administrator', '/admin/login', '/Staff-Login', '/staff
 test('the page for unknown addresses has the staff sign-in at its end', async ({ page }) => {
   await open(page, 'nobody'); await unknownAddresses(page);
   await page.goto('/pasofi-login');
-  await expect(page.getByRole('heading', { name: 'We can’t find that page.' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible();
   await expect(page.getByRole('link').last()).toHaveText('Staff sign-in');
   await page.getByRole('link', { name: 'Staff sign-in', exact: true }).click();
   await expect(page).toHaveURL(/\/admin$/);

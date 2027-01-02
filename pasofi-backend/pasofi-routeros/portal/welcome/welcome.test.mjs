@@ -149,7 +149,7 @@ test('a used-up bundle gets the pop-up first, and free time does not start by it
     assert.equal(page.pop(), undefined);
   }
   const words = await readFile(new URL('../../../../pasofi-frontend/web/src/BundleEnded.tsx', import.meta.url), 'utf8');
-  for (const same of ['Your bundle is used up', 'Buy another bundle or redeem a voucher to get back online.', 'Buy another bundle', 'Redeem voucher', 'Close']) assert.ok(words.includes(same) && placeScript.includes(same), `the same words as the website: ${same}`);
+  for (const same of ['Your bundle is used up', 'Buy another bundle', 'Redeem voucher', 'Close']) assert.ok(words.includes(same) && placeScript.includes(same), `the same words as the website: ${same}`);
 });
 test('a waiting bundle is started only by a tap', async () => {
   for (const [said, title, label] of [['PF:next', 'Your next bundle is ready.', 'Start my next bundle'], ['PF:paused', 'Your bundle is waiting.', 'Connect']]) {

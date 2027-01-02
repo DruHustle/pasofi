@@ -118,7 +118,7 @@ test('Help tells customers who showed an agent their own code where the voucher 
 test('iPhone Wi-Fi answers stay in help when help articles fail', async ({ page }) => {
   await page.route('**/api/**', route => json(route, { error: 'unavailable' }, 503));
   await page.goto('/#help');
-  await expect(page.getByText('Policy and iPhone Wi-Fi answers are available below.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Help is temporarily unavailable.', { exact: true })).toBeVisible();
   const faq = page.locator('.pf-faq');
   await page.getByLabel('Find a quick answer').fill('private relay');
   await faq.getByText('Connect now does not open on my iPhone, or it mentions iCloud Private Relay. What do I do?', { exact: true }).click();

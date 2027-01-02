@@ -96,7 +96,6 @@ for (const account of ['sign-up', 'sign-in', 'unavailable'] as const) test(`a gu
   await page.route('https://auth.example.invalid/**', route => route.fulfill({ body: 'Synthetic sign-in page' }));
   await page.goto('/#voucher');
   await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR');
-  await expect(page.getByText('The bundle is saved on this device and starts when you first connect.', { exact: false })).toBeVisible();
   const reminder = page.locator('.customer-recovery-reminder'), asked = () => calls.filter(call => call === 'GET /api/onesa/availability').length;
   await expect(reminder).toHaveCount(0);
   const before = asked();
@@ -130,15 +129,14 @@ for (const account of ['sign-up', 'sign-in', 'unavailable'] as const) test(`a gu
 });
 
 // The hotspot's own window does not know this bundle, and only a new account can take it along.
-for (const known of [false, true]) test(`on the website the reminder is about the hotspot, and it follows the customer (${known ? 'an account is known here' : 'nobody has signed in here'})`, async ({ page }) => {
+for (const known of [false, true]) test(`on the website the reminder says where the bundle is, and it follows the customer (${known ? 'an account is known here' : 'nobody has signed in here'})`, async ({ page }) => {
   await shop(page, { guest: true, account: 'sign-up' });
   if (known) await page.addInitScript(() => localStorage.setItem('pasofi.accountKnown', '1'));
   await page.goto('/#voucher');
   await (await voucherField(page)).fill('ABCD-EFGH-JKLM-NPQR');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   const reminder = page.locator('.customer-recovery-reminder');
-  await expect(reminder.getByText(known ? 'This bundle works only here, where you bought it. Next time, sign in before you buy.'
-    : 'Sign up now, so this bundle also works at the hotspot when your free minutes are over.', { exact: true })).toBeVisible();
+  await expect(reminder.getByText('Without an account, this bundle stays in this browser.', { exact: true })).toBeVisible();
   // Another person on the same phone can still open an account, without being pushed to.
   await expect(reminder.getByRole('button', { name: 'Sign up', exact: true })).toHaveClass(known ? 'text-button' : 'secondary');
   // Once where bundles are bought and redeemed, but not on Account or History, which have their own way in.

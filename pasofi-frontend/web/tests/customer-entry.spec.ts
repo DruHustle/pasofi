@@ -89,8 +89,7 @@ test('an inactive member session keeps sign-in and explicit guest continuation s
   await page.route('https://auth.example.invalid/**', route => route.fulfill({ body: 'Synthetic provider sign-in' }));
   await page.goto('/#account');
   const notice = page.locator('.customer-session-notice');
-  await expect(notice).toContainText('You are signed out. Sign in to see your purchases, or continue without signing in.');
-  await expect(notice.getByText('You’ll return to Home to choose a bundle.', { exact: true })).toBeVisible();
+  await expect(notice).toHaveText('You are signed out. Continue without signing in');
   await page.evaluate(({ key, value }) => sessionStorage.setItem(key, value), { key: savedPurchaseKey, value: savedPurchase });
   expect(mutations).toEqual([]);
 
@@ -518,7 +517,7 @@ async function readyToRedeem(tab: Page) {
   await (await voucherField(tab)).fill('ABCD-EFGH-JKLM-NPQR');
   const redeem = tab.getByRole('button', { name: 'Redeem voucher', exact: true });
   await expect(redeem).toBeEnabled();
-  return { redeem, redeemed: () => expect(tab.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible() };
+  return { redeem, redeemed: () => expect(tab.getByText('Voucher redeemed.', { exact: false })).toBeVisible() };
 }
 /** The service at the end of a sign-in whose login already has an account. */
 function existingAccount(completions: unknown[]): Reply {
@@ -600,7 +599,7 @@ const meanwhile: [string, string[], (tab: Page) => Promise<unknown>][] = [
   ['redeems a voucher', ['POST /api/vouchers/redeem'], async tab => {
     await tab.goto('/#voucher'); await (await voucherField(tab)).fill('ABCD-EFGH-JKLM-NPQR');
     await tab.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-    await expect(tab.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
+    await expect(tab.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
   }],
   ['places an order', ['POST /api/orders', `POST /api/orders/${orderId}/checkout`], async tab => {
     await tab.route('https://js.stripe.com/**', route => route.fulfill({ contentType: 'application/javascript', body: 'window.Stripe = function () { return {}; };' }));
@@ -805,7 +804,7 @@ for (const width of [320, 1280]) test(`a guest with a purchase left chooses betw
   await page.setViewportSize({ width, height: 760 });
   await page.goto('/onesa-callback.html?code=fixture&state=' + state);
   await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
-  await expect(page.getByRole('status')).toHaveText('You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
+  await expect(page.getByRole('status')).toHaveText('What you bought here without signing in cannot move to that account. If you sign in now, you lose it.');
   // The page asked before opening the account: the server was told nothing about giving the purchase up.
   expect(completions).toEqual([{ code: 'fixture', state }]);
   // Going back to the purchase comes first. Signing in anyway is the second choice.
@@ -819,7 +818,7 @@ for (const width of [320, 1280]) test(`a guest with a purchase left chooses betw
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   // A failed start keeps the page usable and points to the ordinary sign-in.
   await open.click();
-  await expect(page.getByText('Your account could not be opened from here. Return to PasoFi and choose Sign in.')).toBeVisible();
+  await expect(page.getByText('Your account did not open. Try again.')).toBeVisible();
   await open.click();
   await expect(page).toHaveURL(authorize);
   // The server keeps a live guest unless it is told otherwise, so this sign-in says that it leaves it.

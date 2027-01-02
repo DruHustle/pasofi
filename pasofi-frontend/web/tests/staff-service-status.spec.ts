@@ -34,7 +34,7 @@ async function fixture(page: Page) {
   });
   await page.goto('/');
   await expect(page.locator('.pf-service-status')).toHaveAttribute('data-status', 'unavailable');
-  await expect(page.locator('.pf-service-status')).toContainText('Purchases and connection status cannot be confirmed.');
+  await expect(page.locator('.pf-service-status')).toContainText('PasoFi could not be reached.');
   return { state, releaseCapability };
 }
 
@@ -103,11 +103,11 @@ test('continued service failure remains visible while Staff sign-in is checked s
   const status = page.locator('.pf-service-status');
   await expect(status).toHaveAttribute('data-status', 'unavailable');
   await expect(status).toContainText('SERVICE STATUS UNAVAILABLE');
-  await expect(status).toContainText('Service availability could not be checked. Staff sign-in is checked separately. Retry to check availability.');
+  await expect(status).toContainText('PasoFi could not be reached. You can still sign in.');
   await expect(status.getByRole('button', { name: 'Retry service status', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Close staff workspace', exact: true }).click();
   await expect(page).toHaveURL(/#home$/);
-  await expect(status).toContainText('Purchases and connection status cannot be confirmed. Retry to check availability.');
+  await expect(status).toContainText('PasoFi could not be reached.');
   expect(state.capabilityReads).toBe(previousReads + 3);
   expect(state.mutations).toEqual([]);
 });

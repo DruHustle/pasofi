@@ -186,7 +186,6 @@ for (const [width, height] of [[320, 760], [320, 640], [390, 760], [1280, 760]])
   const dialog = page.getByRole('dialog', { name: 'Hotspot locations' });
   const map = dialog.getByRole('region', { name: 'Hotspot map' });
   await expect(map).toBeVisible();
-  await expect(dialog.getByText('', { exact: true })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Show all locations', exact: true })).toHaveCount(0);
   await expect(dialog.getByRole('button', { name: 'Close map' })).toBeFocused();
   await expect(dialog.getByRole('link', { name: 'OpenStreetMap contributors' })).toBeVisible();

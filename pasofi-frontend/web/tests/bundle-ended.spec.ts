@@ -195,7 +195,7 @@ test('visitors and staff are never asked about, and a refusal stays silent', asy
 
 test('paused vouchers are not offered', async ({ page }) => {
   await service(page, { running: false, ended: ended() }, { vouchers: false });
-  await page.goto('/'); await expect(popUp(page)).toContainText('Buy another bundle to get back online.');
+  await page.goto('/'); await expect(popUp(page).getByRole('button', { name: 'Buy another bundle' })).toBeVisible();
   await expect(popUp(page).getByRole('button', { name: 'Redeem voucher' })).toHaveCount(0);
 });
 

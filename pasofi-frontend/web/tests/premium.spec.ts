@@ -98,7 +98,7 @@ test('account settings explain deletion before linking to account closure', asyn
   await page.route('**/api/recovery/status', route => json(route, { authentication: 'onesa', configured: false }));
   await page.goto('/#account');
   const closure = page.getByRole('region', { name: 'Delete your account' });
-  await expect(closure).toContainText('Use any remaining bundles first');
+  await expect(closure).toContainText('Bundles you have left stop working.');
   await expect(closure.getByRole('link', { name: 'Delete account' })).toHaveAttribute('href', 'https://account.onesa.eu/account/closure');
 });
 
@@ -183,7 +183,7 @@ test('a one-day bundle reads as one day in the cash purchase summary', async ({ 
   await fixture(page, { guest: true }); await page.goto('/#bundles');
   await page.getByRole('button', { name: 'Buy 1 GB for 1 day from an agent', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Buy with an agent' })).toBeVisible();
-  await expect(page.getByText('1 day after connection', { exact: true })).toBeVisible();
+  await expect(page.locator('.customer-order-summary').getByText('1 day', { exact: true })).toBeVisible();
   await expect(page.getByText(/\b1 days\b/)).toHaveCount(0);
 });
 
@@ -269,7 +269,7 @@ test('the captive entry is lightweight and reaches voucher redemption without re
   await voucher.fill('test-acde 2345-6789');
   await expect(voucher).toHaveAttribute('aria-invalid', 'false');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
+  await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
   await expect(page).toHaveURL(/#wifi$/);
   await expect(page.getByText('Connected', { exact: true })).toHaveCount(0); await noOverflow(page);
   await page.goto('/#usage');
@@ -345,7 +345,7 @@ for (const fault of ['one failed bundle read', 'a lasting fault and a read-only 
   await page.goto('/#voucher');
   await (await voucherField(page)).fill('TESTACDE23456789');
   await page.getByRole('button', { name: 'Redeem voucher', exact: true }).click();
-  await expect(page.getByText('Voucher redeemed. Your bundle is ready;', { exact: false })).toBeVisible();
+  await expect(page.getByText('Voucher redeemed.', { exact: false })).toBeVisible();
   await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('button', { name: 'History', exact: true }).click();
   await page.getByRole('navigation', { name: 'History sections' }).getByRole('button', { name: 'Usage', exact: true }).click();
   // After one failure the list is read again by itself, because the balance already counts the bundle.

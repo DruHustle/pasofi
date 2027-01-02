@@ -284,7 +284,6 @@ for (const viewport of [{ width: 414, height: 896 }, { width: 360, height: 740 }
   await page.goto(routerLink);
   await expect(page).toHaveURL(captive + '/connect#wifi');
   await expect(entry(page)).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText('Sign up if you are new, or sign in to use your bundle on this phone.', { exact: true })).toBeVisible();
   expect(await fits(page)).toBe(true);
   await entry(page).click();
   // Only the hotspot is remembered in this tab for the way back.
@@ -320,8 +319,7 @@ test('a guest with nothing left finds one way in behind the router page’s butt
   const calls = await afterFreeTime(page, { guest: true, left: '5000000000' });
   await page.goto(routerLink);
   await expect(entry(page)).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText('Sign up if you are new, or sign in to use your bundle on this phone.', { exact: true })).toBeVisible();
-  await expect(page.getByText('Buy a bundle to get back online.', { exact: false })).toBeVisible();
+  await expect(page.getByText(/^You have no (data|bundle) left\.$/)).toBeVisible();
   // The guest has nothing to connect with, so nothing is tried and the hotspot keeps waiting.
   await expect(page.getByText('Connecting you to PasoFi Wi-Fi…')).toHaveCount(0);
   expect(calls).toEqual({ starts: [], credentials: [], router: [] });
@@ -483,7 +481,7 @@ test('a guest on the Wi-Fi portal opens an existing account only when no bundle 
   // An unused bundle: the return page asks, and going back opens that bundle on the portal.
   await signIn();
   await expect(page.getByRole('heading', { name: 'You already have a PasoFi account' })).toBeVisible();
-  await expect(page.getByRole('status')).toHaveText('You may still have something here that you bought without signing in. It cannot be moved to that account. Use it first, then sign in. If you sign in now, you lose it.');
+  await expect(page.getByRole('status')).toHaveText('What you bought here without signing in cannot move to that account. If you sign in now, you lose it.');
   await expect(page.getByRole('main').getByRole('link')).toHaveText(['Back to my purchase', 'Sign in anyway']);
   await expect(page.getByRole('link', { name: 'Back to my purchase', exact: true })).toHaveAttribute('href', '/connect#wifi');
   expect(await fits(page)).toBe(true);

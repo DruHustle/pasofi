@@ -50,11 +50,11 @@ test('a qualified timed allowance enables the existing connection flow without a
   await expect(page.getByTestId('usage-remaining')).toHaveText('Unlimited data ready');
   await expect(page.getByTestId('usage-bundle-time')).toHaveText('Not started');
   await expect(page.getByRole('progressbar', { name: 'Data allowance used' })).toHaveCount(0);
-  await expect(page.getByText('Once started, time keeps running while you are offline.', { exact: false })).toBeVisible();
+  await expect(page.getByText(/^Start by /)).toBeVisible();
   await page.goto('/#wifi');
   const connect = page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
   await expect(connect).toBeEnabled(); await connect.click();
-  await expect(page.getByText('Your earlier hotspot sign-in was prepared before this update.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Your earlier sign-in is still open. Wait until it ends, then connect again.', { exact: false })).toBeVisible();
   await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveCount(0);
   await connect.click();
   await expect(page.getByLabel('Hotspot password', { exact: true })).toHaveValue('synthetic-existing-secret');
@@ -80,7 +80,6 @@ test('mixed account balances label fixed GB separately from queued unlimited tim
   await expect(page.getByRole('progressbar', { name: 'Data allowance used' })).toHaveAttribute('aria-valuetext', '1.000 GB used of 5.000 GB (20%)');
   await expect(page.locator(`[data-entitlement-id="${timedId}"]`)).toContainText('Unlimited data');
   await expect(page.locator(`[data-entitlement-id="${timedId}"] .customer-bundle-row strong`)).not.toContainText('0 GB');
-  await expect(page.getByText('An earlier bundle is used first.', { exact: false })).toBeVisible();
   // Every line on the blue card is light, the unlimited bundle's too.
   const card = page.getByTestId('live-usage');
   const dark = await card.locator('section p, section strong, section small, h4').evaluateAll(items => items.filter(item => {
@@ -114,7 +113,7 @@ test('legacy upgrade refusal stops polling but preserves verified disconnect, in
   const stoppedAt = usageReads; await page.clock.runFor(20_000);
   await page.evaluate(() => { window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')); });
   await page.clock.runFor(5_000); expect(usageReads).toBe(stoppedAt);
-  await page.getByRole('button', { name: 'Disconnect current session' }).click();
+  await page.getByRole('button', { name: 'Disconnect', exact: true }).click();
   await expect(page.getByText('Disconnect requested. Check again in a minute.')).toBeVisible();
   expect(disconnects).toEqual([{ grantId: timedId }]);
   await page.locator('summary').filter({ hasText: /^Paid invoices PDF copies$/ }).click();

@@ -43,7 +43,7 @@ for (const failure of ['unavailable', 'empty'] as const) {
     await expect(retry).toBeVisible();
     await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toHaveCount(0);
     recover = true; await retry.click();
-    await expect(page.getByText('Connecting at', { exact: false })).toContainText('Review hotspot');
+    await expect(page.getByText('Hotspot:', { exact: false })).toContainText('Review hotspot');
     await expect(page.getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled();
     expect(mutations).toEqual([]);
   });
@@ -74,7 +74,7 @@ test('paused issuance without a current session gives a clear status without fai
     return false;
   });
   await page.goto('/#wifi');
-  await expect(page.getByText('New hotspot connections are paused.', { exact: false })).toContainText('Ask your PasoFi agent when service is available.');
+  await expect(page.getByText('New hotspot connections are paused.', { exact: false })).toBeVisible();
   await expect(page.getByText('Not connected', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Check connection', exact: true })).toBeEnabled();
   await expect(page.getByRole('button', { name: /Retry locations|Connect to Wi-Fi|Disconnect/ })).toHaveCount(0);

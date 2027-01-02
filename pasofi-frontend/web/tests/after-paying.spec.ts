@@ -165,7 +165,7 @@ for (const reducedMotion of ['reduce', 'no-preference'] as const) test(`the succ
   await page.goto('/#checkout?bundle=flex');
   await page.getByRole('button', { name: /^Continue to pay/ }).click(); await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click(); await confirming(page);
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); phone.order = 'paid';
-  const success = page.getByText('Payment received. Its time starts when you first connect.', { exact: true });
+  const success = page.getByText('Payment received. Your bundle’s time starts when you first connect.', { exact: true });
   await expect(success).toBeInViewport({ ratio: 1, timeout: 15_000 }); await expect(success).toBeFocused();
   await expect(page.locator('.feedback-success svg')).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as { scrolls: string[] }).scrolls)).toEqual([reducedMotion === 'reduce' ? 'auto' : 'smooth']);
@@ -213,7 +213,7 @@ test('an old warning about cancelling goes as soon as the payment is there', asy
   await cancel(page).click(); const warning = page.locator('.feedback-problem, .feedback-failed'); await expect(warning).toBeVisible();
   const text = (await warning.textContent())!;
   await page.getByRole('button', { name: 'Pay $5.00', exact: true }).click(); phone.order = 'paid';
-  await expect(page.getByText('Payment received. Your bundle is ready;', { exact: false })).toBeVisible({ timeout: 15_000 }); await expect(page.getByText(text, { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Payment received. Your bundle’s time starts when you first connect.', { exact: false })).toBeVisible({ timeout: 15_000 }); await expect(page.getByText(text, { exact: true })).toHaveCount(0);
 });
 
 for (const late of [false, true]) test(`a checkout that cannot be cancelled because it is paid ${late ? 'a moment later' : 'already'} leads to the Wi-Fi by itself`, async ({ page }) => {
@@ -292,11 +292,11 @@ test('a router page that never answers does not leave Safari with a page that ca
   await expect(page.getByText('Join PasoFi Wi-Fi on this phone and turn off mobile data, then tap Connect now.', { exact: true })).toBeVisible(); await expect(page.getByText('Signing you in to PasoFi Wi-Fi…', { exact: true })).toHaveCount(0);
 });
 
-test('a router link that names no hotspot leaves one step, and it is said once', async ({ page }) => {
+test('a router link that names no hotspot leaves one thing to choose, and nothing is asked for before', async ({ page }) => {
   const phone = await paidPhone(page, { bundle: waiting() });
   await page.goto('/connect#wifi?reconnect=1');
-  await expect(page.getByText('One more step: choose your hotspot, then tap Connect now.', { exact: true })).toBeVisible(); await expect(page.getByText('Your phone has to be on the PasoFi Wi-Fi.', { exact: true })).toBeVisible();
-  await expect(page.getByText(/choose your (?:PasoFi )?hotspot/i)).toHaveCount(1); expect(phone.credentials).toEqual([]);
+  await expect(page.getByLabel('Where are you?')).toHaveValue(''); await expect(page.getByRole('main').getByRole('button', { name: 'Connect now', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Sign in manually instead' })).toHaveCount(0); expect(phone.credentials).toEqual([]);
 });
 
 test('a balance that really could not be read is still said', async ({ page }) => {

@@ -90,7 +90,7 @@ for (const screen of ['wifi', 'usage', 'history', 'account', 'voucher']) test(`$
   if (screen === 'usage') { await expect(page.getByTestId('usage-remaining')).toHaveText('5.000 GB'); await expect(page.locator(`[data-entitlement-id="${entitlementId}"]`)).toBeVisible(); }
   if (screen === 'history') await expect(sections(page).getByRole('button', { name: 'Purchases', exact: true })).toBeVisible();
   if (screen === 'account') await expect(main.getByText('customer@example.invalid')).toBeVisible();
-  if (screen === 'voucher') await expect(main.getByText('The bundle goes on your account', { exact: false })).toBeVisible();
+  if (screen === 'voucher') await expect(main.getByText('Keep your code private.', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`#${screen}$`));
   // Open once: the account is not asked for again and again.
   const opened = sessions(); await page.clock.runFor(60_000); expect(sessions() - opened).toBeLessThanOrEqual(1);
@@ -187,7 +187,7 @@ test('a voucher code and the cursor in it survive the late opening', async ({ pa
   const typed = await field.inputValue();
   state.lost.clear(); await page.clock.runFor(20_000);
   await expect(unanswered(page)).toHaveCount(0);
-  await expect(page.getByText('The bundle goes on your account', { exact: false })).toBeVisible();
+  await expect(page.getByText('Keep your code private.', { exact: true })).toBeVisible();
   await expect(field).toBeFocused(); await expect(field).toHaveValue(typed);
   await page.keyboard.type('F'); await expect(field).not.toHaveValue(typed);
 });

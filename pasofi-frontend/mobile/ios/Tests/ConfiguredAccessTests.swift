@@ -466,7 +466,7 @@ final class ConfiguredAccessTests: XCTestCase {
         // One tap opens the system sheet; the app's own screen waits behind it.
         // A fresh install knows no account yet, so that is the sign-up screen.
         signIn.tap()
-        let modalReady = text(app, "PasoFi will reopen this screen when you finish.")
+        let modalReady = text(app, "Create your PasoFi account")
         let retry = button(app, "Sign up")
 
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -559,7 +559,7 @@ final class ConfiguredAccessTests: XCTestCase {
             ("History", "Your activity", "history"),
             ("Account", "Your account", "account"),
             ("Redeem voucher", "Redeem a voucher", "voucher"),
-            ("Check usage", "The data and time you have left.", "usage")
+            ("Check usage", "Your usage", "usage")
         ]
         for (label, heading, screen) in destinations {
             let entry = button(app, label)

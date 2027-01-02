@@ -48,7 +48,7 @@ The id travels in the fragment, so it never reaches a server. When the app opens
 
 **In Safari:**
 
-- **My WiFi** preselects the hotspot, with the note "Chosen from the PasoFi Wi-Fi this phone joined."
+- **My WiFi** preselects the hotspot this phone joined.
 - **Connect to Wi-Fi** there prepares the credential and submits the router form in one tap, and Cancel stays available.
 - Without a hint, the customer chooses the hotspot first.
 - The router form carries `dst`, the address of Usage on the same website. Router pages that know it lead there once the phone is online; they accept only the hotspot's own website and show their status page otherwise.
@@ -56,7 +56,7 @@ The id travels in the fragment, so it never reaches a server. When the app opens
 
 **In the iPhone Wi-Fi window, signed out on My WiFi:** a card reads "Bought or redeemed in Safari? Reconnect there." It gives three steps and a **Copy link for Safari** button. The copied link is the reconnect link with the router host and hotspot id only. In Safari it signs the phone in automatically, using Safari's own cookie. If the clipboard is blocked, the link is shown for manual copying. Members can still sign in inside the window, as before.
 
-**In a window that has never had a bundle,** the first line on My WiFi reads "Had a bundle on this phone? Enter your voucher code to get it back." The website sends the code with `reopen: true`. When a guest without an account redeemed it earlier, that guest is opened in this window and the empty one ends. The page then reads the session again before anything else and drops what belonged to the empty guest. The installed app cannot do this; its bundles stay in the app.
+**In a window that has never had a bundle,** the first line on My WiFi reads "Had a bundle on this phone? Your voucher code brings it back." The website sends the code with `reopen: true`. When a guest without an account redeemed it earlier, that guest is opened in this window and the empty one ends. The page then reads the session again before anything else and drops what belonged to the empty guest. The installed app cannot do this; its bundles stay in the app.
 
 ## The customer flow
 

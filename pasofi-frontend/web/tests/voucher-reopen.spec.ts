@@ -53,7 +53,7 @@ const offer = (page: Page) => page.locator('.customer-voucher-back');
 test('an empty window says how a bundle comes back, and the code brings it back', async ({ page }) => {
   const state = await service(page);
   await page.goto('/#wifi');
-  await expect(offer(page).getByText('Had a bundle on this phone? Enter your voucher code to get it back.')).toBeVisible();
+  await expect(offer(page).getByText('Had a bundle on this phone? Your voucher code brings it back.')).toBeVisible();
   await offer(page).getByRole('button', { name: 'Enter voucher code' }).click();
   await expect(page).toHaveURL(/#voucher$/);
   // Something private the empty guest left in this tab.
@@ -70,7 +70,7 @@ test('an empty window says how a bundle comes back, and the code brings it back'
   await expect(offer(page)).toHaveCount(0);
   await page.goto('/#usage');
   await expect(page.getByTestId('usage-remaining')).toHaveText('4.000 GB');
-  await expect(page.getByText('Keep this page open to follow your bundle.', { exact: false })).toContainText('open login.pasofi.mobile.onesa.eu on PasoFi Wi-Fi.');
+  await expect(page.getByText('To check it later,', { exact: false })).toContainText('open login.pasofi.mobile.onesa.eu on PasoFi Wi-Fi.');
   expect(state.created).toBe(0);
 });
 
@@ -140,7 +140,7 @@ test('a bundle that is used up by now is not announced as back', async ({ page }
 test('when the answer is lost, the same code works again from a new window', async ({ page }) => {
   const state = await service(page, { answer: 'opens, answer lost' });
   await page.goto('/#voucher'); await redeem(page);
-  await expect(page.getByText('The voucher response could not be confirmed.', { exact: false })).toBeVisible();
+  await expect(page.getByText('PasoFi did not answer. Try the same code again; it only counts once.', { exact: false })).toBeVisible();
   // The code is still in the field, and the ended session of the empty guest is no obstacle.
   await page.getByRole('main').getByRole('button', { name: 'Redeem voucher', exact: true }).click();
   await expect(page.locator('.feedback-success')).toHaveText('Your bundle is back.');
@@ -153,7 +153,7 @@ for (const [refuses, says] of [
   ['voucher_used_up', 'This bundle is used up.'],
   ['voucher_in_account', 'This voucher is in a PasoFi account. Sign in to use it.'],
   ['voucher_signed_in', 'This voucher was used without an account. To get its bundle back, sign out and enter the code again.'],
-  ['voucher_window_in_use', 'You already have a bundle or a payment here, so nothing was changed. Enter this code again when yours is used up.'],
+  ['voucher_window_in_use', 'You already have a bundle or a payment here. Enter this code again when yours is used up.'],
   ['voucher_needs_help', 'We can bring this bundle back with you. Please call PasoFi on +263 715 092 221.'],
   ['voucher_open_limit', 'This code was entered too often today. Try again tomorrow, or call PasoFi on +263 715 092 221.'],
 ]) test(`a code that cannot bring the bundle back says why (${refuses})`, async ({ page }) => {

@@ -11,7 +11,7 @@ const accessPoint = { nasId, siteId, siteName: 'Kuwadzana', name: 'Shop hotspot'
 const future = () => new Date(Date.now() + 86400_000).toISOString();
 const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 const capabilities = { demo: true, paymentMode: 'disabled', paymentCheckout: false, vouchers: true, receiptPairing: true, staffSales: true, deliverySms: false, networkAccess: true, mobileCookies: false };
-type Session = 'none' | 'active' | 'releasing';
+type Session = 'none' | 'pending' | 'active' | 'releasing';
 // The router's own fields, and where its page leads once the phone is online.
 const signIn = (page: Page) => `POST ${new URLSearchParams({ username: 'private-hotspot-user', password: 'private-hotspot-password', var: 'private-hotspot-user', 'session-id': 'private-hotspot-password', dst: `${new URL(page.url()).origin}/connect#usage?nas=${nasId}` })}`;
 
@@ -34,8 +34,8 @@ async function setup(page: Page, initial: Session = 'none') {
       const snapshot = usageSnapshot('1000000000', { customerId: state.customerId }); snapshot.lastAccountingAt = state.lastAccountingAt;
       if (state.session !== 'none') {
         const now = new Date().toISOString();
-        snapshot.connectivity = 'recent_accounting';
-        snapshot.session = { grantId, entitlementId, siteId, nasId, state: 'active', connected: true, issuedAt: now, deadline: future(), lastAccountingAt: now, reservedBytes: '0', chargedBytes: '1000000000', reservationOutstandingBytes: '0', disconnectRequested: state.session === 'releasing', accountingAnomaly: false, accountingStale: false };
+        snapshot.connectivity = state.session === 'pending' ? 'pending' : 'recent_accounting';
+        snapshot.session = { grantId, entitlementId, siteId, nasId, state: state.session === 'pending' ? 'pending' : 'active', connected: state.session !== 'pending', issuedAt: now, deadline: future(), lastAccountingAt: state.session === 'pending' ? null : now, reservedBytes: '0', chargedBytes: '1000000000', reservationOutstandingBytes: '0', disconnectRequested: state.session === 'releasing', accountingAnomaly: false, accountingStale: false };
         // The ledger confirms the earlier connection's end on a later read.
         if (state.session === 'releasing') state.session = 'none';
       }
@@ -108,8 +108,8 @@ for (const how of ['a tap', 'a connection made elsewhere'] as const) test(`the s
   const paused = page.getByText('You chose Disconnect earlier.', { exact: false }), connect = page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true });
   await page.goto('/connect#wifi'); await page.getByRole('button', { name: 'Disconnect', exact: true }).click(); await expect(connect).toBeEnabled({ timeout: 20_000 });
   await page.goto(routerLogin); await page.goto('/connect#wifi?reconnect=1&via=login.pasofi.mobile.onesa.eu'); await expect(paused).toBeVisible({ timeout: 15_000 });
-  // A manual sign-in leaves this page open.
-  if (how === 'a tap') { await page.getByRole('button', { name: 'Sign in manually instead' }).click(); await expect(page.getByRole('heading', { name: 'Finish hotspot sign-in' })).toBeVisible(); }
+  // The router's page cannot open, so this page stays.
+  if (how === 'a tap') { await page.evaluate(() => { HTMLFormElement.prototype.requestSubmit = () => {}; }); await connect.click(); await expect(page.getByRole('heading', { name: 'Finish hotspot sign-in' })).toBeVisible(); }
   state.session = 'active'; await check.click(); await expect(shown).toHaveText(how === 'a tap' ? 'Connected' : 'Your bundle is in use'); await expect(paused).toHaveCount(0);
   if (how === 'a tap') { state.session = 'none'; await check.click(); await expect(shown).toHaveText('Not connected'); await expect(paused).toHaveCount(0); }
 });
@@ -193,10 +193,12 @@ test('one tap on Connect to Wi-Fi prepares the sign-in and sends it to the regis
   expect(state.routerPosts).toEqual([expected]);
 });
 
-test('a manual sign-in shows the details without submitting them', async ({ page }) => {
-  const state = await setup(page);
-  await page.goto('/#wifi');
-  await page.getByRole('button', { name: 'Sign in manually instead', exact: true }).click();
+test('a manual sign-in is offered once connecting did not work, and shows the details without submitting them', async ({ page }) => {
+  const state = await setup(page), manually = page.getByRole('button', { name: 'Sign in manually instead', exact: true });
+  await page.goto('/#wifi'); await expect(page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true })).toBeEnabled(); await expect(manually).toHaveCount(0);
+  await page.evaluate(() => { HTMLFormElement.prototype.requestSubmit = () => {}; }); await page.getByRole('main').getByRole('button', { name: 'Connect to Wi-Fi', exact: true }).click();
+  await page.getByRole('button', { name: 'Hide connection details' }).click();
+  state.session = 'pending'; await page.getByRole('button', { name: 'Check connection' }).click(); await expect(page.getByRole('button', { name: 'Retry connection', exact: true })).toBeEnabled(); await manually.click();
   await expect(page.getByRole('button', { name: 'Connect now →' })).toBeVisible();
   await page.waitForTimeout(500);
   expect(state.routerPosts).toEqual([]);

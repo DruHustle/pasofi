@@ -148,7 +148,7 @@ for (const lost of ['order', 'checkout']) test(`lost ${lost} reply survives relo
   const f = await fixture(page, checkoutBaseURL);
   f.state.loseOrderReply = lost === 'order'; f.state.loseCheckoutReply = lost === 'checkout';
   await openOffer(page, checkoutBaseURL); await prepare(page);
-  await expect(page.getByText('We could not confirm this checkout.', { exact: false })).toBeVisible();
+  await expect(page.getByText('PasoFi did not answer. Continue the saved checkout; you will not be charged twice.', { exact: false })).toBeVisible();
   const orderKey = f.calls.orders[0].key, checkoutKey = f.calls.checkouts[0]?.key;
   await page.reload();
   await expect(page.getByText('Your saved checkout is open again.', { exact: false })).toBeVisible();
@@ -156,7 +156,7 @@ for (const lost of ['order', 'checkout']) test(`lost ${lost} reply survives relo
   expect(f.calls.checkouts).toHaveLength(lost === 'order' ? 0 : 1);
 
   await page.getByRole('button', { name: 'Continue saved checkout' }).click();
-  await expect(page.getByText('Simulation checkout prepared.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Test checkout. No real payment.', { exact: false })).toBeVisible();
   expect(f.calls.orders).toHaveLength(2); expect(new Set(f.calls.orders.map(call => call.key)).size).toBe(1);
   expect(f.calls.orders[1].body).toEqual(f.calls.orders[0].body);
   if (checkoutKey) expect(f.calls.checkouts[1].key).toBe(checkoutKey);
@@ -172,7 +172,7 @@ for (const kind of ['create', 'lookup', 'status']) test(`a mismatching ${kind} s
     await expect(page.getByText('The order does not match the saved agent checkout.', { exact: false })).toBeVisible();
     expect(f.calls.checkouts).toHaveLength(0);
   } else if (kind === 'lookup') {
-    await expect(page.getByText('We could not confirm this checkout.', { exact: false })).toBeVisible(); await page.reload();
+    await expect(page.getByText('PasoFi did not answer. Continue the saved checkout; you will not be charged twice.', { exact: false })).toBeVisible(); await page.reload();
     await expect(page.getByText('The order does not match the saved agent checkout.', { exact: false })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Check saved checkout status', exact: true })).toBeEnabled();
     await expect(page.getByRole('button', { name: 'Check payment now', exact: true })).toHaveCount(0);
