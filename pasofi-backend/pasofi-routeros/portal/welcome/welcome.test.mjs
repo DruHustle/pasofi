@@ -196,7 +196,7 @@ test('an old connection that is still closing is waited for, eight times at most
 // RouterOS answers a second sign-in of a phone at once with this text while the first is still with the server.
 const busy = 'already authorizing, retry later';
 // And with this one for a second or two after a connection by address has ended.
-const justEnded = 'configuration error (IP 10.20.0.179 does not have to log in)';
+const justEnded = 'configuration error (IP 192.0.2.10 does not have to log in)';
 test('a page loaded twice, or open in two windows, asks again instead of giving up', async () => {
   for (const said of ['PF:used-up', 'PF:none', true]) {
     const page = await firstVisit('yes', { answers: [busy, justEnded] });
