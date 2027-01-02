@@ -127,7 +127,9 @@ export function registerCheckout(app:FastifyInstance,pool:Pool|null,demo:boolean
    // Apart from `methods`: apps from before Send Money could neither show the number nor take the code.
    const manualMethods=available.filter(m=>m===ECOCASH_MANUAL_METHOD).map(present);
    // Which wallets the card method can take, so a customer is only offered one that works.
-   const wallets=stripeAdapter&&available.some(m=>m.code==='STRIPE_CARD')?{web:stripeAdapter.config.webWallets===true,appleApp:stripeAdapter.config.applePayMerchantId!==null,googleApp:stripeAdapter.config.googlePay}:null;
+   const taken=stripeAdapter&&available.some(m=>m.code==='STRIPE_CARD')?{web:stripeAdapter.config.webWallets===true,appleApp:stripeAdapter.config.applePayMerchantId!==null,googleApp:stripeAdapter.config.googlePay}:null;
+   // With `setup` the phone finds out by itself, before it offers the wallet, whether a card is in it.
+   const wallets=taken&&{...taken,...(stripeAdapter&&Object.values(taken).includes(true)?{setup:stripeAdapter.walletSetup()}:{})};
    return {enabled:true,mode:config.mode,simulation:config.mode!=='production',unavailableReason,
     ...(minimumMinor!==undefined?{minimumMinor,currency:product.currency}:{}),...(maximumMinor!==undefined?{maximumMinor,currency:product.currency}:{}),
     methods:available.filter(m=>m!==ECOCASH_MANUAL_METHOD).map(present),

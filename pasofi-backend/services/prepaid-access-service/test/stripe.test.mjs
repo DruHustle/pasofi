@@ -187,6 +187,8 @@ test('presentation returns only publishable configuration and an ephemeral clien
  const result=await adapter.presentation(t);assert.equal(result.clientSecret,`${t.referenceNumber}_secret_SYNTHETIC`);assert.equal(result.publishableKey,c.publishableKey);
  assert.equal(JSON.stringify(result).includes(c.secretKey),false);assert.equal(JSON.stringify(result).includes(c.webhookSecret),false);
  assert.deepEqual(Object.keys(result).sort(),['applePayMerchantId','clientSecret','googlePay','merchantCountryCode','merchantDisplayName','provider','publishableKey','testMode'].sort());
+ // Before there is an order, a phone learns the same without any secret.
+ assert.deepEqual(adapter.walletSetup(),{publishableKey:c.publishableKey,testMode:true,merchantCountryCode:c.country,applePayMerchantId:c.applePayMerchantId,googlePay:c.googlePay});
  state='succeeded';assert.equal(await adapter.presentation(t),null);
  await assert.rejects(adapter.presentation({...t,customerId:randomUUID()}),/stripe_intent_mismatch/);
 });

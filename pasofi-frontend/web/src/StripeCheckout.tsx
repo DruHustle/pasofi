@@ -2,11 +2,10 @@ import {useEffect,useRef,useState} from 'react';
 import {loadStripe} from '@stripe/stripe-js/pure';
 import type {Stripe,StripeElements,StripeExpressCheckoutElement,StripeExpressCheckoutElementConfirmEvent,StripePaymentElement} from '@stripe/stripe-js';
 import {savedCheckoutFormMessage,stripeFormReachable} from './stripe-reachability';
-import type {Wallet} from './PaymentChoices';
+import type {Wallet,WalletSetup} from './PaymentChoices';
 import {notePurchase} from './purchase-notes';
 
-export type StripePayment={provider:'stripe';clientSecret:string;publishableKey:string;testMode:boolean;
- merchantCountryCode:string;merchantDisplayName:string;applePayMerchantId:string|null;googlePay:boolean};
+export type StripePayment=WalletSetup&{provider:'stripe';clientSecret:string;merchantDisplayName:string};
 export type StripeCheckoutProps={payment:StripePayment;
  // The wallet the customer chose, if any. The card form stays as the other way.
  wallet:Wallet|null;owner:string;amount:string;disabled:boolean;

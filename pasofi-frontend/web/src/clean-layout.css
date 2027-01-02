@@ -69,6 +69,7 @@ body,.pf-app,.pf-app button,.pf-app input,.pf-app select,.pf-app textarea{font-f
 .pf-app .pf-back:hover{background:#eef4fd}
 .pf-app .pf-back:focus-visible{outline:2px solid #0070f2;outline-offset:2px}
 .pf-app .customer-workspace .customer-page-heading{margin-bottom:16px}
+.pf-app .pf-help .pf-search{margin-bottom:16px}
 
 /* Signed-out account screens: one sign-in card and one quiet alternative. */
 .pf-app .customer-signin-alt{margin:-6px 0 20px;color:#5b6b7a;font-size:13px;line-height:1.5}

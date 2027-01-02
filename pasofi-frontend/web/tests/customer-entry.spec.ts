@@ -404,6 +404,14 @@ async function askForCashCode(tab: Page, bundleId = 'flex') {
   await expect(tab.getByRole('button', { name: 'Cancel this code', exact: true })).toBeEnabled();
 }
 
+test('a cancelled code is said where the customer looks, not a screen above', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 560 });
+  await guestService(page, {}, selling); await askForCashCode(page);
+  const cancel = page.getByRole('button', { name: 'Cancel this code', exact: true });
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)); await cancel.click();
+  await expect(page.getByText('Your code was cancelled.', { exact: true })).toBeInViewport({ ratio: 1 });
+});
+
 test('a cash code shown in another tab is not given up, until it is cancelled there', async ({ page }) => {
   const calls = await guestService(page, {}, selling), other = await page.context().newPage();
   await askForCashCode(other);

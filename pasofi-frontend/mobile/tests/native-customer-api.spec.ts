@@ -1659,7 +1659,7 @@ for (const platform of ['ios', 'android'] as const) {
     const summary = page.locator('.customer-payment-card .summary-tile');
     await expect(summary.locator('strong')).toHaveText('$1.25');
     await expect(summary.locator('span')).toHaveText('Unlimited data · 30 minutes');
-    await expect(summary.locator('p')).toHaveText('Starts after the bundles before it. Its time then runs without a break.');
+    await expect(summary.locator('p')).toHaveText('Starts when you first connect, then runs without a break.');
     await expect(page.getByRole('radio', { name: 'Card', exact: true })).toBeChecked();
     expect(requests.some(request => request.path === '/api/v2/bundles')).toBe(true);
     expect(requests.some(request => request.path.startsWith('/api/v2/payments/methods?'))).toBe(true);
@@ -3142,22 +3142,33 @@ test('Forgot password? opens the sign-in page at once for a signed-out customer'
 });
 
 for (const [platform, wallet] of [['ios', 'Apple Pay'], ['android', 'Google Pay']] as const) {
-  test(`${platform} offers ${wallet} beside Card only when the service takes it in the app`, async ({ page, configuredBaseURL }) => {
+  test(`${platform} offers ${wallet} beside Card only when the service takes it in the app and the phone has a card in it`, async ({ page, configuredBaseURL }) => {
     let ready = false;
-    const requests: NativeRequest[] = [];
+    const requests: NativeRequest[] = [], setup = { publishableKey: 'pk_test_SYNTHETICPUBLISHABLE', testMode: true, merchantCountryCode: 'DE', applePayMerchantId: 'merchant.onesa.pasofi', googlePay: true };
     await nativeBridge(page, request => {
       requests.push(request);
-      if (request.path.startsWith('/api/payments/methods?')) return reply({ enabled: true, methods: [offeredCard], cardWallets: { web: true, appleApp: ready, googleApp: ready } });
+      if (request.path.startsWith('/api/payments/methods?')) return reply({ enabled: true, methods: [offeredCard], cardWallets: { web: true, appleApp: ready, googleApp: ready, ...(ready ? { setup } : {}) } });
       return headerJourneyReply(request);
     }, { platform });
-    for (const expected of [['Card'], ['Card', wallet]]) {
-      ready = expected.length > 1;
-      await page.goto(configuredBaseURL);
+    await page.addInitScript(platform => {
+      const runtime = window as any, others = runtime.Capacitor.nativePromise; runtime.walletAsked = [];
+      runtime.Capacitor.PluginHeaders.push({ name: 'PasoFiStripe', methods: [{ name: 'availability', rtype: 'promise' }, { name: 'present', rtype: 'promise' }] });
+      runtime.Capacitor.nativePromise = async (plugin: string, method: string, input: Record<string, unknown>) => {
+        if (plugin !== 'PasoFiStripe') return others(plugin, method, input);
+        if (method !== 'availability') throw Error('Nothing is paid here');
+        runtime.walletAsked.push(input); const card = localStorage.getItem('synthetic-card') === 'yes';
+        return { applePay: card && platform === 'ios', googlePay: card && platform === 'android' };
+      };
+    }, platform);
+    for (const [served, card] of [[false, true], [true, false], [true, true]]) {
+      const expected = served && card ? ['Card', wallet] : ['Card']; ready = served;
+      await page.goto(configuredBaseURL); await page.evaluate(card => localStorage.setItem('synthetic-card', card ? 'yes' : 'no'), card);
       await page.getByRole('button', { name: 'Buy 5 GB for 7 days', exact: true }).click();
       await page.getByRole('button', { name: 'Online payment', exact: true }).click();
       const payment = page.getByRole('group', { name: 'Payment method', exact: true });
       await expect(payment.getByRole('radio', { name: 'Card', exact: true })).toBeChecked();
-      expect(await payment.locator('label').allTextContents()).toEqual(expected);
+      await expect.poll(() => page.evaluate(() => (window as any).walletAsked)).toEqual(served ? [setup] : []);
+      await expect(payment.locator('label')).toHaveText(expected);
     }
     await page.getByRole('group', { name: 'Payment method', exact: true }).getByText(wallet, { exact: true }).click();
     await expect(page.getByRole('radio', { name: wallet, exact: true })).toBeChecked();
