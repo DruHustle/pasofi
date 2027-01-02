@@ -23,8 +23,9 @@ import './onesa-customer-sign-in.css';
 // `connecting`: on Connect to Wi-Fi, where the hotspot's own window shows nothing that was bought in another one.
 // `keep` is the reminder after a purchase, with the screen to come back to: it appears only when it can be acted on.
 // `sharesCode`: this guest's code is for several phones and ends with the sign-up. Left out where the screen does not know it.
+// `besidePurchases`: the purchases right above already say what an account keeps.
 // `otherPhones`: that bundle is for several phones, and only an account brings it to the others.
-export default function OnesaCustomerSignIn({ prominent = false, compact = false, keep, guest = false, reserve = false, account: accountScreen = false, connecting = false, otherPhones = false, sharesCode, otherwise = null }: { prominent?: boolean; compact?: boolean; keep?: '/#wifi' | '/#usage'; guest?: boolean; reserve?: boolean; account?: boolean; connecting?: boolean; otherPhones?: boolean; sharesCode?: boolean; otherwise?: ReactNode }) {
+export default function OnesaCustomerSignIn({ prominent = false, compact = false, keep, guest = false, reserve = false, account: accountScreen = false, besidePurchases = false, connecting = false, otherPhones = false, sharesCode, otherwise = null }: { prominent?: boolean; compact?: boolean; keep?: '/#wifi' | '/#usage'; guest?: boolean; reserve?: boolean; account?: boolean; besidePurchases?: boolean; connecting?: boolean; otherPhones?: boolean; sharesCode?: boolean; otherwise?: ReactNode }) {
   const [available, setAvailable] = useState<boolean | null>(null);
   const [signupAvailable, setSignupAvailable] = useState(false);
   const [busy, setBusy] = useState<'sign-in' | 'sign-up' | null>(null), [error, setError] = useState('');
@@ -55,7 +56,7 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
   }, [availabilityAttempt]);
 
   // Only somebody who has a bundle here reads that an account keeps it.
-  const asksWhatIsHere = accountScreen && account === 'guest' && !connecting, [bought, setBought] = useState(false);
+  const asksWhatIsHere = accountScreen && !besidePurchases && account === 'guest' && !connecting, [bought, setBought] = useState(false);
   useEffect(() => {
     const controller = new AbortController(); setBought(false);
     if (asksWhatIsHere) void guestHasBundle(controller.signal).then(value => { if (!controller.signal.aborted) setBought(value); });

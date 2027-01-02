@@ -23,7 +23,7 @@ const syntheticStripe = `window.Stripe = function () { return {
   confirmPayment: async function () { return { paymentIntent: { id: 'pi_Synthetic', status: 'succeeded' } }; },
 }; };`;
 
-async function cardCheckout(page: Page, checkoutRefusal?: string) {
+async function cardCheckout(page: Page, checkoutRefusal?: string, cardWallets?: object) {
   const calls = { orders: 0, checkouts: 0, sessions: 0 };
   const order = { id: orderId, bundle_id: 'flex', price_minor: 500, currency: 'USD', status: 'awaiting_payment', quote_expires_at: new Date(Date.now() + 900_000).toISOString(), purchase_mode: 'checkout' };
   await page.route('**/api/**', route => {
@@ -37,7 +37,7 @@ async function cardCheckout(page: Page, checkoutRefusal?: string) {
     if (path === '/api/recovery/status') return json(route, { configured: false });
     if (path === '/api/usage') return json(route, usageSnapshot('0', { allowanceBytes: '0' }));
     if (path === '/api/access') return json(route, { customerId, entitlements: [], hasMore: false, nextOffset: null });
-    if (path === '/api/payments/methods') return json(route, { enabled: true, mode: 'sandbox', simulation: true, methods: [{ code: 'STRIPE_CARD', name: 'Card or mobile wallet', currency: 'USD', minMinor: 50, maxMinor: 99999999 }] });
+    if (path === '/api/payments/methods') return json(route, { enabled: true, mode: 'sandbox', simulation: true, methods: [{ code: 'STRIPE_CARD', name: 'Card or mobile wallet', currency: 'USD', minMinor: 50, maxMinor: 99999999 }], ...(cardWallets ? { cardWallets } : {}) });
     if (path === '/api/orders' && request.method() === 'POST') { calls.orders++; return json(route, { order }); }
     if (path === `/api/orders/${orderId}/checkout`) {
       calls.checkouts++;
@@ -105,6 +105,26 @@ test('card checkout continues normally once Stripe loads', async ({ page }) => {
   // The payment form reuses the script the check loaded.
   expect(scripts).toBe(1);
   expect(await page.locator('script[src^="https://js.stripe.com/"]').count()).toBe(1);
+});
+
+test.describe('on a phone whose wallet is asked first', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36' });
+  test('a tap on a slow line gets the full time, however long the wallet has been asked', async ({ page }) => {
+    await page.clock.install();
+    const calls = await cardCheckout(page, undefined, { web: true, appleApp: false, googleApp: false, setup: { publishableKey: ['pk', 'test', 'SYNTHETIC'].join('_'), testMode: true, merchantCountryCode: 'DE', applePayMerchantId: null, googlePay: false } });
+    let arrive = () => {}; const arrived = new Promise<void>(resolve => { arrive = resolve; });
+    await page.route(stripeHost, async route => { await arrived; await route.fulfill({ contentType: 'application/javascript', body: syntheticStripe }); });
+    await page.goto('/#checkout?bundle=flex');
+    await expect(page.locator('script[data-pasofi-stripe-check]')).toHaveCount(1);
+    await page.clock.fastForward(7_000);
+    await page.getByRole('button', { name: /^Continue to pay/ }).click();
+    await page.clock.fastForward(3_000);
+    await expect(page.getByText('Opening the secure card form…', { exact: true })).toBeVisible();
+    await expect(page.getByText(notCreated, { exact: true })).toHaveCount(0);
+    arrive();
+    await expect(page.getByRole('form', { name: 'Secure payment' })).toBeVisible();
+    expect(calls.orders).toBe(1);
+  });
 });
 
 test('a saved card checkout stays saved when Stripe cannot load', async ({ page }) => {

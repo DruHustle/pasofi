@@ -203,14 +203,16 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
           }
           if(plugin!=='PasoFiStripe')throw Error('unexpected native plugin');
           runtime.paymentBridgeCalls.push({method,keys:Object.keys(options).sort()});
-          if(method==='availability')return {applePay:platform==='ios'&&!outcome.startsWith('wallet missing'),googlePay:platform==='android'&&!outcome.startsWith('wallet missing')};
+          // A wallet that was ready when it was offered can be empty by the time its customer pays.
+          const gone=outcome.startsWith('wallet missing')&&runtime.paymentBridgeCalls.filter((call:{method:string})=>call.method==='availability').length>1;
+          if(method==='availability')return {applePay:platform==='ios'&&!gone,googlePay:platform==='android'&&!gone};
           return new Promise(resolve=>{runtime.finishPaymentSheet=()=>resolve({status:outcome});});
         }};
     },{platform,outcome,apiOrigin});
     await mock(page,async(route,path,method,reply)=>{
       if(path==='/api/capabilities'){await reply({...capabilities,paymentCheckout:true,paymentMode:'sandbox',nativeCustomerApiVersion:1});return true;}
       if(path==='/api/sites'){await reply({sites:[{id:siteId,name:'Synthetic payment site'}]});return true;}
-      if(path==='/api/payments/methods'){await reply({enabled:true,methods:[{code:'STRIPE_CARD',name:'Card or mobile wallet',currency:'USD',minMinor:50,maxMinor:99999999}],...(walletMissing?{cardWallets:{web:false,appleApp:true,googleApp:true}}:{})});return true;}
+      if(path==='/api/payments/methods'){await reply({enabled:true,methods:[{code:'STRIPE_CARD',name:'Card or mobile wallet',currency:'USD',minMinor:50,maxMinor:99999999}],...(walletMissing?{cardWallets:{web:false,appleApp:true,googleApp:true,setup:{publishableKey:['pk','test','SYNTHETIC'].join('_'),testMode:true,merchantCountryCode:'DE',applePayMerchantId:'merchant.onesa.pasofi',googlePay:true}}}:{})});return true;}
       // Buying needs no account: the customer is created by the first tap on Continue to pay.
       if(path==='/api/session'&&!customerCreated){customerCreated=method==='POST';await(customerCreated?reply({customerId,guest:true},201):reply({error:'not_authenticated'},401));return true;}
       if(path==='/api/orders'&&method==='POST'){await reply({order});return true;}
@@ -221,7 +223,7 @@ for(const platform of ['ios','android'])for(const outcome of ['completed','cance
     await openCheckout(page,configuredBaseURL);
     const statusReadsBeforeSheet=verifiedStatusCalls;
     if(walletMissing){
-      // The phone has no wallet ready. The customer is told, and only their own tap opens the card sheet.
+      // The wallet has nothing to pay with any more. The customer is told, and only their own tap opens the card sheet.
       const wallet=platform==='ios'?'Apple Pay':'Google Pay';
       await page.getByRole('radio',{name:wallet,exact:true}).check();
       await page.getByRole('button',{name:/^Continue to pay/}).click();

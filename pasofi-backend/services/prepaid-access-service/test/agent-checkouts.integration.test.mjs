@@ -154,6 +154,13 @@ test('merchant USD minimum still permits Flex and fulfills its signed agent chec
   const methods=f.expectCode(await f.call('GET',`/v1/payments/methods?siteId=${f.site}&bundleId=${f.bundle}`,undefined,'customer'),200);
   assert.equal(methods.methods.length,1);assert.equal(methods.methods[0].minMinor,100);
   assert.deepEqual(methods.cardWallets,{web:false,appleApp:false,googleApp:false},'each wallet waits for its own setup');
+  process.env.STRIPE_WEB_WALLETS_ENABLED='true';
+  try{
+   const taking=buildApp(f.stripe.client);f.extraApps.push(taking);
+   const offered=f.expectCode(await f.call('GET',`/v1/payments/methods?siteId=${f.site}&bundleId=${f.bundle}`,undefined,'customer',randomUUID(),taking),200);
+   assert.deepEqual(offered.cardWallets,{web:true,appleApp:false,googleApp:false,setup:f.adapter.walletSetup()},'the phone can ask its wallet before it is offered');
+   assert.equal(JSON.stringify(offered).includes(process.env.STRIPE_SECRET_KEY),false);
+  }finally{delete process.env.STRIPE_WEB_WALLETS_ENABLED;}
   assert.equal(methods.unavailableReason,null);assert.equal(methods.minimumMinor,undefined);
   const offer=await f.offer(),order=await f.claim(offer),started=f.expectCode(await f.start(order),200),ref=await f.reference(started.attemptId);
   f.stripe.succeed(ref);await f.deliver(ref);
