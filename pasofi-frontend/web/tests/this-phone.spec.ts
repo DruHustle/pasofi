@@ -147,6 +147,16 @@ test('a connection made here stays this phone’s, and the next one it did not m
   await again(page); await expect(shown(page)).toHaveText('Your bundle is in use'); await connectedHere(page);
 });
 
+test('Disconnect keeps its distance from the box about a changed Wi-Fi address', async ({ page }) => {
+  await phone(page, { connection: { id: 1, since: ago(hour), reports: false } }); await page.goto('/#wifi');
+  const box = page.locator('.network-move'), disconnect = page.getByRole('button', { name: 'Disconnect', exact: true });
+  await expect(box).toBeVisible(); await expect(disconnect).toBeVisible();
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 760 }); const above = (await box.boundingBox())!, below = (await disconnect.boundingBox())!;
+    expect(below.y - above.y - above.height).toBeGreaterThanOrEqual(12);
+  }
+});
+
 test('a phone whose storage is closed is asked nothing more and told nothing wrong', async ({ page }) => {
   await page.addInitScript(() => { Storage.prototype.setItem = () => { throw new DOMException('closed', 'QuotaExceededError'); }; });
   await phone(page, { who: empty, connection: elsewhere() });
