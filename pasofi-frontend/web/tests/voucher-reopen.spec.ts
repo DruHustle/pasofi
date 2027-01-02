@@ -107,6 +107,14 @@ for (const [what, who, words] of [['while a bundle runs', former, 'Voucher redee
   await expect(page.locator('.feedback-success')).toHaveText(words);
 });
 
+// The phone went online a moment ago, and opening the screen again still notices that. It is not the new voucher that started.
+test('a further voucher redeemed just after connecting is still confirmed', async ({ page }) => {
+  await service(page, { who: former, answer: 'adds' }); const grantId = '33333333-3333-4333-8333-333333333331', ago = (ms: number) => new Date(Date.now() - ms).toISOString();
+  await page.route(url => /^\/api\/(v2\/)?usage$/.test(url.pathname) && !url.search.includes('activity'), route => json(route, { ...usageSnapshot('1000000000', { customerId: former }), connectivity: 'recent_accounting', session: { grantId, entitlementId, siteId, nasId, state: 'active', connected: true, issuedAt: ago(30_000), deadline: later(), lastAccountingAt: ago(0), reservedBytes: '1000000', chargedBytes: '0', reservationOutstandingBytes: '1000000', disconnectRequested: false, accountingAnomaly: false, accountingStale: false } }));
+  await page.addInitScript(([customerId, mine, request]) => { localStorage.setItem('pasofi.thisPhone.v1', JSON.stringify({ customerId, mine })); sessionStorage.setItem('pamofi.networkRequest.v1', request); }, [former, grantId, JSON.stringify({ customerId: former, siteId, nasId, key: grantId, preparedAt: Date.now() - 20_000 })]);
+  await page.goto('/#voucher'); await redeem(page); await expect(page.getByText('Connected', { exact: true }).first()).toBeVisible(); await page.waitForTimeout(500);
+  await expect(page.locator('.feedback-success')).toHaveText('Voucher redeemed. It starts when your present bundle ends.');
+});
 // The code is the way back to its bundle. Only a bundle without one still needs an account to be kept.
 for (const [what, who, codes, kept] of [['alone', another, true, false], ['next to a bundle without a code', former, true, true], ['from an older service', another, false, true]] as const) test(`after redeeming, the page asks to keep only what the code does not keep: ${what}`, async ({ page }) => {
   const state = await service(page, { who, answer: 'adds' }); state.codes = codes;

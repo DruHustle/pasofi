@@ -144,8 +144,8 @@ test('somebody with an account is not asked to sign up for the other phones', as
 });
 
 // A family shares one code. It ends when one of them signs up, so that is said before the button, wherever one can sign up.
-const ends = 'After that, sign in on your other phones too. The code stops working.', signUp = (page: Page) => main(page).getByRole('button', { name: 'Sign up or sign in', exact: true });
-for (const [screen, words] of [['account', `Sign up to keep what you bought here. ${ends}`], ['history', ends], ['voucher', ends]] as const) test(`before signing up under ${screen}, a guest with a shared code reads what it means for the other phones`, async ({ page }, info) => {
+const ends = 'After you sign up, sign in on your other phones too. Your code stops working.', bought = 'Sign up to keep what you bought here. After that, sign in on your other phones too. Your code stops working.', signUp = (page: Page) => main(page).getByRole('button', { name: 'Sign up or sign in', exact: true });
+for (const [screen, words] of [['account', bought], ['history', ends], ['voucher', ends]] as const) test(`before signing up under ${screen}, a guest with a shared code reads what it means for the other phones`, async ({ page }, info) => {
   await phone(page, { example: thisPhoneOnline }); await page.goto(`/#${screen}`);
   const line = page.getByText(words, { exact: true }); await expect(line).toHaveCount(1); await expect(signUp(page)).toBeVisible();
   const above = (await line.boundingBox())!, button = (await signUp(page).boundingBox())!; expect(button.y).toBeGreaterThanOrEqual(above.y + above.height);
@@ -154,14 +154,20 @@ for (const [screen, words] of [['account', `Sign up to keep what you bought here
 });
 for (const [what, example] of [['a bundle paid by card', placeFree], ['a code for one phone', forOnePhone(thisPhoneOnline)], ['nothing bought', null]] as const) test(`with ${what} nobody reads that a code ends`, async ({ page }) => {
   await phone(page, { example });
-  for (const screen of ['account', 'history', 'voucher']) { await page.goto(`/#${screen}`); await expect(signUp(page), screen).toBeVisible(); await page.waitForLoadState('networkidle'); await expect(page.getByText('The code stops working.', { exact: false }), screen).toHaveCount(0); }
+  for (const screen of ['account', 'history', 'voucher']) { await page.goto(`/#${screen}`); await expect(signUp(page), screen).toBeVisible(); await page.waitForLoadState('networkidle'); await expect(page.getByText('Your code stops working.', { exact: false }), screen).toHaveCount(0); }
+});
+// The button then signs in to that account. What this guest has stays with the code.
+test('with an account known here nobody reads that a code ends', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('pasofi.accountKnown', '1')); await phone(page, { example: thisPhoneOnline });
+  for (const screen of ['account', 'history', 'voucher']) { await page.goto(`/#${screen}`); await expect(signUp(page), screen).toBeVisible(); await page.waitForLoadState('networkidle'); await expect(page.getByText('Your code stops working.', { exact: false }), screen).toHaveCount(0); }
+  await expect(page.getByText('Have an account? Sign in first.', { exact: true })).toBeVisible();
 });
 for (const shared of [true, false]) test(`the account button ${shared ? 'leads to that line first' : 'goes on to the sign-in page as before'}`, async ({ page }) => {
   await phone(page, { example: shared ? thisPhoneOnline : placeFree }); const asked: unknown[] = [];
   await page.route('**/api/onesa/start', route => { asked.push(route.request().postDataJSON()); return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ authorizationUrl: 'https://auth.example.invalid/authorize?state=' + 'm'.repeat(43) }) }); });
   await page.route('https://auth.example.invalid/**', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Sign-in page</title>' })); await page.goto('/#home');
   await page.getByRole('banner').getByRole('button', { name: 'Your account', exact: true }).click(); await page.getByRole('menuitem', { name: 'Sign up or sign in', exact: true }).click();
-  if (shared) { await expect(page).toHaveURL(/#account$/); await expect(page.getByText(ends, { exact: false })).toBeVisible(); await signUp(page).click(); }
+  if (shared) { await expect(page).toHaveURL(/#account$/); await expect(page.getByText(bought, { exact: true })).toBeVisible(); await signUp(page).click(); }
   await expect(page).toHaveTitle('Sign-in page'); expect(asked).toHaveLength(1);
 });
 

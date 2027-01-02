@@ -2370,12 +2370,31 @@ for (const [what, runs, words] of [['while a bundle runs', true, 'Voucher redeem
   await nativeApp(page, sent => /^\/api\/(v2\/)?access/.test(sent.path) ? reply({ customerId: former, entitlements: state.redeemed.length ? rows : rows.slice(0, -1), hasMore: false, nextOffset: null }) : respond(sent), { nearby: false });
   await openVoucherScreen(page, appURL); await enterCode(page); await expect(page.locator('.feedback-success')).toHaveText(words);
 });
+// The phone went online a moment ago, and opening the screen again still notices that. It is not the new voucher that started.
+test('a further voucher redeemed just after connecting is still confirmed', async ({ page, appURL }) => {
+  const { state, respond } = returning({ who: former, answer: 'adds' }), rows = [held(orderId), held(usageEntitlementId, undefined, { activated_at: null })];
+  const online = { ...usageSnapshot('1000000000', { customerId: former }), connectivity: 'recent_accounting', session: { grantId: attemptId, entitlementId: orderId, siteId: here.siteId, nasId: here.nasId, state: 'active', connected: true, issuedAt: inFuture(-30_000), deadline: inFuture(3600_000), lastAccountingAt: inFuture(0), reservedBytes: '1000000', chargedBytes: '0', reservationOutstandingBytes: '1000000', disconnectRequested: false, accountingAnomaly: false, accountingStale: false } };
+  await nativeApp(page, sent => /^\/api\/(v2\/)?access/.test(sent.path) ? reply({ customerId: former, entitlements: state.redeemed.length ? rows : rows.slice(0, -1), hasMore: false, nextOffset: null }) : sent.path.startsWith('/api/usage') && !sent.path.includes('activity') ? reply(online) : respond(sent), { nearby: false });
+  await page.addInitScript(([customerId, mine, request]) => { localStorage.setItem('pasofi.thisPhone.v1', JSON.stringify({ customerId, mine })); sessionStorage.setItem('pamofi.networkRequest.v1', request); }, [former, attemptId, JSON.stringify({ customerId: former, siteId: here.siteId, nasId: here.nasId, key: attemptId, preparedAt: Date.now() - 20_000 })]);
+  await openVoucherScreen(page, appURL); await enterCode(page); await expect(page.getByText('Connected', { exact: true }).first()).toBeVisible(); await page.waitForTimeout(500);
+  await expect(page.locator('.feedback-success')).toHaveText('Voucher redeemed. It starts when your present bundle ends.');
+});
 // The code is the way back to its bundle. Only a bundle without one still needs an account to be kept.
 for (const [what, rows, code, kept] of [['alone', [held(usageEntitlementId, keepCode, { activated_at: null })], true, false], ['next to a bundle without a code', [held(orderId), held(usageEntitlementId, keepCode, { activated_at: null })], true, true], ['from an older service', [held(usageEntitlementId, undefined, { activated_at: null })], false, true]] as const) test(`after redeeming, the app asks to keep only what the code does not keep: ${what}`, async ({ page, appURL }) => {
   const { state, respond } = returning({ who: former, answer: 'adds' });
   await nativeApp(page, sent => /^\/api\/(v2\/)?access/.test(sent.path) ? reply({ customerId: former, entitlements: state.redeemed.length ? rows : [], hasMore: false, nextOffset: null }) : respond(sent), { nearby: false });
   await openVoucherScreen(page, appURL); await enterCode(page); await expect(page.locator('.feedback-success')).toContainText('Voucher redeemed.');
   await expect(keep(page)).toHaveCount(kept ? 1 : 0); await expect(codeLine(page)).toHaveCount(0);
+});
+// The hotspot's own window takes a code, but does not know what was paid by card in this app.
+for (const [what, rows, account] of [['a code', [held(usageEntitlementId, keepCode, { activated_at: null })], false], ['a card, not used yet', [held(usageEntitlementId, undefined, { activated_at: null })], true], ['a card, in use', [held(usageEntitlementId)], true],
+  ['a card and a code', [held(orderId), held(usageEntitlementId, keepCode, { activated_at: null })], true], ['a card, used up', [held(usageEntitlementId, undefined, { consumed_bytes: '99000000000000' })], false]] as const) test(`without a connection, a guest with a bundle from ${what} reads the way that works`, async ({ page, appURL }) => {
+  const { respond } = returning({ who: former }); let away = false;
+  await nativeApp(page, sent => away ? reply({ error: 'unavailable' }, 503) : /^\/api\/(v2\/)?access/.test(sent.path) ? reply({ customerId: former, entitlements: rows, hasMore: false, nextOffset: null }) : respond(sent), { nearby: false });
+  const says = page.getByText(`PasoFi could not be reached. ${account ? 'Turn on mobile data and sign up here. Then turn off mobile data, join PasoFi again and sign in there.' : 'On PasoFi Wi-Fi? Open Wi-Fi in your phone’s settings and choose PasoFi.'}`, { exact: true });
+  await page.goto(appURL); await anyNavigation(page).getByRole('button', { name: 'History', exact: true }).click(); await expect(page.locator('.customer-bundle-list li')).toHaveCount(rows.length);
+  // Also after the app was closed.
+  away = true; await page.goto(appURL); await openAccount(page); await expect(says).toBeVisible();
 });
 for (const older of [false, true]) test(`a new voucher is added although nobody says who is here${older ? ', and the service is older' : ''}`, async ({ page, appURL }) => {
   const { respond } = returning({ answer: 'adds', older, silent: true }); await nativeApp(page, respond, { nearby: false });

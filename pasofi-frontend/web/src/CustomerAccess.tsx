@@ -8,7 +8,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { cashCodeUrl } from './cash-code';
 import { api, apiRead, ApiError, hotspotPortal, readPatiently } from './api';
 import { useKeepAsking } from './keep-asking';
-import { customerAfterVoucher, inspectBrowserSession, readCustomerSession, ensureCustomerSession, clearSessionSecrets, guestWasHere, noteGuest, onCustomerProfileCleared, signOutCustomer, type CustomerSession, type CustomerSessionStatus } from './session';
+import { accountKnown, customerAfterVoucher, inspectBrowserSession, readCustomerSession, ensureCustomerSession, clearSessionSecrets, guestWasHere, noteGuest, onCustomerProfileCleared, signOutCustomer, type CustomerSession, type CustomerSessionStatus } from './session';
 import { forgetCashCode, forgetOpenCashCode, noteOpenCashCode, openCashCode } from './purchase-notes';
 import type { PaidWaiting } from './paid-waiting';
 import ReadyBundle from './ReadyBundle';
@@ -1369,7 +1369,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
   if (message !== bundleBack || onlineHere) backWaits.current = false; else if (endsElsewhere) backWaits.current = true;
   const notOnlineHere = tab === 'wifi' && backWaits.current, good = message === success && (message !== bundleBack || onlineHere);
   const firstUsedLine = firstUsed && message === bundleBack && <p className="customer-first-used">{openedPhones && `This bundle works on ${phonesAtOnce(openedPhones.allowed)}. `}First used on {firstUsed}. Not you? Please <a href="tel:+263715092221">call PasoFi</a>.</p>;
-  const connectionPanel = owner && !upgradeRequired && <NetworkAccess customerId={owner} capabilities={capabilities} usage={usage.snapshot} fresh={usage.fresh} unverified={usage.unconfirmed || usage.status === 'offline'} lineLost={usage.lineLost} refreshing={usage.refreshing} refresh={usage.refresh} bundleComing={busy || adding || paidUnknown} onUpgradeRequired={() => setUpgradeRequired(true)} onBuyData={buyData} reconnect={reconnect} onReconnectHandled={onReconnectHandled} connect={connect} onConnectHandled={() => setConnect(null)} endGuest={endGuest} thisPhone={thisPhone} onNotThisPhone={notThisPhone} onOnline={() => setMessage(shown => shown === success && shown !== bundleBack ? '' : shown)} back={message === bundleBack} />;
+  const connectionPanel = owner && !upgradeRequired && <NetworkAccess customerId={owner} capabilities={capabilities} usage={usage.snapshot} fresh={usage.fresh} unverified={usage.unconfirmed || usage.status === 'offline'} lineLost={usage.lineLost} refreshing={usage.refreshing} refresh={usage.refresh} bundleComing={busy || adding || paidUnknown} onUpgradeRequired={() => setUpgradeRequired(true)} onBuyData={buyData} reconnect={reconnect} onReconnectHandled={onReconnectHandled} connect={connect} onConnectHandled={() => setConnect(null)} endGuest={endGuest} thisPhone={thisPhone} onNotThisPhone={notThisPhone} onOnline={() => setMessage(shown => shown === success && shown !== bundleBack && !startsLater ? '' : shown)} back={message === bundleBack || !!message && startsLater && good} />;
   // Home and Account say it. The hotspot's own site opens here, so only there it is said on this page as well.
   const confirmLine = hotspotPortal && owner && unconfirmedEmail && <ConfirmEmail short key={unconfirmedEmail} email={unconfirmedEmail} />;
   // In the iPhone's Wi-Fi sign-in window a Safari purchase is invisible: the window
@@ -1477,7 +1477,7 @@ export default function CustomerAccess({ close, capabilities, selectedBundle = n
         : <VoucherForm code={voucherCode} onCode={code => { setVoucherCode(code); if (message === voucherFormatMessage) setMessage(''); }} invalid={message === voucherFormatMessage} busy={busy} camera={windowMayFilm()}
           blocked={captiveBrowser() ? undefined : 'The camera is blocked. Allow the camera for this website in your browser, then scan again. Or enter the code.'}
           onSubmit={redeem} onScanned={code => { setVoucherCode(code); void redeem(undefined, undefined, undefined, code); }} onProblem={text => text ? showProblem(text) : setMessage('')} />}
-      {capabilities.vouchers && !checking && (!owner || guestSession) && !memberSignInRequired && <div className="customer-voucher-account">{!returnCode?.shared && <span>Have an account? Sign in first.</span>}<OnesaCustomerSignIn compact reserve guest={guestSession} sharesCode={returnCode?.shared === true} /></div>}
+      {capabilities.vouchers && !checking && (!owner || guestSession) && !memberSignInRequired && <div className="customer-voucher-account">{(!returnCode?.shared || accountKnown()) && <span>Have an account? Sign in first.</span>}<OnesaCustomerSignIn compact reserve guest={guestSession} sharesCode={returnCode?.shared === true} /></div>}
       <div className="customer-private-note"><CustomerGlyph name="shield" /><span>Keep your code private.{owner && !guestSession ? '' : ' It opens your bundle on any phone.'}</span></div>
     </section>}
     {tab === 'voucher' && !upgradeRequired && capabilities.vouchers && !loading && !memberSignInRequired && owner && <p className="customer-signin-alt"><button type="button" className="text-button" onClick={() => selectTab('access')}>View my bundles</button></p>}

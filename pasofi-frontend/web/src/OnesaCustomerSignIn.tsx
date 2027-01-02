@@ -104,18 +104,19 @@ export default function OnesaCustomerSignIn({ prominent = false, compact = false
     <button type="button" className="text-button" onClick={() => setAvailabilityAttempt(attempt => attempt + 1)}>Retry sign-in</button>
   </div>;
 
-  const codeStops = (sharesCode || shares) && account === 'guest' && !pending && signupAvailable;
+  // With an account known here the button signs in instead, and what this guest has stays with the code.
+  const codeStops = (sharesCode || shares) && account === 'guest' && !pending && signupAvailable && !accountKnown();
   const primary = prominent || hotspotPortal, both = signupAvailable && !retryAccount;
   const label = busy ? opening : retryAccount ? 'Sign in with a different account' : both || pending ? 'Sign up or sign in' : 'Sign in';
   const enter = () => signIn(both && !accountKnown());
   // A compact entry sits beside another task, such as voucher redemption.
   if (compact) return <div className="pf-onesa-sign-in pf-onesa-sign-in-compact" aria-busy={!!busy || pending}>
-    {codeStops && <p>{codeEnds}</p>}
+    {codeStops && <p>{codeEnds()}</p>}
     <button type="button" className="text-button" disabled={!!busy || pending} onClick={enter}>{label}</button>
     {error && <p role="alert">{error}</p>}
   </div>;
   return <div className={`pf-onesa-sign-in${primary ? ' pf-onesa-sign-in-prominent' : ''}`} aria-busy={!!busy || pending}>
-    {codeStops && <p className="pf-onesa-sign-in-kept">{bought && 'Sign up to keep what you bought here. '}{codeEnds}</p>}
+    {codeStops && <p className="pf-onesa-sign-in-kept">{codeEnds(bought)}</p>}
     <button type="button" className={primary ? 'pf-button pf-button-primary' : 'text-button'} disabled={!!busy || pending} onClick={enter}>{label}</button>
     {/* Captive registration must stay within the product's permitted Auth0
         flow, so the hotspot never links to the central registration. */}

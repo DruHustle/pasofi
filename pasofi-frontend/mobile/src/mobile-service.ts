@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiRead, mobileApiConfigured, usesNativeCustomerApi } from './api';
 import { messageFor, type Capabilities } from './business';
 import { useKeepAsking } from './keep-asking';
-import { onSessionChange } from './session';
+import { onlyHere, onSessionChange } from './session';
 
 // Share only the public deployment check across app screens. Customer sessions,
 // purchases and credentials still belong to the freshly mounted account view.
@@ -10,9 +10,11 @@ const reuseForMs = 15_000;
 type ServiceSnapshot = { capabilities: Capabilities | null; loading: boolean; message: string; receivedAt: number; rechecking?: boolean };
 // The welcome time or a bundle ending stops this app as well as the browser. Then
 // only the router's own sign-in window still opens, from the phone's Wi-Fi settings.
-// It knows the phone, so one tap there brings a bundle bought without an account back too.
+// It takes a voucher code too, so it is the way for a guest as well.
 const reconnectHint = 'On PasoFi Wi-Fi? Open Wi-Fi in your phone’s settings and choose PasoFi.';
-const unreachable = (what: string) => `${what} ${reconnectHint}`;
+// That window does not know a bundle paid in this app without an account, so it first has to go on one.
+const signUpHint = 'Turn on mobile data and sign up here. Then turn off mobile data, join PasoFi again and sign in there.';
+const unreachable = (what: string) => `${what} ${onlyHere() ? signUpHint : reconnectHint}`;
 export type MobileService = ServiceSnapshot & { qualified: boolean; ensureFresh: () => void; refresh: () => void };
 const qualifiedCapabilities = (value: Capabilities | null) => !!value && value.mobileCookies === true
   && (!usesNativeCustomerApi || value.nativeCustomerApiVersion === 1);
